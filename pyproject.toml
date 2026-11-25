@@ -1,0 +1,29 @@
+[project]
+name = "command-framework"
+version = "0.1.0"
+description = "The engine: workflow and agent specs, graph runner, agent context, tool transport and session store adapters"
+requires-python = ">=3.11"
+dependencies = [
+  "anyio>=4",
+  "mcp>=2.3",
+  "pydantic>=2.7,<3",
+  "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+# The agentic loop for `impl: llm` agents.
+loop = ["google-adk[extensions]>=2.15", "jsonschema>=4.20"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["command_framework*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--import-mode=importlib"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = ["ignore::pydantic.json_schema.PydanticJsonSchemaWarning"]
