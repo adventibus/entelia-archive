@@ -1,22 +1,20 @@
-"""Answering a tool's decisions: call, answer what it asks, call again, until it gives a result.
+"""An agent's decisions: each one asked of an answerer and journaled with its answer.
 
-A tool with decision points ends a call with questions instead of a result:
+    answer = await decide(ctx, question)                              # the default
+    answer = await decide(ctx, question, answer=ModelAnswers(ctx))    # the agent's model
+    answer = await decide(ctx, question, answer=PersonAnswers(ctx))   # a person (the run waits)
 
-    {"decisions_needed": [{"id", "question", "facts", "schema", "default", "rejected"?}]}
+A question is `{"id", "question", "facts", "schema", "default"}` (and, for a model, the agent's
+`instruction`). The agent forms it from the facts its tools gave and checks the answer itself;
+tools never ask. Every decision is a journaled effect named `decision`, with the question as its
+arguments (the instruction left out) and the answer as its result: it replays on resume, and the
+run's episodes list it (`episodes.decisions_of`).
 
-`call_deciding` is `ctx.call` for such a tool: it answers each question with an answerer and
-calls again with all answers so far, until the tool returns its result.
-
-    result = await call_deciding(ctx, "plan.courses", area="north")                  # defaults
-    result = await call_deciding(ctx, "plan.courses", answer=ModelAnswers(ctx), area="north")
-
-An answerer is `async (question) -> answer`: `by_default` takes the tool's default (what it would
-take with no one to ask); `command_framework.loop.ModelAnswers` asks the agent's model, without
-tools; `PersonAnswers` asks a person: the run stops (`waiting`), the questions are written to
-`analysis/questions.json`, and a resume given the answers (`run_agent(..., resume=True,
-answers=...)`, read by the agent as `ctx.answers`) continues past them. An answer the tool rejects
-is replaced by the default once; a rejected default fails.
-Every call, with its answers, is journaled and traced like any `ctx.call`.
+An answerer is `async (question) -> answer`: `by_default` takes the question's default;
+`command_framework.loop.ModelAnswers` asks the agent's model, without tools; `PersonAnswers` asks
+a person: the run stops (`waiting`), the questions are written to `analysis/questions.json`, and a
+resume given the answers (`run_agent(..., resume=True, answers=...)`, read by the agent as
+`ctx.answers`) continues past them.
 """
 
 from __future__ import annotations
@@ -24,16 +22,10 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-#: The key of a tool result that asks instead of answering (see the server kit's `decisions`).
-DECISIONS_NEEDED = "decisions_needed"
-#: More rounds than this means the tool keeps asking: a loop, not a calculation.
-MAX_ROUNDS = 64
+#: The journal name of a decision.
+DECISION = "decision"
 
 Answerer = Callable[[dict[str, Any]], Awaitable[Any]]
-
-
-class DecisionFailed(RuntimeError):
-    """A tool kept rejecting answers, or kept asking."""
 
 
 class AwaitingAnswer(RuntimeError):
@@ -67,42 +59,24 @@ async def by_default(question: dict[str, Any]) -> Any:
     return question["default"]
 
 
-def questions_in(result: Any) -> list[dict[str, Any]]:
-    """The questions a tool result asks (none for a result)."""
-    if isinstance(result, dict) and isinstance(result.get(DECISIONS_NEEDED), list):
-        return list(result[DECISIONS_NEEDED])
-    return []
+async def decide(ctx: Any, question: dict[str, Any], *, answer: Answerer | None = None) -> Any:
+    """The answerer's answer to one of this agent's questions (its default without one),
+    journaled as a `decision`."""
+    asked = answer or by_default
+    recorded = {k: v for k, v in question.items() if k != "instruction"}
 
+    async def produce() -> dict[str, Any]:
+        return {"answer": await asked(question)}
 
-async def call_deciding(
-    ctx: Any, name: str, /, *, answer: Answerer = by_default, **arguments: Any
-) -> Any:
-    """`ctx.call(name, **arguments)`, answering the tool's decisions until it gives a result."""
-    answers: dict[str, Any] = dict(arguments.pop("answers", None) or {})
-    for _ in range(MAX_ROUNDS):
-        given = {"answers": dict(answers)} if answers else {}  # each round keeps its own answers
-        result = await ctx.call(name, **arguments, **given)
-        asked = questions_in(result)
-        if not asked:
-            return result
-        for question in asked:
-            key = question["id"]
-            if not question.get("rejected"):
-                answers[key] = await answer(question)
-            elif answers.get(key) != question["default"]:
-                answers[key] = question["default"]
-            else:
-                raise DecisionFailed(f"{name}: the default for {key} was rejected too")
-    raise DecisionFailed(f"{name} asked more than {MAX_ROUNDS} rounds of decisions")
+    found, _replayed = await ctx.recorded(DECISION, recorded, produce)
+    return found["answer"]
 
 
 __all__ = [
-    "DECISIONS_NEEDED",
+    "DECISION",
     "Answerer",
     "AwaitingAnswer",
-    "DecisionFailed",
     "PersonAnswers",
     "by_default",
-    "call_deciding",
-    "questions_in",
+    "decide",
 ]

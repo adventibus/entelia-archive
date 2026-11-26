@@ -1,7 +1,7 @@
-"""A model answering a tool's decisions: the answerer for `call_deciding` in llm mode.
+"""A model answering an agent's decisions: the answerer for `decide` in llm mode.
 
     answers = ModelAnswers(ctx)
-    result = await call_deciding(ctx, "plan.courses", answer=answers, area="north")
+    value = await decide(ctx, question, answer=answers)
     answers.fallbacks        # ids answered with the default: the model's answer was unusable
 
 The model gets one question at a time, without tools: the question, its facts and the answer's

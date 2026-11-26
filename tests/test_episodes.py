@@ -5,7 +5,7 @@ What must hold
   * its arguments: the run's parameters for the top agent, what the caller passed for a child;
   * its steps: every finished effect in order, with arguments and result; a model turn shows the
     instruction once in full (then by hash) and the prompt it started from;
-  * its decisions: each question a tool asked, with the answer given back to it;
+  * its decisions: each question the agent asked, with the answer given;
   * a model's reasoning is in no episode.
 """
 
@@ -15,7 +15,7 @@ import asyncio
 
 from command_framework.adapters import FilesStore
 from command_framework.loop import ScriptedLlm, say
-from command_framework.runtime import DECISIONS_NEEDED, read_episodes, run_agent
+from command_framework.runtime import read_episodes, run_agent
 from command_framework.testing import MemoryTools
 
 SCHEMA = {"type": "string"}
@@ -39,23 +39,20 @@ PICKER = (
     """,
     """\
     from command_framework.loop import ModelAnswers
-    from command_framework.runtime import call_deciding
+    from command_framework.runtime import decide
 
     async def run(ctx):
-        found = await call_deciding(
-            ctx, "plan.pick", answer=ModelAnswers(ctx), among=ctx.arguments["among"]
-        )
-        await ctx.write("pick", found)
+        among = (await ctx.call("plan.pick", among=ctx.arguments["among"]))["among"]
+        question = {"id": "which", "question": "Which one?", "facts": among,
+                    "schema": {"type": "string"}, "default": "a"}
+        picked = await decide(ctx, question, answer=ModelAnswers(ctx))
+        await ctx.write("pick", {"picked": picked})
     """,
 )
 
 
 def pick(arguments: dict) -> dict:
-    answer = arguments.get("answers", {}).get("which")
-    if answer is None:
-        question = {"id": "which", "question": "Which one?", "facts": arguments["among"]}
-        return {DECISIONS_NEEDED: [{**question, "schema": SCHEMA, "default": "a"}]}
-    return {"picked": answer}
+    return {"among": arguments["among"]}
 
 
 def test_a_run_reads_back_as_episodes(make_feature):
@@ -81,19 +78,17 @@ def test_a_run_reads_back_as_episodes(make_feature):
     assert [s["name"] for s in boss["steps"]] == ["agent.picker"]
     assert (picker["agent"], picker["parent"], picker["mode"]) == ("picker", "boss", "llm")
     assert picker["arguments"] == {"among": ["a", "b"]}
-    assert [s["name"] for s in picker["steps"]] == ["plan.pick", "model", "plan.pick"]
+    assert [s["name"] for s in picker["steps"]] == ["plan.pick", "model", "decision"]
     turn = picker["steps"][1]["arguments"]
     assert turn["instruction"].startswith("You answer one decision at a time.")
     assert turn["prompt"].startswith("Which one?")
     assert picker["decisions"] == [
         {
-            "tool": "plan.pick",
             "id": "which",
             "question": "Which one?",
             "facts": ["a", "b"],
             "schema": SCHEMA,
             "default": "a",
-            "answered": True,
             "answer": "b",
         }
     ]

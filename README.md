@@ -10,10 +10,10 @@ What it gives every agent, domain-free:
 | A skill whose `SKILL.md` declares `metadata.writes` is an agent: the general model-driven agent, called with a goal (`ctx.call("agent.<skill>", goal=...)`) | `runtime/spec.py`, `loop/skill_agent.py` |
 | A model's built-in tools by the agent's contract: `session_status`, `read_input`, `write_output` | `loop/ctx_tools.py` |
 | Output contracts: each artifact is checked against its type's schema before it is written (`contracts=`, `adapters.ArtifactContracts`) | `runtime/context.py`, `adapters/contracts.py` |
-| Decision points: `call_deciding` answers a tool's questions (defaults, or `loop.ModelAnswers`) | `runtime/decisions.py`, `loop/answers.py` |
+| Decisions: `decide` asks an agent's question (the default, `loop.ModelAnswers` or `PersonAnswers`) and journals it with its answer | `runtime/decisions.py`, `loop/answers.py` |
 | Episodes: a run read back per agent call (arguments, steps, decisions with answers, writes) | `runtime/episodes.py` |
 
-Contract: the `agent.yaml` and `SKILL.md` schema (`runtime/spec.py`), `Context`, `Artifact`, the `Tools`, `Store` and `Contracts` protocols, the decision protocol (`decisions_needed`, shared with the server kit).
+Contract: the `agent.yaml` and `SKILL.md` schema (`runtime/spec.py`), `Context`, `Artifact`, the `Tools`, `Store` and `Contracts` protocols, and the decision record (a journaled `decision`: the question and its answer).
 
 Rules for working here: [AGENTS.md](AGENTS.md).
 

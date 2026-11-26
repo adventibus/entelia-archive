@@ -17,7 +17,6 @@ import pytest
 
 from command_framework.adapters import FilesStore
 from command_framework.runtime import (
-    DECISIONS_NEEDED,
     QUESTIONS_PATH,
     RunWaiting,
     read_status,
@@ -33,21 +32,20 @@ PICKER = (
     tools: [plan.pick]
     """,
     """\
-    from command_framework.runtime import PersonAnswers, call_deciding
+    from command_framework.runtime import PersonAnswers, decide
 
     async def run(ctx):
-        found = await call_deciding(ctx, "plan.pick", answer=PersonAnswers(ctx), among=["a", "b"])
-        await ctx.write("pick", found)
+        among = (await ctx.call("plan.pick"))["among"]
+        question = {"id": "which", "question": "Which one?", "facts": among,
+                    "schema": {"type": "string"}, "default": "a"}
+        picked = await decide(ctx, question, answer=PersonAnswers(ctx))
+        await ctx.write("pick", {"picked": picked})
     """,
 )
 
 
-def pick(arguments: dict) -> dict:
-    answer = arguments.get("answers", {}).get("which")
-    if answer is None:
-        question = {"id": "which", "question": "Which one?", "facts": arguments["among"]}
-        return {DECISIONS_NEEDED: [{**question, "schema": SCHEMA, "default": "a"}]}
-    return {"picked": answer}
+def pick(_arguments: dict) -> dict:
+    return {"among": ["a", "b"]}
 
 
 def test_a_person_answers_and_the_run_continues(make_feature):
@@ -72,7 +70,7 @@ def test_a_person_answers_and_the_run_continues(make_feature):
     assert json.loads(t.files["artifacts/picker/pick.json"])["payload"] == {"picked": "b"}
     assert asyncio.run(read_status(FilesStore(t)))["status"] == "succeeded"
     asked = [c for c in t.calls if c["tool"] == "pick"]
-    assert len(asked) == 2  # the first ask replayed from the journal on each resume
+    assert len(asked) == 1  # the tool call replayed from the journal on each resume
 
 
 def test_answers_cannot_be_changed_by_the_agent(make_feature):

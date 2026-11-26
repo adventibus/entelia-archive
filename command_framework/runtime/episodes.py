@@ -12,8 +12,8 @@ journal (nothing else is kept for it):
     steps                                         every journaled effect, in order: tool and agent
                                                   calls, reads, model turns (name, arguments,
                                                   result)
-    decisions                                     each question a tool asked, with the answer the
-                                                  next call of that tool gave it
+    decisions                                     each decision the agent made: its question and
+                                                  answer
     writes                                        artifact type -> path
 
 Only finished effects are journaled, so a failed call's last attempt is not in its steps. A
@@ -25,28 +25,18 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from .decisions import questions_in
+from .decisions import DECISION
 from .durable import journal_path
 from .runner import Store, read_status
 
 
 def decisions_of(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Each question asked in `steps`, with the answer the next call of the same tool gave."""
-    found = []
-    for index, step in enumerate(steps):
-        for question in questions_in(step.get("result")):
-            later = (s for s in steps[index + 1 :] if s["name"] == step["name"])
-            answer_step = next(later, None)
-            answers = (answer_step or {}).get("arguments", {}).get("answers", {})
-            found.append(
-                {
-                    "tool": step["name"],
-                    **question,
-                    "answered": question["id"] in answers,
-                    "answer": answers.get(question["id"]),
-                }
-            )
-    return found
+    """Each decision in `steps`: the question asked and the answer given."""
+    return [
+        {**step.get("arguments", {}), "answer": (step.get("result") or {}).get("answer")}
+        for step in steps
+        if step.get("name") == DECISION
+    ]
 
 
 async def _journal(store: Store, run: int, call_id: str) -> list[dict[str, Any]]:

@@ -4,14 +4,12 @@ envelope."""
 from .artifacts import STATE_PATH, Artifact, artifact_path, trace_path
 from .context import INDEX_PATH, Context, ContractBroken, NotDeclared, SyncContext
 from .decisions import (
-    DECISIONS_NEEDED,
+    DECISION,
     Answerer,
     AwaitingAnswer,
-    DecisionFailed,
     PersonAnswers,
     by_default,
-    call_deciding,
-    questions_in,
+    decide,
 )
 from .durable import JOURNAL_DIR, STATUS_PATH, ReplayMismatch, StatusBoard
 from .episodes import decisions_of, read_episodes
@@ -49,7 +47,7 @@ from .workspace import SKILLS_FOLDER, Workspace, own_root
 __all__ = [
     "AGENT_MODES",
     "AGENT_PREFIX",
-    "DECISIONS_NEEDED",
+    "DECISION",
     "DEFAULT_MODE",
     "INDEX_PATH",
     "JOURNAL_DIR",
@@ -69,7 +67,6 @@ __all__ = [
     "Context",
     "ContractBroken",
     "Contracts",
-    "DecisionFailed",
     "ModeNotSupported",
     "NotDeclared",
     "NothingToResume",
@@ -85,13 +82,12 @@ __all__ = [
     "Workspace",
     "artifact_path",
     "by_default",
-    "call_deciding",
+    "decide",
     "decisions_of",
     "invoke",
     "load_agent",
     "load_skill",
     "own_root",
-    "questions_in",
     "read_episodes",
     "read_status",
     "results_as_dicts",
