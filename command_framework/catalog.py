@@ -17,6 +17,9 @@ from pathlib import Path
 from .agent import Agent, AgentDefinitionError
 from .runtime.spec import AGENT_PREFIX, SKILL_AGENT_ENTRY, AgentRegistry, AgentSpec
 
+#: Agents the framework itself provides: `core:decider`.
+CORE = "core:"
+
 
 def split_ref(ref: str) -> tuple[str, str]:
     feature, sep, agent_id = ref.partition(":")
@@ -57,12 +60,21 @@ class Catalog:
     def spec(self, ref: str) -> AgentSpec | None:
         if ref in self.extra:
             return self.extra[ref][1]
+        if ref.startswith(CORE):
+            return None
         feature, agent_id = split_ref(ref)
         return self.registry(feature).get(agent_id)
 
     def agent_class(self, ref: str) -> type[Agent]:
         if ref in self.extra:
             return self.extra[ref][0]
+        if ref not in self._classes and ref.startswith(CORE):
+            from . import agentic
+
+            builtins = {f"{CORE}decider": agentic.Decider}
+            if ref not in builtins:
+                raise KeyError(f"no built-in agent {ref!r}")
+            self._classes[ref] = builtins[ref]
         if ref not in self._classes:
             spec = self.spec(ref)
             assert spec is not None
