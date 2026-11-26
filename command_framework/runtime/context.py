@@ -2,7 +2,7 @@
 
     await ctx.call("files.read_file", path="inbox/a.md")     # an MCP tool
     await ctx.call("agent.digest", max_words=20)              # another agent: a child call
-    await ctx.input("documents")                              # data in the session, by type
+    await ctx.input("documents")                              # data in the session (or attached)
     await ctx.write("digest", payload, summary=...)           # an output
     await ctx.status()                                        # what ran, what exists, what is ready
     await ctx.workspace.read("skills/<skill>/SKILL.md")       # this call's files (skills installed)
@@ -83,6 +83,11 @@ class Context:
     @property
     def scenario(self) -> dict[str, Any]:
         return self._run.scenario
+
+    def asked_at(self, key: str) -> float | None:
+        """When a person was first asked the decision `key` in an earlier attempt (epoch
+        seconds), or None."""
+        return self._run.asked.get(key)
 
     @property
     def attempt(self) -> int:
@@ -188,36 +193,41 @@ class Context:
         return await self.call(f"{server}.{name}", **(arguments or {}))
 
     # ---- session data -----------------------------------------------------------------------
-    def _path_of(self, names: tuple[str, ...]) -> str:
-        """`(type,)` -> where the agent that wrote it put it; `(agent, type)` -> that agent's."""
+    def _path_of(self, names: tuple[str, ...]) -> tuple[Any, str]:
+        """(store, path): `(type,)` -> where the agent that wrote it put it, in this session or
+        else the first attached one that holds it; `(agent, type)` -> that agent's, here."""
         artifact_type = names[-1]
         if not self.agent.may_read(artifact_type):
             raise NotDeclared(f"agent {self.agent.id} did not declare reading {artifact_type}")
         if len(names) == 2:
-            return artifact_path(names[0], artifact_type)
-        if artifact_type not in self._run.index:
-            raise KeyError(f"no agent has written {artifact_type} in this session yet")
-        return self._run.index[artifact_type]
+            return self._run.store, artifact_path(names[0], artifact_type)
+        if artifact_type in self._run.index:
+            return self._run.store, self._run.index[artifact_type]
+        for other in self._run.attached:
+            if artifact_type in other.index:
+                return other.store, other.index[artifact_type]
+        raise KeyError(f"no agent has written {artifact_type} in this session yet")
 
     async def input(self, *names: str) -> Artifact:
-        """An artifact in the session: `input("documents")`, or `input("intake", "documents")`
-        for one agent's. As it was at this point of the run, also when resumed."""
-        path = self._path_of(names)
+        """An artifact in the session (or an attached one): `input("documents")`, or
+        `input("intake", "documents")` for one agent's. As it was at this point of the run, also
+        when resumed."""
+        store, path = self._path_of(names)
 
         async def produce() -> Any:
-            return json.loads(await self._run.store.get(path))
+            return json.loads(await store.get(path))
 
         data, _replayed = await self.recorded("input." + "/".join(names), {}, produce)
         return Artifact.model_validate(data)
 
     async def has_input(self, *names: str) -> bool:
         try:
-            path = self._path_of(names)
+            store, path = self._path_of(names)
         except KeyError:
-            path = ""
+            store, path = None, ""
 
         async def produce() -> bool:
-            return bool(path) and bool(await self._run.store.exists(path))
+            return store is not None and bool(await store.exists(path))
 
         found, _replayed = await self.recorded("has_input." + "/".join(names), {}, produce)
         return bool(found)
@@ -251,9 +261,19 @@ class Context:
             return {"stages": {}}
         return json.loads(await self._run.store.get(STATE_PATH))  # type: ignore[no-any-return]
 
+    async def _state_with_attached(self) -> dict[str, Any]:
+        """The attached sessions' stages (later attached first), then this session's over them."""
+        stages: dict[str, Any] = {}
+        for other in reversed(self._run.attached):
+            if await other.store.exists(STATE_PATH):
+                stages.update(json.loads(await other.store.get(STATE_PATH)).get("stages") or {})
+        state = await self._current_state()
+        return {**state, "stages": {**stages, **(state.get("stages") or {})}}
+
     async def state(self) -> dict[str, Any]:
-        """The run's cumulative state, as it was at this point of the run."""
-        value, _replayed = await self.recorded("state", {}, self._current_state)
+        """The run's cumulative state (with the attached sessions' stages), as it was at this
+        point of the run."""
+        value, _replayed = await self.recorded("state", {}, self._state_with_attached)
         return dict(value)
 
     async def record_state(self, entry: dict[str, Any]) -> None:
@@ -292,7 +312,7 @@ class Context:
         `agents`: for each agent this one may call, what it reads and writes, whether its reads
         are all there (`ready`) and whether what it writes already exists (`done`)."""
         board = self._run.board.as_dict()
-        existing = set(self._run.index)
+        existing = set(self._run.index).union(*(a.index for a in self._run.attached))
         agents = {}
         for child in self.agent.agents_called():
             spec = self._run.registry.get(child)
@@ -303,7 +323,8 @@ class Context:
                 "ready": all(r in existing for r in spec.reads or ()),
                 "done": bool(spec.writes) and all(w in existing for w in spec.writes or ()),
             }
-        return {"run": board, "artifacts": sorted(existing), "agents": agents}
+        attached = {a.name: sorted(a.index) for a in self._run.attached}
+        return {"run": board, "artifacts": sorted(existing), "agents": agents, "attached": attached}
 
 
 class SyncContext:

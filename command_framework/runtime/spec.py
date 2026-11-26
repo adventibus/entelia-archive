@@ -14,12 +14,13 @@ A folder's name is its id and must be unique in the feature. Two node sets:
     description: Summarizes each note.
     modes: [python, llm]                # ways run(ctx) can go (default [python])
     reads: [documents]                  # artifact types it needs in the session
-    optional_reads: []
+    optional_reads: []                  # may be missing; ["*"]: any type (a run reader)
     writes: [digest]
     tools: [files.read_file, agent.intake]   # MCP tools and other agents it may call
     skills: [note-style]                # skills installed in its workspace when it starts
     workspace: own                      # shared (the session, default) or own (a sub-space)
     phase: scope                        # optional label, kept in the run's state
+    cache: false                        # true: reuse results across sessions (runtime.cache)
 
     # notes/note-style/SKILL.md          (the Agent Skills format Google ADK loads)
     ---
@@ -63,6 +64,8 @@ AGENT_MODES = ("python", "llm")
 DEFAULT_MODE = "python"
 AGENT_PREFIX = "agent."
 WORKSPACES = ("shared", "own")
+#: In `optional_reads`: the agent may read any artifact type (a reader of finished runs).
+ANY_TYPE = "*"
 AGENT_FILE = "agent.yaml"
 SKILL_FILE = "SKILL.md"
 #: The Agent Skills name rule Google ADK enforces when it loads a skill.
@@ -135,6 +138,10 @@ class AgentSpec:
     workspace: str = "shared"
     #: A free label for the agent's place in a larger procedure, kept in the run's state.
     phase: str = ""
+    #: Whether its results are looked up in the run's cache (`runtime.cache`), and the version
+    #: to raise when code outside its folder or its tools change its results.
+    cache: bool = False
+    cache_version: str = ""
     description: str = ""
     folder: Path | None = None
 
@@ -147,7 +154,11 @@ class AgentSpec:
         return self.tools is None or name in self.tools
 
     def may_read(self, artifact_type: str) -> bool:
-        return self.reads is None or artifact_type in (*self.reads, *self.optional_reads)
+        return (
+            self.reads is None
+            or ANY_TYPE in self.optional_reads
+            or artifact_type in (*self.reads, *self.optional_reads)
+        )
 
     def may_write(self, artifact_type: str) -> bool:
         return self.writes is None or artifact_type in self.writes
@@ -226,6 +237,8 @@ def load_agent(module: str, folder: Path) -> AgentSpec:
         phase=str(declared.get("phase") or ""),
         description=str(declared.get("description") or ""),
         folder=folder,
+        cache=bool(declared.get("cache", False)),
+        cache_version=str(declared.get("cache_version") or ""),
     )
 
 
@@ -328,6 +341,7 @@ class AgentRegistry:
 __all__ = [
     "AGENT_MODES",
     "AGENT_PREFIX",
+    "ANY_TYPE",
     "DEFAULT_MODE",
     "SKILL_AGENT_ENTRY",
     "WORKSPACES",

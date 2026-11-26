@@ -61,7 +61,11 @@ class MemoryTools:
         return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
     def _list_files(self, a: dict[str, Any]) -> dict[str, Any]:
-        found = sorted(p for p in self.files if p.startswith(a.get("prefix", "")))
+        found = sorted(
+            p
+            for p in self.files
+            if p.startswith(a.get("prefix", "")) and p > str(a.get("after") or "")
+        )
         return {
             "files": [{"path": p, "bytes": len(self.files[p].encode("utf-8"))} for p in found],
             "truncated": False,

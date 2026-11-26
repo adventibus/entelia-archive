@@ -14,16 +14,20 @@ An answerer is `async (question) -> answer`: `by_default` takes the question's d
 `command_framework.loop.ModelAnswers` asks the agent's model, without tools; `PersonAnswers` asks
 a person: the run stops (`waiting`), the questions are written to `analysis/questions.json`, and a
 resume given the answers (`run_agent(..., resume=True, answers=...)`, read by the agent as
-`ctx.answers`) continues past them.
+`ctx.answers`) continues past them. With the run parameter `answer_timeout_s`, a question still
+unanswered that long after it was first asked takes its default when the run is resumed.
 """
 
 from __future__ import annotations
 
+import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
 #: The journal name of a decision.
 DECISION = "decision"
+#: The run parameter: seconds a person has to answer before the default is taken (on resume).
+ANSWER_TIMEOUT = "answer_timeout_s"
 
 Answerer = Callable[[dict[str, Any]], Awaitable[Any]]
 
@@ -42,7 +46,8 @@ class AwaitingAnswer(RuntimeError):
 
 class PersonAnswers:
     """`await answers(question)`: the person's answer given to this attempt (`ctx.answers`, by
-    `<agent>:<decision id>`), else the run stops waiting for it."""
+    `<agent>:<decision id>`); the default once the run's `answer_timeout_s` has passed since the
+    question was first asked; else the run stops waiting for it."""
 
     def __init__(self, ctx: Any) -> None:
         self.ctx = ctx
@@ -51,6 +56,10 @@ class PersonAnswers:
         key = f"{self.ctx.agent.id}:{question['id']}"
         if key in self.ctx.answers:
             return self.ctx.answers[key]
+        timeout = self.ctx.parameters.get(ANSWER_TIMEOUT)
+        asked = self.ctx.asked_at(key)
+        if timeout is not None and asked is not None and time.time() - asked >= float(timeout):
+            return question["default"]
         raise AwaitingAnswer(key, self.ctx.agent.id, question)
 
 
@@ -73,6 +82,7 @@ async def decide(ctx: Any, question: dict[str, Any], *, answer: Answerer | None 
 
 
 __all__ = [
+    "ANSWER_TIMEOUT",
     "DECISION",
     "Answerer",
     "AwaitingAnswer",

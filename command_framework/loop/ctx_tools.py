@@ -3,6 +3,7 @@
     session_status    always: what ran, which artifacts exist, which of its agents are ready
     read_input        when the agent declares reads: an artifact of the session (`ctx.input`)
     write_output      when the agent declares writes: one of its outputs (`ctx.write`)
+    run_state         when the agent may read any type: the cumulative state (`ctx.state`)
 
 Each goes through `ctx`, so the agent's contract still decides what may be read or written, and
 each effect is journaled and traced like code's. A refused call comes back to the model as
@@ -13,6 +14,8 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from typing import Any
+
+from ..runtime.spec import ANY_TYPE
 
 ToolFunction = Callable[..., Awaitable[dict[str, Any]]]
 
@@ -42,8 +45,18 @@ def read_input(ctx: Any) -> ToolFunction:
             return _refusal(exc)
         return artifact.model_dump(exclude={"schema_version", "fallback"})
 
-    read_input.__doc__ = f"{read_input.__doc__} Readable types: {', '.join(readable)}."
+    names = "any type listed by session_status" if ANY_TYPE in readable else ", ".join(readable)
+    read_input.__doc__ = f"{read_input.__doc__} Readable types: {names}."
     return read_input
+
+
+def run_state(ctx: Any) -> ToolFunction:
+    async def run_state() -> dict[str, Any]:
+        """The run's cumulative state: for each stage that ran (here or in an attached session),
+        its summary, structured facts, assumptions and the artifact types it wrote."""
+        return dict(await ctx.state())
+
+    return run_state
 
 
 def write_output(ctx: Any) -> ToolFunction:
@@ -78,7 +91,9 @@ def builtin_tools(ctx: Any) -> list[ToolFunction]:
         found.append(read_input(ctx))
     if hasattr(ctx, "write") and ctx.agent.writes:
         found.append(write_output(ctx))
+    if hasattr(ctx, "state") and ANY_TYPE in ctx.agent.optional_reads:
+        found.append(run_state(ctx))
     return found
 
 
-__all__ = ["builtin_tools", "read_input", "session_status", "write_output"]
+__all__ = ["builtin_tools", "read_input", "run_state", "session_status", "write_output"]

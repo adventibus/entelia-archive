@@ -19,6 +19,8 @@ SERVER = "files"
 WRITE_CHARS = 500_000
 #: Characters per read response.
 READ_CHARS = 1_000_000
+#: Paths per listing request.
+LIST_PAGE = 1000
 
 
 @dataclass
@@ -61,6 +63,19 @@ class FilesStore:
             more = {"path": path, "content": chunk, "encoding": encoding}
             out = await self._call("append_file", more)
         return out.get("file")
+
+    async def list(self, prefix: str = "") -> list[str]:
+        """Every file path under `prefix`, sorted (page by page)."""
+        paths: list[str] = []
+        while True:
+            arguments = {"prefix": prefix, "limit": LIST_PAGE, "after": paths[-1] if paths else ""}
+            out = await self._call("list_files", arguments)
+            paths += [str(f["path"]) for f in out.get("files") or []]
+            if not out.get("truncated") or not out.get("files"):
+                return paths
+
+    async def delete(self, path: str) -> bool:
+        return bool((await self._call("delete_file", {"path": path})).get("deleted"))
 
     async def append(self, path: str, data: bytes) -> Any:
         """Add text at the end of a file (creating it), in parts if large."""

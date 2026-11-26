@@ -27,6 +27,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Protocol
 
 from .artifacts import trace_path
+from .cache import cache_key, keep, restore
 from .context import INDEX_PATH, Context, SyncContext
 from .decisions import AwaitingAnswer
 from .durable import STATUS_PATH, StatusBoard, dumps
@@ -81,6 +82,22 @@ class RunWaiting(RuntimeError):
         self.questions = questions
 
 
+@dataclass
+class Attached:
+    """A session attached to a run, read-only: its artifacts are read when the run's own session
+    has none of that type, and its cumulative state is under the run's own."""
+
+    name: str
+    store: Store
+    index: dict[str, str]
+
+
+async def attach(name: str, store: Store) -> Attached:
+    """An attached session, with the index of the artifacts it holds."""
+    index = json.loads(await store.get(INDEX_PATH)) if await store.exists(INDEX_PATH) else {}
+    return Attached(name=name, store=store, index=dict(index))
+
+
 class NothingToResume(RuntimeError):
     """`resume=True` on a session with no run, or with a run of another agent."""
 
@@ -89,7 +106,7 @@ class NothingToResume(RuntimeError):
 class AgentResult:
     agent: str
     call_id: str
-    status: str  # succeeded | failed | replayed
+    status: str  # succeeded | cached | failed | replayed
     mode: str
     artifacts: list[str]
     tool_calls: int
@@ -115,8 +132,14 @@ class Run:
     resume: bool = False
     max_depth: int = MAX_DEPTH
     contracts: Contracts | None = None
+    #: Other sessions this run reads from, read-only, in order (`attach`).
+    attached: list[Attached] = field(default_factory=list)
     #: A person's answers to decisions, given to this attempt (`ctx.answers`).
     answers: dict[str, Any] = field(default_factory=dict)
+    #: When each waiting question was first asked (epoch seconds), from the earlier attempts.
+    asked: dict[str, float] = field(default_factory=dict)
+    #: Where agents that opt in (`cache: true`) find and keep results (`runtime.cache`).
+    cache: Store | None = None
     results: list[AgentResult] = field(default_factory=list)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     executor: ThreadPoolExecutor = field(
@@ -189,20 +212,26 @@ async def invoke(
     await run.save_board()
     started = time.perf_counter()
     error: BaseException | None = None
+    cached = False
     try:
         await ctx.load_journal()
         await install_skills(ctx, [run.registry.skill(s) for s in spec.skills])
-        function = spec.callable()
-        if inspect.iscoroutinefunction(function):
-            await function(ctx)
-        else:
-            loop = asyncio.get_running_loop()
-            await loop.run_in_executor(run.executor, function, SyncContext(ctx, loop))
+        key = await cache_key(ctx) if run.cache is not None and spec.cache else None
+        cached = key is not None and await restore(run.cache, key, ctx)
+        if not cached:
+            function = spec.callable()
+            if inspect.iscoroutinefunction(function):
+                await function(ctx)
+            else:
+                loop = asyncio.get_running_loop()
+                await loop.run_in_executor(run.executor, function, SyncContext(ctx, loop))
+            if key is not None:
+                await keep(run.cache, key, ctx)
         await ctx.record_outcome()
     except Exception as exc:
         error = exc
     await run.store.write(trace_path(agent_id), dumps(ctx.calls), "application/json")
-    status = "failed" if error else "succeeded"
+    status = "failed" if error else ("cached" if cached else "succeeded")
     run.board.calls[call_id].update(
         status=status,
         writes=dict(ctx.written),
@@ -224,7 +253,7 @@ async def invoke(
     )
     if error is not None:
         raise AgentFailed(agent_id, error) from error
-    return {"agent": agent_id, "status": "succeeded", "mode": mode, "writes": dict(ctx.written)}
+    return {"agent": agent_id, "status": status, "mode": mode, "writes": dict(ctx.written)}
 
 
 async def read_status(store: Store) -> dict[str, Any] | None:
@@ -248,11 +277,16 @@ async def run_agent_async(
     max_depth: int = MAX_DEPTH,
     contracts: Contracts | None = None,
     answers: dict[str, Any] | None = None,
+    attached: dict[str, Store] | None = None,
+    cache: Store | None = None,
 ) -> list[AgentResult]:
     """Run one agent (and every agent it calls) in one session; returns each call's result in
     the order they finished. With `resume=True`, continue the session's last run of this agent:
     calls that finished replay from the journal, with the run's own mode and parameters. With
     `contracts`, every artifact is checked against its type's contract before it is written.
+    With `attached` ({name: store} of other sessions), an artifact the session does not hold is
+    read from the first attached session that does (a plan reading a finished analysis).
+    With `cache`, agents that declare `cache: true` reuse results kept there (`runtime.cache`).
     Raises AgentFailed if the top agent fails."""
     if agent_mode not in AGENT_MODES:
         raise ModeNotSupported(f"unknown agent mode {agent_mode!r}; known: {list(AGENT_MODES)}")
@@ -274,6 +308,11 @@ async def run_agent_async(
     elif await store.exists(SCENARIO_PATH):
         scenario = json.loads(await store.get(SCENARIO_PATH))
     index = json.loads(await store.get(INDEX_PATH)) if await store.exists(INDEX_PATH) else {}
+    asked: dict[str, float] = {}
+    if resume and await store.exists(QUESTIONS_PATH):
+        for q in json.loads(await store.get(QUESTIONS_PATH)):
+            if q.get("asked_at") is not None:
+                asked[str(q["key"])] = float(q["asked_at"])
     run = Run(
         registry=registry,
         store=store,
@@ -288,6 +327,9 @@ async def run_agent_async(
         max_depth=max_depth,
         contracts=contracts,
         answers=dict(answers or {}),
+        attached=[await attach(name, s) for name, s in (attached or {}).items()],
+        asked=asked,
+        cache=cache,
     )
     try:
         await invoke(run, agent_id, {}, agent_id, None)
@@ -296,7 +338,8 @@ async def run_agent_async(
         waiting = _awaiting(failure)
         board.status = "waiting" if waiting else "failed"
         if waiting:
-            questions = [w.pending() for w in waiting]
+            now = time.time()
+            questions = [{**w.pending(), "asked_at": run.asked.get(w.key, now)} for w in waiting]
             await store.write(QUESTIONS_PATH, dumps(questions), "application/json")
             raise RunWaiting(questions) from failure
         raise
@@ -339,6 +382,7 @@ __all__ = [
     "SCENARIO_PATH",
     "AgentFailed",
     "AgentResult",
+    "Attached",
     "Contracts",
     "ModeNotSupported",
     "NothingToResume",
@@ -346,6 +390,7 @@ __all__ = [
     "RunWaiting",
     "Store",
     "Tools",
+    "attach",
     "invoke",
     "read_status",
     "results_as_dicts",
