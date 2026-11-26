@@ -2,7 +2,7 @@
 
 A model has no use for real coordinates: positions, distances and areas are computed by tools,
 and the model only reads what was computed. A coordinate in a prompt is one a model can change
-and hand back, and the changed value would then look computed. So every military grid reference
+and hand back, and the changed value would then look computed. So every grid reference
 (MGRS, with or without its zone, 2 to 5 digits per axis) leaves as `GRID-001`, `GRID-002`, ... in
 the order first met, and every token in a reply is turned back into the reference it stands for.
 A token the mask never issued stays as it is: a coordinate the model made up should stay visible,
