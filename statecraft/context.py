@@ -298,7 +298,7 @@ class Context:
     async def describe(self, root: str) -> dict[str, Any]:
         """Another run's progress, read only: its agent and status, which of its agents (by
         name) succeeded, which are suspended on a fault, and what each published."""
-        tree = await self._services.store.tree(root)
+        tree = await self._services.visible_tree(root)  # a fork's inherited agents count too
         if not tree:
             raise KeyError(f"no root {root}")
         head = next(r for r in tree if r.id == root)
