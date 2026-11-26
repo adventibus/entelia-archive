@@ -16,7 +16,7 @@ from command_framework.agent import Agent, Done, Spawn, Wait, state
 from command_framework.agentic import AgenticAgent, ScriptedModel, call, say
 from command_framework.catalog import Catalog
 from command_framework.engine import Engine
-from command_framework.runtime.spec import AgentSpec
+from command_framework.spec import AgentSpec
 from command_framework.stores import MemoryStore
 from command_framework.workspace import LocalFiles
 

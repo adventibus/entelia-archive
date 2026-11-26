@@ -21,9 +21,9 @@ import json
 from typing import TYPE_CHECKING, Any
 
 from .agent import StepEffects
+from .artifacts import Artifact
 from .process import Lease, Record
-from .runtime.artifacts import Artifact
-from .runtime.spec import AGENT_PREFIX, AgentSpec
+from .spec import AGENT_PREFIX, AgentSpec
 from .views import cumulative_state
 from .workspace import HOME_FOLDERS, Files, clean, home
 

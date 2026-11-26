@@ -1,107 +1,63 @@
-"""Output contracts: what an agent writes meets its type's contract, or is not written.
+"""Output contracts: what an agent publishes meets its type's contract, or is not published.
 
-What must hold
-  * with contracts, a payload that breaks its type's contract is refused before it is written,
-    and the agent call fails saying why;
-  * a payload that meets it is written; a type without a contract is not checked;
-  * a model writing through `write_output` gets the refusal back and can write again;
-  * the contracts come from the `artifacts` tools (`ArtifactContracts`), the types read once.
+What must hold: with contracts, a payload that breaks its type's contract is refused before it is
+staged, the state faults saying why, and nothing is published; a payload that meets it is
+published; without contracts nothing is checked.
 """
 
 from __future__ import annotations
 
-import json
+from typing import Any
 
-import pytest
-
-from command_framework.adapters import ArtifactContracts, FilesStore
-from command_framework.loop import ScriptedLlm, call, say
-from command_framework.runtime import AgentFailed, run_agent
-from command_framework.testing import MemoryTools
-
-COUNTER = (
-    """\
-    id: counter
-    modes: [python, llm]
-    writes: [count, note]
-    """,
-    """\
-    from command_framework.loop import ModelAgent
-
-    async def run(ctx):
-        if ctx.agent_mode == "llm":
-            await ModelAgent(ctx, instruction="Count.").ask("Count and write it.")
-            return
-        await ctx.write("note", {"anything": True})
-        await ctx.write("count", ctx.parameters["count"])
-    """,
-)
+from command_framework.agent import Agent, Done, state
+from command_framework.catalog import Catalog
+from command_framework.engine import Engine
+from command_framework.stores import MemoryStore
+from command_framework.workspace import LocalFiles
 
 
-def tools() -> MemoryTools:
-    """The `artifacts` tools for one type, `count`, whose payload needs an integer `n`."""
+class Contracts:
+    async def check(self, artifact_type: str, payload: dict[str, Any]) -> list[str]:
+        return [] if "count" in payload else [f"{artifact_type}: count is required"]
 
-    def validate(arguments: dict) -> dict:
-        value = arguments["value"]
-        errors = [] if isinstance(value.get("n"), int) else ["n: must be an integer"]
-        return {"ok": not errors, "type": arguments["type"], "errors": errors}
 
-    return MemoryTools(
-        handlers={
-            "artifacts.types_list": lambda _a: {"types": [{"name": "count"}]},
-            "artifacts.validate": validate,
-        }
+class Writer(Agent):
+    start = "write"
+
+    @state
+    async def write(self, ctx, data):
+        await ctx.write("tally", dict(ctx.input))
+        return Done
+
+
+def engine(tmp_path, contracts: Any) -> Engine:
+    return Engine(
+        store=MemoryStore(),
+        files=LocalFiles(tmp_path),
+        tools=None,
+        catalog=Catalog({}, extra={"t:writer": (Writer, None)}),
+        contracts=contracts,
     )
 
 
-def run(make_feature, t, **options):
-    feature = make_feature({"counter": COUNTER})
-    return run_agent(
-        feature, "counter", store=FilesStore(t), tools=t, contracts=ArtifactContracts(t), **options
-    )
+async def test_a_broken_payload_is_refused_and_not_published(tmp_path) -> None:
+    e = engine(tmp_path, Contracts())
+    root = await e.spawn("t:writer", {"other": 1})
+    [row] = await e.run(root, scan_every=0.01)
+    assert row["view"] == "suspended" and "count is required" in row["error"]
+    assert (await e.store.load(root)).published == {}
 
 
-def test_a_broken_payload_is_refused_and_not_written(make_feature):
-    t = tools()
-    with pytest.raises(AgentFailed, match="count does not meet its contract: n: must be"):
-        run(make_feature, t, parameters={"count": {"n": "three"}})
-    assert "artifacts/counter/count.json" not in t.files
-    assert "artifacts/counter/note.json" in t.files  # no contract, not checked
+async def test_a_payload_that_meets_it_is_published(tmp_path) -> None:
+    e = engine(tmp_path, Contracts())
+    root = await e.spawn("t:writer", {"count": 2})
+    [row] = await e.run(root, scan_every=0.01)
+    assert row["view"] == "succeeded"
+    assert (await e.artifact(root, "tally"))["payload"] == {"count": 2}
 
 
-def test_a_payload_that_meets_it_is_written_and_types_are_read_once(make_feature):
-    t = tools()
-    run(make_feature, t, parameters={"count": {"n": 3}})
-    assert json.loads(t.files["artifacts/counter/count.json"])["payload"] == {"n": 3}
-    assert [c["tool"] for c in t.calls if c["server"] == "artifacts"] == ["types_list", "validate"]
-
-
-def test_a_model_gets_the_refusal_back_and_writes_again(make_feature):
-    steps = [
-        call("write_output", artifact_type="count", payload={"n": "3"}),
-        call("write_output", artifact_type="count", payload={"n": 3}),
-        say("Written."),
-    ]
-    answers: list[dict] = []
-
-    def step(request) -> dict:
-        """The next step after as many tool answers as the conversation holds."""
-        answers[:] = [
-            p.function_response.response
-            for c in request.contents
-            for p in c.parts or []
-            if p.function_response is not None
-        ]
-        return steps[len(answers)]
-
-    t = tools()
-    run(make_feature, t, agent_mode="llm", model=ScriptedLlm(step_fn=step))
-    assert json.loads(t.files["artifacts/counter/count.json"])["payload"] == {"n": 3}
-    assert "does not meet its contract" in answers[0]["error"]
-
-
-def test_without_contracts_nothing_is_checked(make_feature):
-    t = MemoryTools()
-    feature = make_feature({"counter": COUNTER})
-    run_agent(feature, "counter", store=FilesStore(t), tools=t, parameters={"count": {"n": "x"}})
-    assert json.loads(t.files["artifacts/counter/count.json"])["payload"] == {"n": "x"}
+async def test_without_contracts_nothing_is_checked(tmp_path) -> None:
+    e = engine(tmp_path, None)
+    root = await e.spawn("t:writer", {"other": 1})
+    [row] = await e.run(root, scan_every=0.01)
+    assert row["view"] == "succeeded"

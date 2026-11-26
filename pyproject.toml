@@ -1,18 +1,16 @@
 [project]
 name = "command-framework"
 version = "0.1.0"
-description = "The engine: agents (specs, async context, runner), tool transport and session store adapters, ModelAgent"
+description = "The engine: a durable process runtime for semi-agentic systems (agents as state machines, a fenced state store, the agentic loop without ADK)"
 requires-python = ">=3.11"
 dependencies = [
   "anyio>=4",
+  "httpx>=0.27",
+  "jsonschema>=4.20",
   "mcp>=2.3",
   "pydantic>=2.7,<3",
   "pyyaml>=6.0",
 ]
-
-[project.optional-dependencies]
-# The agentic loop for `impl: llm` agents.
-loop = ["google-adk[extensions]>=2.15", "jsonschema>=4.20"]
 
 [build-system]
 requires = ["setuptools>=68"]

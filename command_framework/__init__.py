@@ -1,32 +1,28 @@
-"""command_framework: the engine, and nothing more.
+"""command_framework: the engine, a durable process runtime for semi-agentic systems.
 
-    runtime/    agents (one folder each, agent.yaml + agent.py), the context each call gets,
-                the runner, the artifact envelope
-    adapters/   tool transport (MCP over HTTP) and the session store (the `files` tool)
-    loop/       model-driven steps: ModelAgent over Google ADK (optional extra `loop`)
-    testing     in-memory tools for testing agents without servers
+    agent       Agent, @state, Spawn, Wait, Done: an agent is a state machine
+    agentic     AgenticAgent (the model loop as states), the Model port, core:decider
+    engine      Engine: spawn, signal, answer, events, run
+    stores      the state store: memory (tests) and SQLite (local)
+    workspace   the files port; adapters/ for MCP and the `files` tool
 
-It knows no application domain: features, their rules and their data live above it.
+It knows no application domain: features, their rules and their data live above it. Design:
+docs/framework-design.md.
 """
 
-from .runtime import (
-    AgentFailed,
-    AgentRegistry,
-    Artifact,
-    Context,
-    NotDeclared,
-    read_status,
-    run_agent,
-    run_agent_async,
-)
+from .agent import Agent, ChildFailed, Done, Spawn, Wait, state
+from .artifacts import Artifact
+from .catalog import Catalog
+from .engine import Engine
 
 __all__ = [
-    "AgentFailed",
-    "AgentRegistry",
+    "Agent",
     "Artifact",
-    "Context",
-    "NotDeclared",
-    "read_status",
-    "run_agent",
-    "run_agent_async",
+    "Catalog",
+    "ChildFailed",
+    "Done",
+    "Engine",
+    "Spawn",
+    "Wait",
+    "state",
 ]

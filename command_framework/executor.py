@@ -25,7 +25,7 @@ from .agent import run_state
 from .catalog import Catalog
 from .context import Context
 from .process import ChildView, Fault, Lease, Record, Transition
-from .runtime.spec import AGENT_PREFIX, AgentSpec
+from .spec import AGENT_PREFIX, AgentSpec
 from .store import Busy, Conflict, Fenced, StateStore
 from .transitions import (
     InvalidAnswer,

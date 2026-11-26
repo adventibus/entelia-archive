@@ -20,8 +20,8 @@ from __future__ import annotations
 import json
 from typing import Any, Protocol
 
+from .artifacts import STATE_PATH, artifact_path
 from .process import Record
-from .runtime.artifacts import STATE_PATH, artifact_path
 
 INDEX_PATH = "analysis/artifacts.json"
 SCENARIO_PATH = "input/workspace_snapshot.json"

@@ -35,7 +35,7 @@ the feature. An agent outside `agents/` or a skill outside `skills/` is reported
     instructions ...
 
 A skill whose `metadata` declares what it writes is also an agent: the general, model-driven agent
-(`command_framework.loop.skill_agent`) with the skill as its instruction and the skill's tools.
+(`command_framework.agentic.SkillAgent`) with the skill as its instruction and the skill's tools.
 It is called like any agent, with the goal as input: `ctx.call("agent.notes-brief", goal=...)`.
 
     ---
@@ -57,7 +57,6 @@ from __future__ import annotations
 import importlib
 import importlib.util
 import re
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -75,7 +74,7 @@ SKILL_FILE = "SKILL.md"
 #: The Agent Skills name rule Google ADK enforces when it loads a skill.
 SKILL_NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 #: The agent a skill with a contract runs as.
-SKILL_AGENT_ENTRY = "command_framework.loop.skill_agent:run"
+SKILL_AGENT_ENTRY = "command_framework.agentic:SkillAgent"
 #: Artifact types the framework's own agents write (`core:decider` writes `decision`).
 CORE_WRITES = frozenset({"decision"})
 #: Folders of a feature that never hold agents or skills.
@@ -173,10 +172,6 @@ class AgentSpec:
         return [
             t.removeprefix(AGENT_PREFIX) for t in self.tools or () if t.startswith(AGENT_PREFIX)
         ]
-
-    def callable(self) -> Callable[[Any], Any]:
-        module, _, name = self.entry.partition(":")
-        return getattr(importlib.import_module(module), name)  # type: ignore[no-any-return]
 
 
 def _strings(value: Any) -> tuple[str, ...]:

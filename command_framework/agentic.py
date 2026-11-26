@@ -33,7 +33,7 @@ import httpx
 
 from .agent import Agent, Done, Spawn, Wait, state
 from .grid_mask import GridMask
-from .runtime.spec import AGENT_PREFIX
+from .spec import AGENT_PREFIX
 
 # ---- the model port -------------------------------------------------------------------------
 

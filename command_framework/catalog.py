@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .agent import Agent, AgentDefinitionError
-from .runtime.spec import AGENT_PREFIX, SKILL_AGENT_ENTRY, AgentRegistry, AgentSpec
+from .spec import AGENT_PREFIX, SKILL_AGENT_ENTRY, AgentRegistry, AgentSpec
 
 #: Agents the framework itself provides: `core:decider`.
 CORE = "core:"
