@@ -446,6 +446,11 @@ async for event in engine.events(root, since=seq):
     ...
 ```
 
+A root may be **attached** to another root's workspace (`engine.spawn(ref, input,
+workspace=<root>)`): its tools and files work in that session, so a conversation about a finished
+run reads the run's files and views; its own objects stay under its home, its input is written
+beside the run's, and it never rewrites the run's views.
+
 ### Two stores with different guarantees
 
 | | `StateStore` | `Workspace` |
