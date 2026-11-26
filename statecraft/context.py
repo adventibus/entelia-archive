@@ -31,6 +31,10 @@ if TYPE_CHECKING:
     from .executor import Services
 
 
+#: Paths every agent may read: shared files, the engine's files, and the views (`views.py`).
+VIEW_PATHS = ("shared/", "run/", "artifacts/", "analysis/", "input/")
+
+
 class NotDeclared(PermissionError):
     """An agent read, wrote or called something its `agent.yaml` does not declare."""
 
@@ -67,7 +71,7 @@ class AgentFiles:
         )
 
     async def _check_read(self, path: str) -> None:
-        if path.startswith("shared/") or path.startswith("run/") or self._mine(path):
+        if path.startswith(VIEW_PATHS) or self._mine(path):
             return
         if path.startswith("home/"):
             rest = path.removeprefix("home/").split("/")

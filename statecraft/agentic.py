@@ -417,7 +417,8 @@ class AgenticAgent(Agent):
         writes = ctx.spec.writes if ctx.spec is not None else None
         return writes[0] if writes else None
 
-    def _declared(self, ctx) -> list[str]:
+    def model_tools(self, ctx) -> list[str]:
+        """The declared tools this agent's model may use (all of them, or `offered`)."""
         declared = list(ctx.spec.tools or ()) if ctx.spec is not None else []
         if self.offered is not None:
             declared = [t for t in declared if t in self.offered] or list(self.offered)
@@ -428,7 +429,7 @@ class AgenticAgent(Agent):
         return ("Skills you can load with `load_skill`: " + ", ".join(skills)) if skills else ""
 
     def _tools(self, ctx) -> list[dict[str, Any]]:
-        declared = self._declared(ctx)
+        declared = self.model_tools(ctx)
         describe = getattr(ctx._services.tools_of(ctx.id), "describe", None)
         out = []
         for name in declared:
@@ -536,7 +537,7 @@ class AgenticAgent(Agent):
         if name == "spawn_agent":
             child = str(arguments.get("name") or "")
             agent = str(arguments.get("agent") or "")
-            if f"{AGENT_PREFIX}{agent}" not in self._declared(ctx):
+            if f"{AGENT_PREFIX}{agent}" not in self.model_tools(ctx):
                 return {"error": f"you cannot spawn {agent!r}"}
             if not re.fullmatch(r"[a-z0-9_-]{1,40}", child) or child in ctx.record.children:
                 return {"error": f"choose a new child name (a-z, 0-9, _ or -), not {child!r}"}
@@ -576,7 +577,7 @@ class AgenticAgent(Agent):
             if name == "load_skill":
                 return await ctx.skill(str(arguments.get("name")))
             declared = {
-                model_name_of(t): t for t in self._declared(ctx) if not t.startswith(AGENT_PREFIX)
+                model_name_of(t): t for t in self.model_tools(ctx) if not t.startswith(AGENT_PREFIX)
             }
             if name not in declared:
                 return {"error": f"unknown tool {name!r}"}

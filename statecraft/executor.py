@@ -57,26 +57,39 @@ class Services:
 
     _tools: dict[str, Any] = field(default_factory=dict)
     _files: dict[str, Any] = field(default_factory=dict)
+    _sessions: dict[str, str] = field(default_factory=dict)
 
     def tools_of(self, agent_id: str) -> Any:
         """The tools bound to the agent's root (its session): `tools` itself, or what the
         factory `tools(root_id)` gives, once per root."""
         if hasattr(self.tools, "call"):
             return self.tools
-        root = agent_id.split("/")[0]
-        if root not in self._tools:
-            self._tools[root] = self.tools(root)
-        return self._tools[root]
+        session = self.session_of(agent_id)
+        if session not in self._tools:
+            self._tools[session] = self.tools(session)
+        return self._tools[session]
 
     def files_of(self, agent_id: str) -> Any:
         """The agent's root workspace: a folder of `files` scoped to the root, or what the
         factory `files(root_id)` gives (a session the tools also see), once per root."""
-        root = agent_id.split("/")[0]
+        session = self.session_of(agent_id)
         if hasattr(self.files, "get"):
-            return ScopedFiles(self.files, root)
-        if root not in self._files:
-            self._files[root] = self.files(root)
-        return self._files[root]
+            return ScopedFiles(self.files, session)
+        if session not in self._files:
+            self._files[session] = self.files(session)
+        return self._files[session]
+
+    def session_of(self, agent_id: str) -> str:
+        """The workspace (session) an agent's root works in: its own, or the one it was attached
+        to (`prepare` learns it from the root's record)."""
+        root = agent_id.split("/")[0]
+        return self._sessions.get(root, root)
+
+    async def prepare(self, agent_id: str) -> None:
+        root = agent_id.split("/")[0]
+        if root not in self._sessions:
+            record = await self.store.find(root)
+            self._sessions[root] = (record.workspace if record else None) or root
 
     def catalog_spec(self, ref: str) -> AgentSpec | None:
         try:
@@ -92,6 +105,8 @@ class Services:
         if not self.views:
             return
         root = agent_id.split("/")[0]
+        if self.session_of(root) != root:
+            return  # an attached root reads another run's workspace; its views are that run's
         tree = await self.store.tree(root)
         mark = tuple((r.id, r.revision) for r in tree if r.published or r.notes or not r.parent)
         if self._seen.get(root) == mark:
@@ -145,6 +160,7 @@ def new_record(
     parent: str | None = None,
     name: str | None = None,
     data_input: dict[str, Any] | None = None,
+    workspace: str | None = None,
 ) -> Record:
     cls = catalog.agent_class(ref)
     return Record(
@@ -154,6 +170,7 @@ def new_record(
         parent=parent,
         name=name,
         input=dict(data_input or {}),
+        workspace=workspace,
         code=catalog.code(ref),
         schema_version=cls.schema_version,
         term_state=cls.on_term,
@@ -217,6 +234,7 @@ class Executor:
         return moved
 
     async def _process(self, record: Record) -> bool:
+        await self.s.prepare(record.id)
         lease = await self.store.lease(record.id)
         if lease is not None and lease.valid(self.now()):
             return False  # another executor runs its step
@@ -344,6 +362,7 @@ class Executor:
             return
         heart = asyncio.create_task(self._heartbeat(agent_id, lease))
         try:
+            await self.s.prepare(agent_id)
             await self.s.refresh_views(agent_id)
             outcome = await self._run(record, lease)
             current = await self.store.lease(agent_id)

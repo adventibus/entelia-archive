@@ -72,14 +72,30 @@ class Engine:
 
     # ---- control ------------------------------------------------------------------------------
     async def spawn(
-        self, ref: str, input: dict[str, Any] | None = None, *, root_id: str | None = None
+        self,
+        ref: str,
+        input: dict[str, Any] | None = None,
+        *,
+        root_id: str | None = None,
+        workspace: str | None = None,
     ) -> str:
-        """A new root and its workspace; its input is also written to `shared/input/`."""
+        """A new root and its workspace; its input is also written to `shared/input/`.
+
+        With `workspace`, the root is attached to that root's workspace instead: its tools and
+        files work in that session (it reads the run there, as a conversation about a finished
+        run does), its own objects stay under its home, and it never rewrites that run's views.
+        """
         root_id = root_id or f"{ref.partition(':')[2]}-{uuid.uuid4().hex[:8]}"
         if "/" in root_id:
             raise ValueError("a root id has no '/'")
-        record = new_record(self.services.catalog, ref, root_id, data_input=input)
-        await self.workspace(root_id).put("shared/input/input.json", dumps(record.input))
+        if workspace is not None and await self.store.find(workspace) is None:
+            raise ValueError(f"no root {workspace} to attach to")
+        record = new_record(
+            self.services.catalog, ref, root_id, data_input=input, workspace=workspace
+        )
+        self.services._sessions[root_id] = workspace or root_id
+        given = f"shared/input/{root_id}.json" if workspace else "shared/input/input.json"
+        await self.workspace(root_id).put(given, dumps(record.input))
         if not await self.store.create(record):
             raise ValueError(f"{root_id} exists")
         await install_skills(self.services, record)

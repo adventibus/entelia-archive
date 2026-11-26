@@ -62,6 +62,8 @@ class Record:
     mailbox: list[dict[str, Any]] = field(default_factory=list)
     inbox_applied: int = 0
     notes: dict[str, Any] = field(default_factory=dict)
+    #: A root attached to another root's workspace works in that one (None: its own).
+    workspace: str | None = None
     error: str | None = None
 
     @property
