@@ -158,12 +158,15 @@ class Engine:
         ]
 
     async def artifact(self, root: str, kind: str, by: str | None = None) -> dict[str, Any]:
-        found = [
-            r
-            for r in await self.tree(root)
-            if kind in r.published
-            and (by is None or by in (r.id, r.name) or r.agent.endswith(":" + by))
-        ]
+        """A published artifact of the tree; `by` names its publisher: an agent id or name
+        first, else an agent kind (`<feature>:<by>`)."""
+        await self.services.prepare(root)
+        published = [r for r in await self.tree(root) if kind in r.published]
+        found = published
+        if by is not None:
+            found = [r for r in published if by in (r.id, r.name)] or [
+                r for r in published if r.agent.endswith(":" + by)
+            ]
         if len(found) != 1:
             raise LookupError(f"{kind}: published by {[r.id for r in found]}")
         return json.loads(await self.workspace(root).get(found[0].published[kind]["path"]))
