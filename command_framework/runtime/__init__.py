@@ -2,7 +2,6 @@
 envelope."""
 
 from .artifacts import STATE_PATH, Artifact, artifact_path, trace_path
-from .cache import CACHE_DIR, cache_key
 from .context import INDEX_PATH, Context, ContractBroken, NotDeclared, SyncContext
 from .decisions import (
     ANSWER_TIMEOUT,
@@ -15,21 +14,21 @@ from .decisions import (
 )
 from .durable import JOURNAL_DIR, STATUS_PATH, ReplayMismatch, StatusBoard
 from .episodes import decisions_of, read_episodes
-from .fork import FORK_PATH, CannotFork, SessionFiles, fork_run
 from .runner import (
+    ANSWERS_PATH,
     QUESTIONS_PATH,
     SCENARIO_PATH,
     AgentFailed,
     AgentResult,
-    Attached,
     Contracts,
     ModeNotSupported,
     NothingToResume,
     Run,
     RunWaiting,
+    SessionBusy,
     Store,
     Tools,
-    attach,
+    give_answers,
     invoke,
     read_status,
     results_as_dicts,
@@ -53,12 +52,11 @@ from .workspace import SKILLS_FOLDER, Workspace, own_root
 __all__ = [
     "AGENT_MODES",
     "AGENT_PREFIX",
+    "ANSWERS_PATH",
     "ANSWER_TIMEOUT",
     "ANY_TYPE",
-    "CACHE_DIR",
     "DECISION",
     "DEFAULT_MODE",
-    "FORK_PATH",
     "INDEX_PATH",
     "JOURNAL_DIR",
     "QUESTIONS_PATH",
@@ -73,9 +71,7 @@ __all__ = [
     "AgentSpec",
     "Answerer",
     "Artifact",
-    "Attached",
     "AwaitingAnswer",
-    "CannotFork",
     "Context",
     "ContractBroken",
     "Contracts",
@@ -86,7 +82,7 @@ __all__ = [
     "ReplayMismatch",
     "Run",
     "RunWaiting",
-    "SessionFiles",
+    "SessionBusy",
     "SkillSpec",
     "StatusBoard",
     "Store",
@@ -94,12 +90,10 @@ __all__ = [
     "Tools",
     "Workspace",
     "artifact_path",
-    "attach",
     "by_default",
-    "cache_key",
     "decide",
     "decisions_of",
-    "fork_run",
+    "give_answers",
     "invoke",
     "load_agent",
     "load_skill",

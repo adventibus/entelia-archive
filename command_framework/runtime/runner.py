@@ -1,15 +1,17 @@
 """Running agents: one top-level run, and each agent call within it.
 
 An agent is `async def run(ctx)` (or a plain `def run(ctx)` for synchronous code); `ctx` is its
-`Context`. Calling an agent is like fork(): the child gets its own context (its own contract,
-mode, trace and journal) on the same session, and the call is a coroutine, so the parent may
-await it at once or run several together (`asyncio.TaskGroup`). A child's failure is raised where
+`Context`. Calling an agent starts a child call: it gets its own context (its own contract, mode,
+trace and journal) on the same session, and the call is a coroutine, so the parent may await it
+at once or run several together (`asyncio.TaskGroup`). A child's failure is raised where
 it is awaited. A synchronous agent runs in a worker thread with a `SyncContext`.
 
 Runs are durable (see `durable`): each finished call is journaled in the session and the status
 board (`analysis/status.json`) follows every agent call. `run_agent(..., resume=True)` on the
-same session replays what finished and continues the rest; `read_status(store)` tells anyone
-outside where a session's run is.
+same session replays what finished and continues the rest (`rerun_from=<agent>`: and runs that
+agent and everything after it again); `read_status(store)` tells anyone outside where a session's
+run is. The session is the whole run: an application names a session, and everything else
+(scenario, parameters, a person's answers, the journal) is in it.
 
 The session keeps, besides the artifacts (`artifacts/<agent>/<type>.json`), which agent wrote
 each type (`analysis/artifacts.json`), the cumulative state (`analysis/state.json`) and each
@@ -22,21 +24,25 @@ import asyncio
 import inspect
 import json
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from typing import Any, Protocol
 
-from .artifacts import trace_path
-from .cache import cache_key, keep, restore
+from .artifacts import STATE_PATH, trace_path
 from .context import INDEX_PATH, Context, SyncContext
 from .decisions import AwaitingAnswer
-from .durable import STATUS_PATH, StatusBoard, dumps
+from .durable import STATUS_PATH, StatusBoard, ancestors, calls_from, dumps
 from .spec import AGENT_MODES, DEFAULT_MODE, AgentRegistry
 from .workspace import install_skills
 
 SCENARIO_PATH = "input/workspace_snapshot.json"
 #: The decisions a waiting run needs a person to answer.
 QUESTIONS_PATH = "analysis/questions.json"
+#: A person's answers to them, put there by the application (`give_answers`).
+ANSWERS_PATH = "analysis/answers.json"
+#: How long a run's heartbeat keeps others out of its session, and how often it beats.
+LEASE_SECONDS, BEAT_SECONDS = 120.0, 30.0
 MAX_DEPTH = 8
 
 
@@ -82,20 +88,8 @@ class RunWaiting(RuntimeError):
         self.questions = questions
 
 
-@dataclass
-class Attached:
-    """A session attached to a run, read-only: its artifacts are read when the run's own session
-    has none of that type, and its cumulative state is under the run's own."""
-
-    name: str
-    store: Store
-    index: dict[str, str]
-
-
-async def attach(name: str, store: Store) -> Attached:
-    """An attached session, with the index of the artifacts it holds."""
-    index = json.loads(await store.get(INDEX_PATH)) if await store.exists(INDEX_PATH) else {}
-    return Attached(name=name, store=store, index=dict(index))
+class SessionBusy(RuntimeError):
+    """Another process is running a run in this session."""
 
 
 class NothingToResume(RuntimeError):
@@ -106,7 +100,7 @@ class NothingToResume(RuntimeError):
 class AgentResult:
     agent: str
     call_id: str
-    status: str  # succeeded | cached | failed | replayed
+    status: str  # succeeded | failed | replayed
     mode: str
     artifacts: list[str]
     tool_calls: int
@@ -132,14 +126,10 @@ class Run:
     resume: bool = False
     max_depth: int = MAX_DEPTH
     contracts: Contracts | None = None
-    #: Other sessions this run reads from, read-only, in order (`attach`).
-    attached: list[Attached] = field(default_factory=list)
-    #: A person's answers to decisions, given to this attempt (`ctx.answers`).
+    #: A person's answers to decisions, read from the session (`ctx.answers`).
     answers: dict[str, Any] = field(default_factory=dict)
     #: When each waiting question was first asked (epoch seconds), from the earlier attempts.
     asked: dict[str, float] = field(default_factory=dict)
-    #: Where agents that opt in (`cache: true`) find and keep results (`runtime.cache`).
-    cache: Store | None = None
     results: list[AgentResult] = field(default_factory=list)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     executor: ThreadPoolExecutor = field(
@@ -151,6 +141,7 @@ class Run:
         return self.board.run
 
     async def save_board(self) -> None:
+        self.board.beat = time.time()
         async with self.lock:
             await self.store.write(STATUS_PATH, dumps(self.board.as_dict()), "application/json")
 
@@ -164,7 +155,9 @@ class Run:
     ) -> None:
         """A child call that finished in an earlier attempt: shown, not run again."""
         depth = len(parent._chain) + 1
+        earlier = self.board.calls.get(call_id) or {}
         self.board.calls[call_id] = {
+            "journal": int(earlier.get("journal") or 0),
             "seq": self.board.seq_of(call_id),
             "agent": agent_id,
             "status": "replayed",
@@ -200,7 +193,9 @@ async def invoke(
     spec = run.registry.get(agent_id)
     mode = spec.mode_for(run.agent_mode)
     ctx = Context(run, spec, mode, arguments, call_id, chain)
+    ctx.earlier = run.board.calls.get(call_id)
     run.board.calls[call_id] = {
+        "journal": run.board.generation,
         "seq": run.board.seq_of(call_id),
         "agent": agent_id,
         "status": "running",
@@ -212,26 +207,20 @@ async def invoke(
     await run.save_board()
     started = time.perf_counter()
     error: BaseException | None = None
-    cached = False
     try:
         await ctx.load_journal()
         await install_skills(ctx, [run.registry.skill(s) for s in spec.skills])
-        key = await cache_key(ctx) if run.cache is not None and spec.cache else None
-        cached = key is not None and await restore(run.cache, key, ctx)
-        if not cached:
-            function = spec.callable()
-            if inspect.iscoroutinefunction(function):
-                await function(ctx)
-            else:
-                loop = asyncio.get_running_loop()
-                await loop.run_in_executor(run.executor, function, SyncContext(ctx, loop))
-            if key is not None:
-                await keep(run.cache, key, ctx)
+        function = spec.callable()
+        if inspect.iscoroutinefunction(function):
+            await function(ctx)
+        else:
+            loop = asyncio.get_running_loop()
+            await loop.run_in_executor(run.executor, function, SyncContext(ctx, loop))
         await ctx.record_outcome()
     except Exception as exc:
         error = exc
     await run.store.write(trace_path(agent_id), dumps(ctx.calls), "application/json")
-    status = "failed" if error else ("cached" if cached else "succeeded")
+    status = "failed" if error else "succeeded"
     run.board.calls[call_id].update(
         status=status,
         writes=dict(ctx.written),
@@ -274,45 +263,52 @@ async def run_agent_async(
     agent_mode: str = DEFAULT_MODE,
     model: Any = None,
     resume: bool = False,
+    rerun_from: str | None = None,
     max_depth: int = MAX_DEPTH,
     contracts: Contracts | None = None,
-    answers: dict[str, Any] | None = None,
-    attached: dict[str, Store] | None = None,
-    cache: Store | None = None,
 ) -> list[AgentResult]:
     """Run one agent (and every agent it calls) in one session; returns each call's result in
-    the order they finished. With `resume=True`, continue the session's last run of this agent:
-    calls that finished replay from the journal, with the run's own mode and parameters. With
-    `contracts`, every artifact is checked against its type's contract before it is written.
-    With `attached` ({name: store} of other sessions), an artifact the session does not hold is
-    read from the first attached session that does (a plan reading a finished analysis).
-    With `cache`, agents that declare `cache: true` reuse results kept there (`runtime.cache`).
-    Raises AgentFailed if the top agent fails."""
+    the order they finished. The session holds everything a run is: its scenario, parameters and
+    mode, its journal, artifacts and state, and a person's answers (`give_answers`).
+
+    `resume=True` continues the session's last run of this agent: calls that finished replay
+    from the journal, with the run's own mode and parameters. `rerun_from=<agent>` (with resume)
+    runs that agent's first call and every call that started after it again: what they wrote
+    leaves the session's index and state, and the attempt writes a new journal generation.
+    `contracts` checks every artifact against its type's contract before it is written.
+    A session runs one run at a time (`SessionBusy`). Raises AgentFailed if the top agent fails."""
     if agent_mode not in AGENT_MODES:
         raise ModeNotSupported(f"unknown agent mode {agent_mode!r}; known: {list(AGENT_MODES)}")
+    if rerun_from and not resume:
+        raise ValueError("rerun_from continues a run: pass resume=True")
     registry = package if isinstance(package, AgentRegistry) else AgentRegistry(package)
     previous = await read_status(store)
+    _check_lease(previous)
+    index = json.loads(await store.get(INDEX_PATH)) if await store.exists(INDEX_PATH) else {}
     if resume:
         if previous is None or previous.get("agent") != agent_id:
             raise NothingToResume(f"no run of {agent_id} to resume in this session")
         board = StatusBoard.from_dict(previous)
         board.status, board.attempt = "running", board.attempt + 1
         agent_mode, parameters = board.mode, board.parameters
+        if rerun_from:
+            await _start_rerun(store, board, index, rerun_from)
     else:
         number = int(previous["run"]) + 1 if previous else 1
         board = StatusBoard(
             run=number, agent=agent_id, mode=agent_mode, parameters=dict(parameters or {})
         )
+    board.owner, board.beat = uuid.uuid4().hex, time.time()
     if scenario is not None and not resume:
         await store.write(SCENARIO_PATH, dumps(scenario), "application/json")
     elif await store.exists(SCENARIO_PATH):
         scenario = json.loads(await store.get(SCENARIO_PATH))
-    index = json.loads(await store.get(INDEX_PATH)) if await store.exists(INDEX_PATH) else {}
     asked: dict[str, float] = {}
     if resume and await store.exists(QUESTIONS_PATH):
         for q in json.loads(await store.get(QUESTIONS_PATH)):
             if q.get("asked_at") is not None:
                 asked[str(q["key"])] = float(q["asked_at"])
+    answers = json.loads(await store.get(ANSWERS_PATH)) if await store.exists(ANSWERS_PATH) else {}
     run = Run(
         registry=registry,
         store=store,
@@ -326,11 +322,10 @@ async def run_agent_async(
         resume=resume,
         max_depth=max_depth,
         contracts=contracts,
-        answers=dict(answers or {}),
-        attached=[await attach(name, s) for name, s in (attached or {}).items()],
+        answers=dict(answers),
         asked=asked,
-        cache=cache,
     )
+    beating = asyncio.create_task(_heartbeat(run))
     try:
         await invoke(run, agent_id, {}, agent_id, None)
         board.status = "succeeded"
@@ -344,9 +339,67 @@ async def run_agent_async(
             raise RunWaiting(questions) from failure
         raise
     finally:
+        beating.cancel()
         await run.save_board()
         run.executor.shutdown(wait=False)
     return run.results
+
+
+async def give_answers(store: Store, answers: dict[str, Any]) -> None:
+    """Put a person's answers to a waiting run's questions into the session (`<agent>:<id>` ->
+    answer, added to those given before); the next resume reads them."""
+    known = json.loads(await store.get(ANSWERS_PATH)) if await store.exists(ANSWERS_PATH) else {}
+    await store.write(ANSWERS_PATH, dumps({**known, **answers}), "application/json")
+
+
+def _check_lease(previous: dict[str, Any] | None) -> None:
+    """Refuse a session whose run is still running in another process (its heartbeat is fresh)."""
+    if previous is None or previous.get("status") != "running":
+        return
+    age = time.time() - float(previous.get("beat") or 0.0)
+    if age < LEASE_SECONDS:
+        raise SessionBusy(
+            f"run {previous.get('run')} of {previous.get('agent')} is running in this session"
+            f" (last heartbeat {age:.0f}s ago); a crashed run can be resumed after"
+            f" {LEASE_SECONDS:.0f}s"
+        )
+
+
+async def _heartbeat(run: Run) -> None:
+    """Keep the lease while the run runs: the status board says it is alive."""
+    while True:
+        await asyncio.sleep(BEAT_SECONDS)
+        await run.save_board()
+
+
+async def _start_rerun(
+    store: Store, board: StatusBoard, index: dict[str, str], rerun_from: str
+) -> None:
+    """Set the attempt up to run `rerun_from` and everything after it again: a new journal
+    generation, the dropped calls off the board, what they wrote off the index and the state."""
+    try:
+        first, dropped = calls_from(board.calls, rerun_from)
+    except KeyError as missing:
+        raise NothingToResume(str(missing)) from None
+    gone = {p for c in dropped for p in (board.calls[c].get("writes") or {}).values()}
+    again = {str(board.calls[c].get("agent")) for c in dropped}
+    board.generation += 1
+    board.reruns.append(
+        {
+            "attempt": board.attempt,
+            "from_call": first,
+            "generation": board.generation,
+            "stops": sorted(dropped | set(ancestors(first))),
+        }
+    )
+    board.calls = {c: v for c, v in board.calls.items() if c not in dropped}
+    for artifact_type in [t for t, p in index.items() if p in gone]:
+        del index[artifact_type]
+    await store.write(INDEX_PATH, dumps(index), "application/json")
+    if await store.exists(STATE_PATH):
+        state = json.loads(await store.get(STATE_PATH))
+        stages = {k: v for k, v in (state.get("stages") or {}).items() if k not in again}
+        await store.write(STATE_PATH, dumps({**state, "stages": stages}), "application/json")
 
 
 def _awaiting(failure: BaseException) -> list[AwaitingAnswer]:
@@ -378,19 +431,20 @@ def results_as_dicts(results: list[AgentResult]) -> list[dict[str, Any]]:
 
 
 __all__ = [
+    "ANSWERS_PATH",
     "QUESTIONS_PATH",
     "SCENARIO_PATH",
     "AgentFailed",
     "AgentResult",
-    "Attached",
     "Contracts",
     "ModeNotSupported",
     "NothingToResume",
     "Run",
     "RunWaiting",
+    "SessionBusy",
     "Store",
     "Tools",
-    "attach",
+    "give_answers",
     "invoke",
     "read_status",
     "results_as_dicts",

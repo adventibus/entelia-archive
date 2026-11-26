@@ -41,8 +41,11 @@ def digest(value: Any) -> str:
     ).hexdigest()
 
 
-def journal_path(run_number: int, agent_call_id: str) -> str:
-    return f"{JOURNAL_DIR}/run-{run_number}/{digest(agent_call_id)[:32]}.jsonl"
+def journal_path(run_number: int, agent_call_id: str, generation: int = 0) -> str:
+    """An agent call's journal file; a rerun of the run writes a new generation (the earlier
+    ones stay as they were)."""
+    folder = f"run-{run_number}" if not generation else f"run-{run_number}.g{generation}"
+    return f"{JOURNAL_DIR}/{folder}/{digest(agent_call_id)[:32]}.jsonl"
 
 
 def dumps(value: Any) -> bytes:
@@ -53,7 +56,8 @@ def dumps(value: Any) -> bytes:
 class StatusBoard:
     """The run's status, rewritten into the session at every agent call's start and end.
 
-    Calls: `{call_id: {seq, agent, status, mode, depth, parent, writes, error}}`, where status
+    Calls: `{call_id: {seq, agent, status, mode, depth, parent, writes, error, journal}}`
+    (`journal`: the generation its journal lines are in), where status
     is `running`, `succeeded`, `failed` or `replayed` (finished in an earlier attempt) and `seq`
     is the order in which the call first started (kept across attempts)."""
 
@@ -65,6 +69,13 @@ class StatusBoard:
     calls: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: The run's parameters (what the top agent was given); a resume runs with the same.
     parameters: dict[str, Any] = field(default_factory=dict)
+    #: The journal generation this attempt writes (raised by a rerun from an agent), and each
+    #: rerun so far: {attempt, from_call}.
+    generation: int = 0
+    reruns: list[dict[str, Any]] = field(default_factory=list)
+    #: Who runs it now and when it last said so (the lease: one process per session).
+    owner: str = ""
+    beat: float = 0.0
 
     def seq_of(self, call_id: str) -> int:
         """The call's place in starting order: its earlier one if it ran before, else the next."""
@@ -84,6 +95,10 @@ class StatusBoard:
             "status": self.status,
             "parameters": self.parameters,
             "calls": self.calls,
+            "generation": self.generation,
+            "reruns": self.reruns,
+            "owner": self.owner,
+            "beat": self.beat,
         }
 
     @classmethod
@@ -96,7 +111,46 @@ class StatusBoard:
             attempt=int(data.get("attempt", 1)),
             calls=dict(data.get("calls") or {}),
             parameters=dict(data.get("parameters") or {}),
+            generation=int(data.get("generation") or 0),
+            reruns=list(data.get("reruns") or []),
+            owner=str(data.get("owner") or ""),
+            beat=float(data.get("beat") or 0.0),
         )
+
+
+AGENT_STEP = "/agent."
+
+
+def ancestors(call_id: str) -> list[str]:
+    """The agent calls above a call, top first: `a/agent.b#1/agent.c#2` -> [`a`, `a/agent.b#1`]."""
+    found, at = [], call_id.find(AGENT_STEP)
+    while at != -1:
+        found.append(call_id[:at])
+        at = call_id.find(AGENT_STEP, at + 1)
+    return found
+
+
+def calls_from(calls: dict[str, dict[str, Any]], agent: str) -> tuple[str, set[str]]:
+    """(the agent's first call, every call that started with it or after it); KeyError when the
+    agent did not run."""
+    mine = [cid for cid, c in calls.items() if c.get("agent") == agent]
+    if not mine:
+        raise KeyError(f"agent {agent} did not run in this session's last run")
+    first = min(mine, key=lambda cid: int(calls[cid].get("seq") or 0))
+    start = int(calls[first].get("seq") or 0)
+    return first, {cid for cid, c in calls.items() if int(c.get("seq") or 0) >= start}
+
+
+def kept_lines(text: str, stops: set[str]) -> list[str]:
+    """A journal's lines up to (not including) the first whose call is in `stops`."""
+    kept = []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        if json.loads(line)["id"] in stops:
+            break
+        kept.append(line)
+    return kept
 
 
 __all__ = [
@@ -104,7 +158,10 @@ __all__ = [
     "STATUS_PATH",
     "ReplayMismatch",
     "StatusBoard",
+    "ancestors",
+    "calls_from",
     "digest",
     "dumps",
     "journal_path",
+    "kept_lines",
 ]

@@ -19,6 +19,7 @@ from command_framework.adapters import FilesStore
 from command_framework.runtime import (
     QUESTIONS_PATH,
     RunWaiting,
+    give_answers,
     read_status,
     run_agent,
 )
@@ -66,7 +67,8 @@ def test_a_person_answers_and_the_run_continues(make_feature):
     assert asyncio.run(read_status(FilesStore(t)))["status"] == "waiting"
     with pytest.raises(RunWaiting):
         run_agent(feature, "picker", resume=True, **options)
-    run_agent(feature, "picker", resume=True, answers={"picker:which": "b"}, **options)
+    asyncio.run(give_answers(options["store"], {"picker:which": "b"}))
+    run_agent(feature, "picker", resume=True, **options)
     assert json.loads(t.files["artifacts/picker/pick.json"])["payload"] == {"picked": "b"}
     assert asyncio.run(read_status(FilesStore(t)))["status"] == "succeeded"
     asked = [c for c in t.calls if c["tool"] == "pick"]

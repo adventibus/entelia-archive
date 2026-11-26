@@ -25,7 +25,6 @@ the feature. An agent outside `agents/` or a skill outside `skills/` is reported
     skills: [note-style]                # skills installed in its workspace when it starts
     workspace: own                      # shared (the session, default) or own (a sub-space)
     phase: scope                        # optional label, kept in the run's state
-    cache: false                        # true: reuse results across sessions (runtime.cache)
 
     # notes/note-style/SKILL.md          (the Agent Skills format Google ADK loads)
     ---
@@ -147,10 +146,6 @@ class AgentSpec:
     workspace: str = "shared"
     #: A free label for the agent's place in a larger procedure, kept in the run's state.
     phase: str = ""
-    #: Whether its results are looked up in the run's cache (`runtime.cache`), and the version
-    #: to raise when code outside its folder or its tools change its results.
-    cache: bool = False
-    cache_version: str = ""
     description: str = ""
     folder: Path | None = None
 
@@ -251,8 +246,6 @@ def load_agent(module: str, folder: Path) -> AgentSpec:
         phase=str(declared.get("phase") or ""),
         description=str(declared.get("description") or ""),
         folder=folder,
-        cache=bool(declared.get("cache", False)),
-        cache_version=str(declared.get("cache_version") or ""),
     )
 
 

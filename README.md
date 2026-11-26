@@ -1,6 +1,6 @@
 # framework
 
-`command_framework`: the engine: agents (one folder each, `agent.yaml` + `agent.py`), the async context each call gets (`ctx`), the runner (agents call tools and agents alike, like fork), the artifact envelope, tool transport (MCP over HTTP), session store (the `files` tool), and `ModelAgent` for model-driven steps.
+`command_framework`: the engine: agents (one folder each, `agent.yaml` + `agent.py`), the async context each call gets (`ctx`), the runner (agents call tools and agents alike), the application interface by session id (`app.py`: start, resume, status, episodes, answer, fork, attach), the artifact envelope, tool transport (MCP over HTTP), session store (the `files` tool), and `ModelAgent` for model-driven steps.
 
 What it gives every agent, domain-free:
 

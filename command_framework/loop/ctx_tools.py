@@ -52,8 +52,8 @@ def read_input(ctx: Any) -> ToolFunction:
 
 def run_state(ctx: Any) -> ToolFunction:
     async def run_state() -> dict[str, Any]:
-        """The run's cumulative state: for each stage that ran (here or in an attached session),
-        its summary, structured facts, assumptions and the artifact types it wrote."""
+        """The run's cumulative state: for each stage that ran, its summary, structured facts,
+        assumptions and the artifact types it wrote."""
         return dict(await ctx.state())
 
     return run_state

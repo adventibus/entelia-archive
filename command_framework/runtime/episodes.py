@@ -39,8 +39,8 @@ def decisions_of(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
-async def _journal(store: Store, run: int, call_id: str) -> list[dict[str, Any]]:
-    path = journal_path(run, call_id)
+async def _journal(store: Store, run: int, call_id: str, generation: int) -> list[dict[str, Any]]:
+    path = journal_path(run, call_id, generation)
     if not await store.exists(path):
         return []
     text = (await store.get(path)).decode("utf-8")
@@ -53,7 +53,10 @@ async def read_episodes(store: Store) -> list[dict[str, Any]]:
     if board is None:
         return []
     calls = sorted(board["calls"].items(), key=lambda item: int(item[1].get("seq", 0)))
-    journals = {call_id: await _journal(store, int(board["run"]), call_id) for call_id, _ in calls}
+    journals = {
+        call_id: await _journal(store, int(board["run"]), call_id, int(call.get("journal") or 0))
+        for call_id, call in calls
+    }
     given = {step["id"]: step.get("arguments", {}) for steps in journals.values() for step in steps}
     episodes = []
     for call_id, call in calls:

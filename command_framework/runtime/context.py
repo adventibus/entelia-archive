@@ -2,7 +2,7 @@
 
     await ctx.call("files.read_file", path="inbox/a.md")     # an MCP tool
     await ctx.call("agent.digest", max_words=20)              # another agent: a child call
-    await ctx.input("documents")                              # data in the session (or attached)
+    await ctx.input("documents")                              # data in the session, by type
     await ctx.write("digest", payload, summary=...)           # an output
     await ctx.status()                                        # what ran, what exists, what is ready
     await ctx.workspace.read("skills/<skill>/SKILL.md")       # this call's files (skills installed)
@@ -25,7 +25,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 from .artifacts import STATE_PATH, Artifact, artifact_path
-from .durable import ReplayMismatch, digest, dumps, journal_path
+from .durable import ReplayMismatch, digest, dumps, journal_path, kept_lines
 from .spec import AGENT_PREFIX, AgentSpec
 from .workspace import SyncWorkspace, Workspace, own_root
 
@@ -71,6 +71,8 @@ class Context:
         self._counters: dict[str, int] = {}
         self._journal: dict[str, dict[str, Any]] = {}
         self._journal_lock = asyncio.Lock()
+        #: This call's board entry from an earlier attempt (resume): where its journal is.
+        self.earlier: dict[str, Any] | None = None
         #: Files this call works in: the session, or its own sub-space (`workspace: own`).
         self.workspace = Workspace(self, own_root(call_id) if spec.workspace == "own" else "")
 
@@ -98,17 +100,34 @@ class Context:
     # ---- durability -------------------------------------------------------------------------
     @property
     def _journal_file(self) -> str:
-        return journal_path(self._run.number, self.call_id)
+        return journal_path(self._run.number, self.call_id, self._run.board.generation)
 
     async def load_journal(self) -> None:
-        """Read what this agent call finished in an earlier attempt (resume only)."""
-        if not self._run.resume or not await self._run.store.exists(self._journal_file):
+        """Read what this agent call finished in an earlier attempt (resume only), from the
+        journal generation its board entry names. From an earlier generation (a rerun since), only
+        the lines before the first call that runs again are kept, and carried into this one."""
+        if not self._run.resume or not self.earlier:
             return
-        text = (await self._run.store.get(self._journal_file)).decode("utf-8")
-        for line in text.splitlines():
-            if line.strip():
-                entry = json.loads(line)
-                self._journal[entry["id"]] = entry
+        generation = int(self.earlier.get("journal") or 0)
+        path = journal_path(self._run.number, self.call_id, generation)
+        if not await self._run.store.exists(path):
+            return
+        text = (await self._run.store.get(path)).decode("utf-8")
+        lines = [line for line in text.splitlines() if line.strip()]
+        if generation != self._run.board.generation:
+            stops = {
+                stop
+                for rerun in self._run.board.reruns
+                if int(rerun.get("generation") or 0) > generation
+                for stop in rerun.get("stops") or []
+            }
+            lines = kept_lines(text, stops)
+            if lines:
+                data = "".join(f"{line}\n" for line in lines).encode("utf-8")
+                await self._run.store.append(self._journal_file, data)
+        for line in lines:
+            entry = json.loads(line)
+            self._journal[entry["id"]] = entry
 
     def _next_id(self, name: str) -> str:
         self._counters[name] = self._counters.get(name, 0) + 1
@@ -193,41 +212,36 @@ class Context:
         return await self.call(f"{server}.{name}", **(arguments or {}))
 
     # ---- session data -----------------------------------------------------------------------
-    def _path_of(self, names: tuple[str, ...]) -> tuple[Any, str]:
-        """(store, path): `(type,)` -> where the agent that wrote it put it, in this session or
-        else the first attached one that holds it; `(agent, type)` -> that agent's, here."""
+    def _path_of(self, names: tuple[str, ...]) -> str:
+        """`(type,)` -> where the agent that wrote it put it; `(agent, type)` -> that agent's."""
         artifact_type = names[-1]
         if not self.agent.may_read(artifact_type):
             raise NotDeclared(f"agent {self.agent.id} did not declare reading {artifact_type}")
         if len(names) == 2:
-            return self._run.store, artifact_path(names[0], artifact_type)
-        if artifact_type in self._run.index:
-            return self._run.store, self._run.index[artifact_type]
-        for other in self._run.attached:
-            if artifact_type in other.index:
-                return other.store, other.index[artifact_type]
-        raise KeyError(f"no agent has written {artifact_type} in this session yet")
+            return artifact_path(names[0], artifact_type)
+        if artifact_type not in self._run.index:
+            raise KeyError(f"no agent has written {artifact_type} in this session yet")
+        return self._run.index[artifact_type]
 
     async def input(self, *names: str) -> Artifact:
-        """An artifact in the session (or an attached one): `input("documents")`, or
-        `input("intake", "documents")` for one agent's. As it was at this point of the run, also
-        when resumed."""
-        store, path = self._path_of(names)
+        """An artifact in the session: `input("documents")`, or `input("intake", "documents")`
+        for one agent's. As it was at this point of the run, also when resumed."""
+        path = self._path_of(names)
 
         async def produce() -> Any:
-            return json.loads(await store.get(path))
+            return json.loads(await self._run.store.get(path))
 
         data, _replayed = await self.recorded("input." + "/".join(names), {}, produce)
         return Artifact.model_validate(data)
 
     async def has_input(self, *names: str) -> bool:
         try:
-            store, path = self._path_of(names)
+            path = self._path_of(names)
         except KeyError:
-            store, path = None, ""
+            path = ""
 
         async def produce() -> bool:
-            return store is not None and bool(await store.exists(path))
+            return bool(path) and bool(await self._run.store.exists(path))
 
         found, _replayed = await self.recorded("has_input." + "/".join(names), {}, produce)
         return bool(found)
@@ -261,19 +275,9 @@ class Context:
             return {"stages": {}}
         return json.loads(await self._run.store.get(STATE_PATH))  # type: ignore[no-any-return]
 
-    async def _state_with_attached(self) -> dict[str, Any]:
-        """The attached sessions' stages (later attached first), then this session's over them."""
-        stages: dict[str, Any] = {}
-        for other in reversed(self._run.attached):
-            if await other.store.exists(STATE_PATH):
-                stages.update(json.loads(await other.store.get(STATE_PATH)).get("stages") or {})
-        state = await self._current_state()
-        return {**state, "stages": {**stages, **(state.get("stages") or {})}}
-
     async def state(self) -> dict[str, Any]:
-        """The run's cumulative state (with the attached sessions' stages), as it was at this
-        point of the run."""
-        value, _replayed = await self.recorded("state", {}, self._state_with_attached)
+        """The run's cumulative state, as it was at this point of the run."""
+        value, _replayed = await self.recorded("state", {}, self._current_state)
         return dict(value)
 
     async def record_state(self, entry: dict[str, Any]) -> None:
@@ -312,7 +316,7 @@ class Context:
         `agents`: for each agent this one may call, what it reads and writes, whether its reads
         are all there (`ready`) and whether what it writes already exists (`done`)."""
         board = self._run.board.as_dict()
-        existing = set(self._run.index).union(*(a.index for a in self._run.attached))
+        existing = set(self._run.index)
         agents = {}
         for child in self.agent.agents_called():
             spec = self._run.registry.get(child)
@@ -323,8 +327,7 @@ class Context:
                 "ready": all(r in existing for r in spec.reads or ()),
                 "done": bool(spec.writes) and all(w in existing for w in spec.writes or ()),
             }
-        attached = {a.name: sorted(a.index) for a in self._run.attached}
-        return {"run": board, "artifacts": sorted(existing), "agents": agents, "attached": attached}
+        return {"run": board, "artifacts": sorted(existing), "agents": agents}
 
 
 class SyncContext:

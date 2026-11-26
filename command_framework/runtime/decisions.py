@@ -13,7 +13,7 @@ run's episodes list it (`episodes.decisions_of`).
 An answerer is `async (question) -> answer`: `by_default` takes the question's default;
 `command_framework.loop.ModelAnswers` asks the agent's model, without tools; `PersonAnswers` asks
 a person: the run stops (`waiting`), the questions are written to `analysis/questions.json`, and a
-resume given the answers (`run_agent(..., resume=True, answers=...)`, read by the agent as
+resume after the answers are put into the session (`give_answers`, read by the agent as
 `ctx.answers`) continues past them. With the run parameter `answer_timeout_s`, a question still
 unanswered that long after it was first asked takes its default when the run is resumed.
 """
