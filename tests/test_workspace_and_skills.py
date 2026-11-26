@@ -67,9 +67,10 @@ BOSS = (
 def feature(tmp_path, monkeypatch, agents, skills) -> str:
     name = f"ws_feature_{abs(hash(tmp_path)) % 10**8}"
     root = tmp_path / "pkg" / name
-    group = root / "group"
+    group = root / "agents" / "group"
     group.mkdir(parents=True)
     (root / "__init__.py").write_text("")
+    (root / "agents" / "__init__.py").write_text("")
     (group / "__init__.py").write_text("")
     for agent_id, (spec, code) in agents.items():
         folder = group / agent_id

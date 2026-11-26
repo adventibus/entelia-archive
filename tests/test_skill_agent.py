@@ -60,11 +60,13 @@ BOSS = (
 def feature(tmp_path, monkeypatch) -> str:
     name = f"skill_feature_{abs(hash(tmp_path)) % 10**8}"
     root = tmp_path / "pkg" / name
-    (root / "boss").mkdir(parents=True)
+    boss = root / "agents" / "boss"
+    boss.mkdir(parents=True)
     (root / "__init__.py").write_text("")
-    (root / "boss" / "__init__.py").write_text("")
-    (root / "boss" / "agent.yaml").write_text(textwrap.dedent(BOSS[0]))
-    (root / "boss" / "agent.py").write_text(textwrap.dedent(BOSS[1]))
+    (root / "agents" / "__init__.py").write_text("")
+    (boss / "__init__.py").write_text("")
+    (boss / "agent.yaml").write_text(textwrap.dedent(BOSS[0]))
+    (boss / "agent.py").write_text(textwrap.dedent(BOSS[1]))
     for skill_id, text in {"terrain-brief": BRIEF, "plain-style": STYLE}.items():
         (root / "skills" / skill_id).mkdir(parents=True)
         (root / "skills" / skill_id / "SKILL.md").write_text(text)

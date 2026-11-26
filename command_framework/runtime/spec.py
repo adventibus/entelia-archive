@@ -1,13 +1,18 @@
-"""Agents and skills as data: leaf folders anywhere in a feature package.
+"""Agents and skills as data: leaf folders in a feature package's `agents/` and `skills/`.
 
-    demo/                               a feature package (a folder that is also a package)
-      notes/                            any grouping, any names
-        notes_digest/   agent.yaml  agent.py        an agent: a folder with agent.yaml
-        digest/         agent.yaml  agent.py
-        note-style/     SKILL.md    references/...  a skill: a folder with SKILL.md
-      tests/  examples/  docs/          not agents (no agent.yaml)
+    demo/                                   a feature package (a folder that is also a package)
+      agents/                               its agents, grouped freely
+        notes_digest/
+          orchestrator/  agent.yaml agent.py   an agent that calls others (id: notes_digest)
+          subagents/
+            digest/      agent.yaml agent.py   an agent: a folder with agent.yaml
+      skills/                               its skills, grouped freely
+        notes/note-style/  SKILL.md references/...   a skill: a folder with SKILL.md
+      libs/                                 code its agents share (never imports an agent)
+      tests/  examples/  docs/
 
-A folder's name is its id and must be unique in the feature. Two node sets:
+A folder's name is its id (an `orchestrator/` folder takes its parent's) and must be unique in
+the feature. An agent outside `agents/` or a skill outside `skills/` is reported. Two node sets:
 
     # notes/digest/agent.yaml
     id: digest
@@ -74,6 +79,10 @@ SKILL_NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 SKILL_AGENT_ENTRY = "command_framework.loop.skill_agent:run"
 #: Folders of a feature that never hold agents or skills.
 SKIPPED_FOLDERS = frozenset({"tests", "examples", "docs", "__pycache__"})
+#: Where a feature keeps its agents and its skills (its shared code is in `libs/`).
+AGENTS_FOLDER, SKILLS_FOLDER_NAME = "agents", "skills"
+#: An orchestrator's own folder, beside its `subagents/`; it takes its parent folder's name.
+ORCHESTRATOR_FOLDER = "orchestrator"
 
 
 @dataclass(frozen=True)
@@ -214,9 +223,14 @@ def load_skill(folder: Path) -> SkillSpec:
     )
 
 
+def agent_id_of(folder: Path) -> str:
+    """An agent's (or skill's) id: its folder name; an `orchestrator/` folder takes its parent's."""
+    return folder.parent.name if folder.name == ORCHESTRATOR_FOLDER else folder.name
+
+
 def load_agent(module: str, folder: Path) -> AgentSpec:
     declared = yaml.safe_load((folder / AGENT_FILE).read_text(encoding="utf-8")) or {}
-    agent_id = folder.name
+    agent_id = agent_id_of(folder)
     if str(declared.get("id") or "") != agent_id:
         raise ValueError(f"{folder}/{AGENT_FILE} must declare id {agent_id!r} (its folder name)")
     modes = _strings(declared.get("modes")) or (DEFAULT_MODE,)
@@ -269,14 +283,21 @@ class AgentRegistry:
             relative = folder.relative_to(root)
             if any(part in SKIPPED_FOLDERS or part.startswith(".") for part in relative.parts):
                 continue
-            if folder.name in agents or folder.name in skills:
-                self._duplicates.append(f"{folder.name} is defined twice ({relative})")
+            home = AGENTS_FOLDER if marker.name == AGENT_FILE else SKILLS_FOLDER_NAME
+            if relative.parts[0] != home:
+                self._duplicates.append(
+                    f"{relative} is outside {home}/ (agents in agents/, skills in skills/)"
+                )
+                continue
+            node_id = agent_id_of(folder)
+            if node_id in agents or node_id in skills:
+                self._duplicates.append(f"{node_id} is defined twice ({relative})")
                 continue
             if marker.name == AGENT_FILE:
                 module = ".".join((self.package, *relative.parts))
-                agents[folder.name] = load_agent(module, folder)
+                agents[node_id] = load_agent(module, folder)
             else:
-                skills[folder.name] = load_skill(folder)
+                skills[node_id] = load_skill(folder)
         # a skill with a contract is also an agent: the general agent spawned with it
         agents.update({s.id: s.as_agent() for s in skills.values() if s.is_agent})
         self._agents, self._skills = agents, skills

@@ -11,7 +11,7 @@ _features = itertools.count()
 
 @pytest.fixture
 def make_feature(tmp_path, monkeypatch):
-    """Builds a throwaway feature package: `<id>/{agent.yaml, agent.py}`. Call it with a
+    """Builds a throwaway feature package: `agents/<id>/{agent.yaml, agent.py}`. Call it with a
     dict id -> (agent.yaml text, agent.py text); it returns the package name."""
 
     def make(agents: dict[str, tuple[str, str]]) -> str:
@@ -20,8 +20,9 @@ def make_feature(tmp_path, monkeypatch):
         root.mkdir(parents=True)
         (root / "__init__.py").write_text("")
         for agent_id, (spec, code) in agents.items():
-            folder = root / agent_id
-            folder.mkdir()
+            folder = root / "agents" / agent_id
+            folder.mkdir(parents=True)
+            (root / "agents" / "__init__.py").write_text("")
             (folder / "__init__.py").write_text("")
             (folder / "agent.yaml").write_text(textwrap.dedent(spec))
             (folder / "agent.py").write_text(textwrap.dedent(code))
