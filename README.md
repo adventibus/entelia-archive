@@ -1,8 +1,19 @@
 # framework
 
-`command_framework`: The engine: workflow and agent specs, graph runner, agent context, artifact envelope, tool transport (MCP over HTTP), session store (the `files` tool), agentic loop.
+`command_framework`: the engine: agents (one folder each, `agent.yaml` + `agent.py`), the async context each call gets (`ctx`), the runner (agents call tools and agents alike, like fork), the artifact envelope, tool transport (MCP over HTTP), session store (the `files` tool), and `ModelAgent` for model-driven steps.
 
-Contract: `agent.yaml` / workflow YAML schemas (`graph/spec.py`), `NodeContext`, `Artifact`, the `Tools` and `Store` protocols.
+What it gives every agent, domain-free:
+
+| Feature | Where |
+|---|---|
+| Agents, `ctx`, journal and resume, status, workspaces, skills installed | `runtime/` |
+| A skill whose `SKILL.md` declares `metadata.writes` is an agent: the general model-driven agent, called with a goal (`ctx.call("agent.<skill>", goal=...)`) | `runtime/spec.py`, `loop/skill_agent.py` |
+| A model's built-in tools by the agent's contract: `session_status`, `read_input`, `write_output` | `loop/ctx_tools.py` |
+| Output contracts: each artifact is checked against its type's schema before it is written (`contracts=`, `adapters.ArtifactContracts`) | `runtime/context.py`, `adapters/contracts.py` |
+| Decision points: `call_deciding` answers a tool's questions (defaults, or `loop.ModelAnswers`) | `runtime/decisions.py`, `loop/answers.py` |
+| Episodes: a run read back per agent call (arguments, steps, decisions with answers, writes) | `runtime/episodes.py` |
+
+Contract: the `agent.yaml` and `SKILL.md` schema (`runtime/spec.py`), `Context`, `Artifact`, the `Tools`, `Store` and `Contracts` protocols, the decision protocol (`decisions_needed`, shared with the server kit).
 
 Rules for working here: [AGENTS.md](AGENTS.md).
 

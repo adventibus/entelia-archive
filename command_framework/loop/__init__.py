@@ -1,38 +1,20 @@
-"""The agentic loop for `impl: llm` agents: a small Claude Code-style harness on Google ADK 2.x.
+"""Models in agents: `ModelAgent` (a model driving an agent's tools through ADK), the general agent
+spawned with a skill (`skill_agent`), a model answering decisions (`ModelAnswers`), and the models
+themselves (scripted for tests and replays, OpenAI-compatible for real runs)."""
 
-One agent loop (ADK), fixed built-in tools (workspace files, skills, human input, subagents),
-and MCP servers for everything domain-specific. Domains are data directories; see PLAN.md.
-"""
-
-from .domain import AgentProfile, Domain
-from .harness import BASE_PROMPT, AgentBuilder
-from .models import ModelFactory, ScriptedLlm, call, calls, openai_compatible, say
-from .session import Harness, Pending, Session, Task
-from .trace import Episode, ModelCall, Recorder
-from .types import TypeRegistry, TypeSpec
-from .verify import Check, Report, verify
+from .answers import ModelAnswers
+from .model_agent import ModelAgent, tool_name
+from .models import ScriptedLlm, call, calls, openai_compatible, say
+from .workspace_env import WorkspaceEnvironment
 
 __all__ = [
-    "BASE_PROMPT",
-    "AgentBuilder",
-    "AgentProfile",
-    "Check",
-    "Domain",
-    "Episode",
-    "Harness",
-    "ModelCall",
-    "ModelFactory",
-    "Pending",
-    "Recorder",
-    "Report",
+    "ModelAgent",
+    "ModelAnswers",
     "ScriptedLlm",
-    "Session",
-    "Task",
-    "TypeRegistry",
-    "TypeSpec",
+    "WorkspaceEnvironment",
     "call",
     "calls",
     "openai_compatible",
     "say",
-    "verify",
+    "tool_name",
 ]

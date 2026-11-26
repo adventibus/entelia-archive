@@ -2,7 +2,7 @@
 
 The engine, nothing more: light and stable. See ../docs/layers.md (section 1).
 
-- Owns workflow and agent specs, the graph runner, the agent context, the artifact envelope,
+- Owns agent specs, the runner, the async agent context (`ctx`), the artifact envelope,
   the tool transport and session store adapters, and the agentic loop (`loop/`, extra `loop`).
 - Names no domain: no feature, doctrine, map or report term, no Hangul in source
   (`tests/test_isolation.py::test_the_framework_names_no_domain`).

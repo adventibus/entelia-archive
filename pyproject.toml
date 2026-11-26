@@ -1,7 +1,7 @@
 [project]
 name = "command-framework"
 version = "0.1.0"
-description = "The engine: workflow and agent specs, graph runner, agent context, tool transport and session store adapters"
+description = "The engine: agents (specs, async context, runner), tool transport and session store adapters, ModelAgent"
 requires-python = ">=3.11"
 dependencies = [
   "anyio>=4",

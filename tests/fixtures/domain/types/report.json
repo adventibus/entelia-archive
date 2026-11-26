@@ -1,3 +1,0 @@
-{"name": "report", "description": "number report",
- "schema": {"type": "object", "required": ["mean", "summary"], "additionalProperties": false,
-            "properties": {"mean": {"type": "number"}, "summary": {"type": "string", "minLength": 1}, "choice": {}}}}

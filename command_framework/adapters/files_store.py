@@ -1,9 +1,10 @@
 """The session store as the `files` tool: the framework's only way to keep files.
 
 `FilesStore(tools)` reads and writes session files by calling the `files` server through the
-same tools object the agents use (so the session is the one the engine named), without
-recording those calls in an agent's trace. Large files go in parts (`write_file` then
-`append_file`; `read_file` by offset), so no request exceeds a server's body limit.
+transport the agents use (so the session is the one the engine named). These calls are the
+framework's own, not an agent's, so they are in no agent's trace. Large files go in parts
+(`write_file` then `append_file`; `read_file` by offset), so no request exceeds a server's body
+limit.
 """
 
 from __future__ import annotations
@@ -22,19 +23,20 @@ READ_CHARS = 1_000_000
 
 @dataclass
 class FilesStore:
-    tools: Any  # has call(server, tool, arguments, *, record=False)
+    tools: Any  # has `async call(server, tool, arguments)`
 
-    def _call(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        return dict(self.tools.call(SERVER, tool, arguments, record=False))
+    async def _call(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        return dict(await self.tools.call(SERVER, tool, arguments))
 
-    def exists(self, path: str) -> bool:
-        return bool(self._call("stat_file", {"path": path}).get("exists"))
+    async def exists(self, path: str) -> bool:
+        return bool((await self._call("stat_file", {"path": path})).get("exists"))
 
-    def get(self, path: str) -> bytes:
+    async def get(self, path: str) -> bytes:
         parts: list[str] = []
         offset = 0
         while True:
-            out = self._call("read_file", {"path": path, "offset": offset, "max_chars": READ_CHARS})
+            arguments = {"path": path, "offset": offset, "max_chars": READ_CHARS}
+            out = await self._call("read_file", arguments)
             if out.get("binary"):
                 if "base64" not in out:
                     raise ValueError(f"{path}: binary file too large to read through the store")
@@ -45,15 +47,29 @@ class FilesStore:
             if not out.get("truncated") or not part:
                 return "".join(parts).encode("utf-8")
 
-    def write(self, path: str, data: bytes, content_type: str = "application/octet-stream") -> Any:
+    async def write(
+        self, path: str, data: bytes, content_type: str = "application/octet-stream"
+    ) -> Any:
         try:
             text, encoding = data.decode("utf-8"), "text"
         except UnicodeDecodeError:
             text, encoding = base64.b64encode(data).decode("ascii"), "base64"
         chunks = [text[i : i + WRITE_CHARS] for i in range(0, len(text), WRITE_CHARS)] or [""]
-        out = self._call("write_file", {"path": path, "content": chunks[0], "encoding": encoding})
+        first = {"path": path, "content": chunks[0], "encoding": encoding}
+        out = await self._call("write_file", first)
         for chunk in chunks[1:]:
-            out = self._call("append_file", {"path": path, "content": chunk, "encoding": encoding})
+            more = {"path": path, "content": chunk, "encoding": encoding}
+            out = await self._call("append_file", more)
+        return out.get("file")
+
+    async def append(self, path: str, data: bytes) -> Any:
+        """Add text at the end of a file (creating it), in parts if large."""
+        text = data.decode("utf-8")
+        out: dict[str, Any] = {}
+        for i in range(0, max(len(text), 1), WRITE_CHARS):
+            out = await self._call(
+                "append_file", {"path": path, "content": text[i : i + WRITE_CHARS]}
+            )
         return out.get("file")
 
 

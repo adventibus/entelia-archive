@@ -1,3 +1,0 @@
-servers:
-  calc:
-    command: ["{python}", "{domain}/../calc_server.py"]

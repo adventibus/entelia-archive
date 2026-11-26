@@ -1,8 +1,4 @@
-"""Models for agents: real (OpenAI-compatible through LiteLlm) or scripted (tests, reference runs).
-
-A `ModelFactory` maps a profile's `model` key to an ADK model. The same factory is given
-the profile name, so a scripted factory can hand each agent its own script.
-"""
+"""Models for agents: real (OpenAI-compatible through LiteLlm) or scripted (tests, replays)."""
 
 from __future__ import annotations
 
@@ -27,9 +23,9 @@ def calls(*steps: dict[str, Any]) -> dict[str, Any]:
     return {"calls": [c for s in steps for c in s["calls"]]}
 
 
-def say(text: str) -> dict[str, Any]:
-    """Script step: a final text answer."""
-    return {"text": text}
+def say(text: str, thought: str = "") -> dict[str, Any]:
+    """Script step: a final text answer (after a reasoning part, when `thought` is given)."""
+    return {"text": text, "thought": thought} if thought else {"text": text}
 
 
 StepFn = Callable[[LlmRequest], dict[str, Any]]
@@ -55,7 +51,16 @@ class ScriptedLlm(BaseLlm):
             ]
         else:
             parts = [types.Part.from_text(text=step.get("text", ""))]
-        yield LlmResponse(content=types.Content(role="model", parts=parts), turn_complete=True)
+            if step.get("thought"):
+                parts.insert(0, types.Part(text=step["thought"], thought=True))
+        usage = types.GenerateContentResponseUsageMetadata(
+            prompt_token_count=0, candidates_token_count=0, total_token_count=0
+        )
+        yield LlmResponse(
+            content=types.Content(role="model", parts=parts),
+            turn_complete=True,
+            usage_metadata=usage,
+        )
 
 
 # ---- real -------------------------------------------------------------------------------
@@ -88,32 +93,3 @@ def openai_compatible(
 
 
 OPENROUTER_PRIVACY = {"provider": {"zdr": True, "data_collection": "deny"}}
-
-
-class ModelFactory:
-    """`models` maps model keys to a model, or to a callable(profile_name) -> model."""
-
-    def __init__(
-        self,
-        models: dict[str, BaseLlm | Callable[[str], BaseLlm]] | None = None,
-        default: BaseLlm | Callable[[str], BaseLlm] | None = None,
-    ) -> None:
-        self.models = dict(models or {})
-        if default is not None:
-            self.models[""] = default
-
-    def __call__(self, key: str, profile_name: str) -> BaseLlm:
-        entry = self.models.get(key, self.models.get(""))
-        if entry is None:
-            raise KeyError(f"no model configured for {key or 'default'}")
-        return entry(profile_name) if callable(entry) and not isinstance(entry, BaseLlm) else entry
-
-    @classmethod
-    def scripted(cls, scripts: dict[str, list[dict[str, Any]] | StepFn]) -> ModelFactory:
-        """One fresh ScriptedLlm per agent build, chosen by profile name."""
-
-        def make(profile_name: str) -> BaseLlm:
-            entry = scripts.get(profile_name, [])
-            return ScriptedLlm(step_fn=entry) if callable(entry) else ScriptedLlm(steps=list(entry))
-
-        return cls(default=make)

@@ -1,21 +1,28 @@
-"""Tool transport over MCP (HTTP), always inside one session.
+"""Tool transport over MCP (streamable HTTP), always inside one session.
 
-The engine owns the session: every connection carries the `X-Command-Session` header, so the
-servers work in that session's workspace and an agent never names a session itself. Large
-arguments go by reference (`{"$ref": path}`, written to the session through the `files` tool
-first) and results a server stored by reference are read back the same way, so agents see plain
-values.
+MCP is async: a connection carries many requests at once, matched by id. `SessionTools` keeps
+one client per server, opened on first use and shared by every concurrent call. Each connection
+is owned by its own task, which opens it, holds it until `aclose()`, and closes it: the first
+call may come from any task (a child agent in a TaskGroup), but a connection must be closed by
+the task that opened it. The engine owns
+the session: every connection carries the `X-Command-Session` header, so the servers work in that
+session's workspace and an agent never names a session itself. Large arguments go by reference
+(`{"$ref": path}`, written to the session through the `files` tool first) and results a server
+stored by reference are read back the same way, so agents see plain values.
+
+    tools = SessionTools({"geo": "http://geo:8090/mcp/", ...}, session="s1")
+    try:
+        ...                      # run agents with it
+    finally:
+        await tools.aclose()
 """
 
 from __future__ import annotations
 
-import functools
+import asyncio
 import hashlib
 import json
-import threading
-import time
 from collections.abc import Mapping
-from dataclasses import dataclass, field
 from typing import Any
 
 from .files_store import FilesStore
@@ -33,107 +40,76 @@ class ToolError(RuntimeError):
         self.server, self.tool, self.code, self.message = server, tool, code, message
 
 
-@dataclass
-class ToolCall:
-    server: str
-    tool: str
-    arguments: dict[str, Any]
-    result: Any = None
-    error: str | None = None
-    duration_ms: float = 0.0
-
-
-@dataclass
 class SessionTools:
     """MCP clients for the named servers (`{name: url}`), bound to one session."""
 
-    servers: Mapping[str, str]
-    session: str
-    calls: list[ToolCall] = field(default_factory=list)
-
-    def __post_init__(self) -> None:
-        from anyio.from_thread import start_blocking_portal
-
-        self._portal_cm = start_blocking_portal()
-        self._portal = self._portal_cm.__enter__()
-        self._local = threading.local()
-        self._open: list[Any] = []
-        self._lock = threading.Lock()
+    def __init__(self, servers: Mapping[str, str], session: str) -> None:
+        self.servers = dict(servers)
+        self.session = session
         self.files = FilesStore(self)
+        self._clients: dict[str, Any] = {}
+        self._holders: list[asyncio.Task[None]] = []
+        self._closing = asyncio.Event()
+        self._lock = asyncio.Lock()
 
-    def _client(self, server: str) -> Any:
-        clients: dict[str, Any] = getattr(self._local, "clients", None) or {}
-        self._local.clients = clients
-        if server not in clients:
-            import httpx2
-            from mcp import Client
-            from mcp.client.streamable_http import streamable_http_client
+    async def _hold(self, server: str, ready: asyncio.Future[Any]) -> None:
+        """Open the server's connection, hand it out, keep it until closing, then close it."""
+        import httpx2
+        from mcp import Client
+        from mcp.client.streamable_http import streamable_http_client
 
-            if server not in self.servers:
-                raise KeyError(f"no MCP server {server!r}; known: {sorted(self.servers)}")
-            http = httpx2.AsyncClient(headers={SESSION_HEADER: self.session}, timeout=600)
-            http_cm = self._portal.wrap_async_context_manager(http)
-            http_cm.__enter__()
-            transport = streamable_http_client(self.servers[server], http_client=http)
-            client_cm = self._portal.wrap_async_context_manager(Client(transport))
-            clients[server] = client_cm.__enter__()
-            with self._lock:
-                self._open += [client_cm, http_cm]
-        return clients[server]
+        try:
+            headers = {SESSION_HEADER: self.session}
+            async with httpx2.AsyncClient(headers=headers, timeout=600) as http:
+                transport = streamable_http_client(self.servers[server], http_client=http)
+                async with Client(transport) as client:
+                    ready.set_result(client)
+                    await self._closing.wait()
+        except BaseException as exc:
+            if not ready.done():
+                ready.set_exception(exc)
+            elif not isinstance(exc, asyncio.CancelledError):
+                raise
 
-    def _by_reference(self, arguments: dict[str, Any]) -> dict[str, Any]:
+    async def _client(self, server: str) -> Any:
+        async with self._lock:
+            if server not in self._clients:
+                if server not in self.servers:
+                    raise KeyError(f"no MCP server {server!r}; known: {sorted(self.servers)}")
+                ready: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+                self._holders.append(asyncio.create_task(self._hold(server, ready)))
+                self._clients[server] = await ready
+            return self._clients[server]
+
+    async def _by_reference(self, arguments: dict[str, Any]) -> dict[str, Any]:
         out = {}
         for name, value in arguments.items():
             dumped = json.dumps(value, ensure_ascii=False, default=str).encode("utf-8")
             if len(dumped) > INLINE_ARGUMENT_BYTES:
                 path = f".tool-inputs/{hashlib.sha256(dumped).hexdigest()}.json"
-                self.files.write(path, dumped, "application/json")
+                await self.files.write(path, dumped, "application/json")
                 value = {"$ref": path}
             out[name] = value
         return out
 
-    def call(
-        self,
-        server: str,
-        tool: str,
-        arguments: dict[str, Any] | None = None,
-        *,
-        record: bool = True,
-    ) -> Any:
-        """One tool call; `record=False` keeps it out of `calls` (the store's own reads and
-        writes are not part of an agent's trace)."""
-        arguments = dict(arguments or {})
-        entry = ToolCall(server, tool, arguments)
-        started = time.perf_counter()
-        try:
-            call_tool = self._client(server).call_tool
-            result = self._portal.call(
-                functools.partial(call_tool, tool, self._by_reference(arguments))
+    async def call(self, server: str, tool: str, arguments: dict[str, Any] | None = None) -> Any:
+        client = await self._client(server)
+        result = await client.call_tool(tool, await self._by_reference(dict(arguments or {})))
+        value = json.loads(result.content[0].text if result.content else "{}")
+        if result.is_error:
+            error = (value or {}).get("error", {}) if isinstance(value, dict) else {}
+            raise ToolError(
+                server, tool, str(error.get("code", "tool_error")), str(error.get("message"))
             )
-            text = result.content[0].text if result.content else "{}"
-            value = json.loads(text)
-            if result.is_error:
-                error = (value or {}).get("error", {}) if isinstance(value, dict) else {}
-                raise ToolError(
-                    server, tool, str(error.get("code", "tool_error")), str(error.get("message"))
-                )
-            if isinstance(value, dict) and set(value) == {"ref", "summary"}:
-                value = json.loads(self.files.get(value["ref"]["path"]))
-            entry.result = value
-            return value
-        except ToolError as exc:
-            entry.error = str(exc)
-            raise
-        finally:
-            entry.duration_ms = round((time.perf_counter() - started) * 1000, 3)
-            if record:
-                with self._lock:
-                    self.calls.append(entry)
+        if isinstance(value, dict) and set(value) == {"ref", "summary"}:
+            value = json.loads(await self.files.get(value["ref"]["path"]))
+        return value
 
-    def close(self) -> None:
-        for cm in reversed(self._open):
-            cm.__exit__(None, None, None)
-        self._portal_cm.__exit__(None, None, None)
+    async def aclose(self) -> None:
+        self._closing.set()
+        await asyncio.gather(*self._holders, return_exceptions=True)
+        self._holders.clear()
+        self._clients.clear()
 
 
-__all__ = ["SESSION_HEADER", "SessionTools", "ToolCall", "ToolError"]
+__all__ = ["SESSION_HEADER", "SessionTools", "ToolError"]

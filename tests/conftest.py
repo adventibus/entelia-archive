@@ -1,33 +1,33 @@
 from __future__ import annotations
 
-from pathlib import Path
+import itertools
+import sys
+import textwrap
 
 import pytest
 
-from command_framework.loop import Domain, Harness, ModelFactory, Task
-
-FIXTURES = Path(__file__).parent / "fixtures"
+_features = itertools.count()
 
 
 @pytest.fixture
-def domain() -> Domain:
-    return Domain.load(FIXTURES / "domain")
+def make_feature(tmp_path, monkeypatch):
+    """Builds a throwaway feature package: `<id>/{agent.yaml, agent.py}`. Call it with a
+    dict id -> (agent.yaml text, agent.py text); it returns the package name."""
 
-
-@pytest.fixture
-def task() -> Task:
-    return Task(
-        id="numbers",
-        profile="worker",
-        prompt="Write a report on the numbers.",
-        seed={"input/numbers.json": [3, 1, 2]},
-        expect={"artifacts/report.json": "report"},
-    )
-
-
-@pytest.fixture
-def make_harness(domain, tmp_path):
-    def make(scripts, **kw) -> Harness:
-        return Harness(domain, ModelFactory.scripted(scripts), runs_dir=tmp_path, **kw)
+    def make(agents: dict[str, tuple[str, str]]) -> str:
+        name = f"test_feature_{next(_features)}"
+        root = tmp_path / "pkg" / name
+        root.mkdir(parents=True)
+        (root / "__init__.py").write_text("")
+        for agent_id, (spec, code) in agents.items():
+            folder = root / agent_id
+            folder.mkdir()
+            (folder / "__init__.py").write_text("")
+            (folder / "agent.yaml").write_text(textwrap.dedent(spec))
+            (folder / "agent.py").write_text(textwrap.dedent(code))
+        monkeypatch.syspath_prepend(str(tmp_path / "pkg"))
+        for module in [m for m in sys.modules if m.startswith(name)]:
+            del sys.modules[module]
+        return name
 
     return make

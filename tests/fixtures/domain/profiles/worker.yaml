@@ -1,7 +1,0 @@
-name: worker
-description: Computes number reports.
-instruction: You compute number reports.
-skills: [number-report]
-mcp: {calc: [stats, fail]}
-human: true
-max_llm_calls: 12

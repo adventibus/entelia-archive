@@ -1,5 +1,0 @@
-name: boss
-description: Delegates to the worker.
-instruction: Delegate the report to the worker, then summarise.
-files: true
-subagents: [worker]
