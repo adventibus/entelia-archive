@@ -12,10 +12,10 @@ from __future__ import annotations
 
 import pytest
 
-from command_framework.process import Fault, Record, Transition
-from command_framework.store import Busy, Conflict, Fenced
-from command_framework.stores import MemoryStore, SqliteStore
-from command_framework.transitions import apply_signal
+from statecraft.process import Fault, Record, Transition
+from statecraft.store import Busy, Conflict, Fenced
+from statecraft.stores import MemoryStore, SqliteStore
+from statecraft.transitions import apply_signal
 
 
 @pytest.fixture(params=["memory", "sqlite"])

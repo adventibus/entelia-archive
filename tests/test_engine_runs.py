@@ -14,11 +14,11 @@ from typing import Any
 
 import pytest
 
-from command_framework.agent import Agent, ChildFailed, Done, Spawn, Wait, state
-from command_framework.catalog import Catalog
-from command_framework.engine import Engine
-from command_framework.stores import MemoryStore, SqliteStore
-from command_framework.workspace import LocalFiles
+from statecraft.agent import Agent, ChildFailed, Done, Spawn, Wait, state
+from statecraft.catalog import Catalog
+from statecraft.engine import Engine
+from statecraft.stores import MemoryStore, SqliteStore
+from statecraft.workspace import LocalFiles
 
 FLAKY: dict[str, int] = {}
 

@@ -1,6 +1,6 @@
 """Testing an agent without servers: an in-memory session workspace with the `files` tools.
 
-    from command_framework.testing import MemoryTools
+    from statecraft.testing import MemoryTools
 
     tools = MemoryTools(files={"inbox/a.md": "# A\\n..."})
     run_agent("my_feature", "my_agent", store=FilesStore(tools), tools=tools, scenario={})

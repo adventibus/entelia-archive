@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import pytest
 
-from command_framework.process import ChildView, Fault, Record, Transition
-from command_framework.transitions import (
+from statecraft.process import ChildView, Fault, Record, Transition
+from statecraft.transitions import (
     InvalidAnswer,
     InvalidTransition,
     apply_answer,

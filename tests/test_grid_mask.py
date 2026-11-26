@@ -7,7 +7,7 @@ agentic agent's model sees only tokens is `test_agentic.py`.)
 
 from __future__ import annotations
 
-from command_framework.grid_mask import GridMask
+from statecraft.grid_mask import GridMask
 
 
 def test_the_mask_round_trips_and_keeps_unknown_tokens():

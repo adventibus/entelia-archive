@@ -3,7 +3,7 @@
 An agent is named `<feature>:<id>` in records (`demo:notes_digest`); a parent spawns a
 child of its own feature by `agent.<id>`, which it must declare in `tools`, like before. A
 feature's `agents/<...>/agent.py` defines one `Agent` subclass; a skill with a contract runs as
-the general agentic agent (`command_framework.agentic.SkillAgent`).
+the general agentic agent (`statecraft.agentic.SkillAgent`).
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ def code_hash(spec: AgentSpec) -> str:
 
 @dataclass
 class Catalog:
-    """Feature name -> its package (`demo` -> `command_agents_demo`)."""
+    """Feature name -> its package (`notes` -> `my_agents_notes`)."""
 
     packages: dict[str, str]
     #: Classes given directly, for tests: `<feature>:<id>` -> (Agent subclass, spec or None).

@@ -35,7 +35,7 @@ the feature. An agent outside `agents/` or a skill outside `skills/` is reported
     instructions ...
 
 A skill whose `metadata` declares what it writes is also an agent: the general, model-driven agent
-(`command_framework.agentic.SkillAgent`) with the skill as its instruction and the skill's tools.
+(`statecraft.agentic.SkillAgent`) with the skill as its instruction and the skill's tools.
 It is called like any agent, with the goal as input: `ctx.call("agent.notes-brief", goal=...)`.
 
     ---
@@ -74,7 +74,7 @@ SKILL_FILE = "SKILL.md"
 #: The Agent Skills name rule Google ADK enforces when it loads a skill.
 SKILL_NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 #: The agent a skill with a contract runs as.
-SKILL_AGENT_ENTRY = "command_framework.agentic:SkillAgent"
+SKILL_AGENT_ENTRY = "statecraft.agentic:SkillAgent"
 #: Artifact types the framework's own agents write (`core:decider` writes `decision`).
 CORE_WRITES = frozenset({"decision"})
 #: Folders of a feature that never hold agents or skills.

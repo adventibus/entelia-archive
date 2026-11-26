@@ -1,7 +1,7 @@
 """The engine's interface for applications. Non-blocking: it records requests; executors act.
 
     engine = Engine(store=SqliteStore(path), files=LocalFiles(folder), tools=tools,
-                    catalog=Catalog({"demo": "command_agents_demo"}))
+                    catalog=Catalog({"notes": "my_agents_notes"}))
     root = await engine.spawn("demo:runtime_demo", input={...})
     await engine.signal(agent_id, "STOP" | "CONT" | "TERM" | "KILL" | ("USR", message))
     await engine.answer(question_id, answer)

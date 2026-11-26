@@ -1,8 +1,8 @@
-# framework
+# statecraft
 
-`command_framework`: the engine, a durable process runtime for semi-agentic systems. Agents are
+A durable process runtime for semi-agentic systems. Agents are
 checkpointed state machines; a root agent is a run; agents depend on each other only by spawning
-and joining; models are agents too. Design: [../docs/framework-design.md](../docs/framework-design.md).
+and joining; models are agents too. Design: [docs/design.md](docs/design.md).
 
 | Piece | Where |
 |---|---|
@@ -21,5 +21,5 @@ and joining; models are agents too. Design: [../docs/framework-design.md](../doc
 Rules for working here: [AGENTS.md](AGENTS.md).
 
 ```bash
-../.venv/bin/python -m pytest -q tests        # from this folder
+python -m pip install -e . && python -m pytest -q tests
 ```

@@ -12,13 +12,13 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from command_framework.agent import Agent, Done, Spawn, Wait, state
-from command_framework.agentic import AgenticAgent, ScriptedModel, call, say
-from command_framework.catalog import Catalog
-from command_framework.engine import Engine
-from command_framework.spec import AgentSpec
-from command_framework.stores import MemoryStore
-from command_framework.workspace import LocalFiles
+from statecraft.agent import Agent, Done, Spawn, Wait, state
+from statecraft.agentic import AgenticAgent, ScriptedModel, call, say
+from statecraft.catalog import Catalog
+from statecraft.engine import Engine
+from statecraft.spec import AgentSpec
+from statecraft.stores import MemoryStore
+from statecraft.workspace import LocalFiles
 
 
 class Tools:

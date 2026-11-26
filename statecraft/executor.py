@@ -38,7 +38,7 @@ from .transitions import (
 )
 from .workspace import HOME_FOLDERS, Files, ScopedFiles, home
 
-log = logging.getLogger("command_framework.executor")
+log = logging.getLogger("statecraft.executor")
 
 
 @dataclass
