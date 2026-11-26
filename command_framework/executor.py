@@ -84,6 +84,27 @@ class Services:
         except KeyError:
             return None
 
+    views: list[Any] = field(default_factory=list)
+    _seen: dict[str, Any] = field(default_factory=dict)
+
+    async def refresh_views(self, agent_id: str) -> None:
+        """Rebuild the root's views when its tree changed since the last refresh."""
+        if not self.views:
+            return
+        root = agent_id.split("/")[0]
+        tree = await self.store.tree(root)
+        mark = tuple((r.id, r.revision) for r in tree if r.published or r.notes or not r.parent)
+        if self._seen.get(root) == mark:
+            return
+        files = self.files_of(root)
+        for view in self.views:
+            await view.refresh(files, tree, self.phase_of)
+        self._seen[root] = mark
+
+    def phase_of(self, ref: str) -> str:
+        spec = self.catalog_spec(ref)
+        return spec.phase if spec is not None else ""
+
     def notify(self) -> None:
         self.wakeup.set()
         for listener in list(self.listeners):
@@ -323,6 +344,7 @@ class Executor:
             return
         heart = asyncio.create_task(self._heartbeat(agent_id, lease))
         try:
+            await self.s.refresh_views(agent_id)
             outcome = await self._run(record, lease)
             current = await self.store.lease(agent_id)
             lease = current if current and current.epoch == lease.epoch else lease

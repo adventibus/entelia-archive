@@ -24,6 +24,7 @@ from .agent import StepEffects
 from .process import Lease, Record
 from .runtime.artifacts import Artifact
 from .runtime.spec import AGENT_PREFIX, AgentSpec
+from .views import cumulative_state
 from .workspace import HOME_FOLDERS, Files, clean, home
 
 if TYPE_CHECKING:
@@ -221,7 +222,8 @@ class Context:
         sha = hashlib.sha256(body).hexdigest()
         path = f"{home(self.id)}/objects/{sha}.json"
         await self._files.create(path, body)
-        self.effects.published[kind] = {"path": path, "sha256": sha, "step": self.step}
+        n = len(self.effects.published)
+        self.effects.published[kind] = {"path": path, "sha256": sha, "step": self.step, "n": n}
         return path
 
     async def _records(self) -> list[Record]:
@@ -279,27 +281,18 @@ class Context:
 
     # ---- the tree's cumulative state (a projection of publications and notes) ---------------
     async def state(self) -> dict[str, Any]:
-        stages: dict[str, Any] = {}
-        for record in await self._records():
-            entry: dict[str, Any] = {}
-            if record.published:
-                last = list(record.published.values())[-1]
-                envelope = json.loads(await self._files.get(last["path"]))
-                entry = {
-                    "artifact_types": list(record.published),
-                    "assumptions": envelope.get("assumptions", []),
-                    "confidence": envelope.get("confidence"),
-                    "summary": envelope.get("summary", {}),
-                    "structured_facts": envelope.get("structured_facts", {}),
-                }
-                spec = self._services.catalog_spec(record.agent)
-                if spec is not None and spec.phase:
-                    entry["phase"] = spec.phase
-            if record.notes:
-                entry = {**entry, **record.notes}
-            if entry:
-                stages[short_id(record)] = entry
+        """The tree's cumulative state: each agent's entry (its notes, then what it published:
+        the types, its last artifact's envelope, its phase), as the session view writes it."""
+        stages, _index, _copies = await cumulative_state(
+            await self._records(), self._files.get, self._services.phase_of
+        )
         return {"stages": stages}
+
+    def discard(self) -> None:
+        """Drop what this step staged (artifacts, notes): it ends at a boundary before its work
+        is finished, and runs again later. Staged objects stay as unreferenced files."""
+        self.effects.published.clear()
+        self.effects.notes.clear()
 
     def note(self, **entry: Any) -> None:
         """Add names and counts to this agent's entry in `state()`, committed with the step."""

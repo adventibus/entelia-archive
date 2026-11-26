@@ -169,3 +169,21 @@ def test_a_terminated_parent_with_a_pending_spawn_still_creates_and_terms_it() -
     killed = apply_signal(r, "KILL")
     kinds = [(i["kind"], i.get("target", i["id"])) for i in killed.pending_intents]
     assert kinds == [("spawn", "root/c"), ("signal", "root/c")]  # create first, then TERM
+
+
+def test_the_default_is_always_an_acceptable_answer() -> None:
+    asked = apply_transition(
+        rec(),
+        Transition(
+            wait={
+                "kind": "answer",
+                "name": "q",
+                "default": {},
+                "schema": {"type": "object", "required": ["x"]},
+            },
+            then="next",
+        ),
+        now=0,
+    )
+    qid = asked.reason("answer")["question_id"]
+    assert apply_answer(asked, qid, {}).wake["answer"] == {}

@@ -1,22 +1,25 @@
 # framework
 
-`command_framework`: the engine: agents (one folder each, `agent.yaml` + `agent.py`), the async context each call gets (`ctx`), the runner (agents call tools and agents alike), the application interface by session id (`app.py`: start, resume, status, episodes, answer, fork, attach), the artifact envelope, tool transport (MCP over HTTP), session store (the `files` tool), and `ModelAgent` for model-driven steps.
+`command_framework`: the engine, a durable process runtime for semi-agentic systems. Agents are
+checkpointed state machines; a root agent is a run; agents depend on each other only by spawning
+and joining; models are agents too. Design: [../docs/framework-design.md](../docs/framework-design.md).
 
-What it gives every agent, domain-free:
-
-| Feature | Where |
+| Piece | Where |
 |---|---|
-| Agents, `ctx`, journal and resume, status, workspaces, skills installed | `runtime/` |
-| A skill whose `SKILL.md` declares `metadata.writes` is an agent: the general model-driven agent, called with a goal (`ctx.call("agent.<skill>", goal=...)`) | `runtime/spec.py`, `loop/skill_agent.py` |
-| A model's built-in tools by the agent's contract: `session_status`, `read_input`, `write_output` | `loop/ctx_tools.py` |
-| Output contracts: each artifact is checked against its type's schema before it is written (`contracts=`, `adapters.ArtifactContracts`) | `runtime/context.py`, `adapters/contracts.py` |
-| Decisions: `decide` asks an agent's question (the default, `loop.ModelAnswers` or `PersonAnswers`) and journals it with its answer | `runtime/decisions.py`, `loop/answers.py` |
-| Episodes: a run read back per agent call (arguments, steps, decisions with answers, writes) | `runtime/episodes.py` |
-
-Contract: the `agent.yaml` and `SKILL.md` schema (`runtime/spec.py`), `Context`, `Artifact`, the `Tools`, `Store` and `Contracts` protocols, and the decision record (a journaled `decision`: the question and its answer).
+| The record, the lease, a step's outcome (data only) | `process.py` |
+| The pure lifecycle rules: transitions, faults, signals, answers, waits, intents | `transitions.py` |
+| `Agent`, `@state`, `Spawn`, `Wait`, `Done` | `agent.py` |
+| `AgenticAgent` (the model loop as states), the `Model` port, `core:decider` | `agentic.py` |
+| The `StateStore` contract (fencing, atomic commits, history, events); memory and SQLite | `store.py`, `stores/` |
+| The workspace port (`LocalFiles`, per-root scoping), `SessionFiles` over the `files` tool | `workspace.py`, `adapters/session_files.py` |
+| The catalog (features -> agent declarations and classes) | `catalog.py`, `runtime/spec.py` |
+| `ctx`, the executor loop, the engine's interface (spawn, signal, answer, events, run) | `context.py`, `executor.py`, `engine.py` |
+| Views rebuilt from the records (the session layout tools read) | `views.py` |
+| Grid references masked on every model turn | `grid_mask.py` |
+| Tool transport (MCP over HTTP), output contracts, in-memory tools for tests | `adapters/`, `testing.py` |
 
 Rules for working here: [AGENTS.md](AGENTS.md).
 
 ```bash
-make test-unit UNIT=framework            # its tests, from this folder
+../.venv/bin/python -m pytest -q tests        # from this folder
 ```

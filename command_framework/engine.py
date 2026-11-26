@@ -50,6 +50,7 @@ class Engine:
         model: Any = None,
         contracts: Any = None,
         clock: Callable[[], float] = time.time,
+        views: list[Any] | None = None,
     ) -> None:
         self.services = Services(
             store=store,
@@ -59,6 +60,7 @@ class Engine:
             model=model,
             contracts=contracts,
             clock=clock,
+            views=list(views or []),
         )
 
     @property
@@ -81,6 +83,7 @@ class Engine:
         if not await self.store.create(record):
             raise ValueError(f"{root_id} exists")
         await install_skills(self.services, record)
+        await self.services.refresh_views(root_id)
         self.services.notify()
         return root_id
 
@@ -200,6 +203,8 @@ class Engine:
             await asyncio.wait_for(until_quiet(), timeout)
         finally:
             await executor.drain()
+            if root:
+                await self.services.refresh_views(root)
         return await self.table(root) if root else []
 
     async def _sleeping(self, root: str | None) -> bool:

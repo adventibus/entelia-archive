@@ -111,9 +111,10 @@ class StateStore:
     def _save(
         self, t: Tables, before: Record | None, after: Record, kind: str, **detail: Any
     ) -> Record:
+        """Bump the revision; write the record, its history entry and its durable event in the
+        caller's transaction. New publications are stamped with that event's sequence, so views
+        can order them by when they were published."""
         after = after.but(revision=(before.revision if before else 0) + 1)
-        t.put(after)
-        t.history_append(after.id, after.revision, {"kind": kind, "record": after.to_dict()})
         event = {
             "id": f"{after.id}@{after.revision}",
             "agent": after.id,
@@ -125,7 +126,15 @@ class StateStore:
             "reasons": [r["kind"] for r in after.reasons],
             **detail,
         }
-        t.event_append(root_of(after.id), event["id"], event)
+        seq = t.event_append(root_of(after.id), event["id"], event)
+        if any("seq" not in ref for ref in after.published.values()):
+            stamped = {
+                k: ref if "seq" in ref else {**ref, "seq": seq}
+                for k, ref in after.published.items()
+            }
+            after = after.but(published=stamped)
+        t.put(after)
+        t.history_append(after.id, after.revision, {"kind": kind, "record": after.to_dict()})
         return after
 
     async def create(self, record: Record) -> bool:

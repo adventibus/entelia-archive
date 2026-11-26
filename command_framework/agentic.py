@@ -621,9 +621,18 @@ class Decider(AgenticAgent):
     def check_output(self, ctx, data: dict[str, Any], payload: Any) -> str | None:
         if "answer" not in payload:
             return "no answer field"
-        options = (ctx.input.get("schema") or {}).get("enum")
+        schema = ctx.input.get("schema") or {}
+        options = schema.get("enum")
         if options and payload["answer"] not in options:
             return f"the answer must be one of {options}"
+        try:
+            import jsonschema  # optional: without it the enum check above stands
+        except ImportError:
+            return None
+        try:
+            jsonschema.validate(payload["answer"], schema)
+        except jsonschema.ValidationError as exc:
+            return f"the answer does not match its schema: {exc.message[:300]}"
         return None
 
 

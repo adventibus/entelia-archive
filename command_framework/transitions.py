@@ -210,7 +210,8 @@ def apply_answer(record: Record, question_id: str, answer: Any, *, by: str = "pe
     reason = record.reason("answer")
     if record.ended or reason is None or reason["question_id"] != question_id:
         raise InvalidAnswer(f"{question_id} is not open on {record.id}")
-    _check_schema(reason["schema"], answer)
+    if answer != reason.get("default"):  # the default is always acceptable
+        _check_schema(reason["schema"], answer)
     return record.but(
         reasons=[r for r in record.reasons if r is not reason],
         wake={
