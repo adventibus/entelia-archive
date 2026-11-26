@@ -76,6 +76,8 @@ SKILL_FILE = "SKILL.md"
 SKILL_NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 #: The agent a skill with a contract runs as.
 SKILL_AGENT_ENTRY = "command_framework.loop.skill_agent:run"
+#: Artifact types the framework's own agents write (`core:decider` writes `decision`).
+CORE_WRITES = frozenset({"decision"})
 #: Folders of a feature that never hold agents or skills.
 SKIPPED_FOLDERS = frozenset({"tests", "examples", "docs", "__pycache__"})
 #: Where a feature keeps its agents and its skills (its shared code is in `libs/`).
@@ -323,7 +325,7 @@ class AgentRegistry:
         found: list[str] = list(self._duplicates)
         specs = dict(self._agents or {})
         skills = dict(self._skills or {})
-        written = {t for spec in specs.values() for t in spec.writes or ()}
+        written = {t for spec in specs.values() for t in spec.writes or ()} | CORE_WRITES
         for spec in specs.values():
             found += [
                 f"{spec.id} calls unknown agent {c}" for c in spec.agents_called() if c not in specs

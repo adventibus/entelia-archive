@@ -55,8 +55,28 @@ class Services:
     listeners: list[Callable[[dict[str, Any]], None]] = field(default_factory=list)
     wakeup: asyncio.Event = field(default_factory=asyncio.Event)
 
-    def files_of(self, agent_id: str) -> ScopedFiles:
-        return ScopedFiles(self.files, agent_id.split("/")[0])
+    _tools: dict[str, Any] = field(default_factory=dict)
+    _files: dict[str, Any] = field(default_factory=dict)
+
+    def tools_of(self, agent_id: str) -> Any:
+        """The tools bound to the agent's root (its session): `tools` itself, or what the
+        factory `tools(root_id)` gives, once per root."""
+        if hasattr(self.tools, "call"):
+            return self.tools
+        root = agent_id.split("/")[0]
+        if root not in self._tools:
+            self._tools[root] = self.tools(root)
+        return self._tools[root]
+
+    def files_of(self, agent_id: str) -> Any:
+        """The agent's root workspace: a folder of `files` scoped to the root, or what the
+        factory `files(root_id)` gives (a session the tools also see), once per root."""
+        root = agent_id.split("/")[0]
+        if hasattr(self.files, "get"):
+            return ScopedFiles(self.files, root)
+        if root not in self._files:
+            self._files[root] = self.files(root)
+        return self._files[root]
 
     def catalog_spec(self, ref: str) -> AgentSpec | None:
         try:

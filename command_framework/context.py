@@ -1,7 +1,7 @@
 """What a running state gets: `ctx`. Built for one step and dropped after it.
 
-    await ctx.call("terrain.obstacle_facts", **arguments)   # an MCP tool the agent declares
-    await ctx.write("obstacle_artifact", payload, summary=...)  # stage an artifact; the step's
+    await ctx.call("maps.measure", **arguments)   # an MCP tool the agent declares
+    await ctx.write("measurement", payload, summary=...)  # stage an artifact; the step's
                                                              # commit publishes it
     await ctx.read("operational_area")                       # a published artifact of the tree
     await ctx.state()                                        # what earlier agents recorded
@@ -144,6 +144,16 @@ class Context:
         return self.record.id
 
     @property
+    def name(self) -> str:
+        """The name its parent gave it (the root's id for a root)."""
+        return self.record.name or self.record.id
+
+    @property
+    def children(self) -> dict[str, str]:
+        """Its children: name -> agent id."""
+        return dict(self.record.children)
+
+    @property
     def input(self) -> dict[str, Any]:
         return self.record.input
 
@@ -187,7 +197,7 @@ class Context:
             raise NotDeclared(f"agent {self.spec.id} did not declare {name}")
         server, _, tool = name.partition(".")
         self._services.diagnostic(self.record, "tool.called", tool=name)
-        result = await self._services.tools.call(server, tool, arguments)
+        result = await self._services.tools_of(self.id).call(server, tool, arguments)
         self._services.diagnostic(self.record, "tool.returned", tool=name)
         return result
 
@@ -231,17 +241,28 @@ class Context:
         if kind in self.effects.published and by in (None, self.id):
             return self.effects.published[kind]
         records = await self._records()
-        if by is not None:
-            target = self.record.children.get(by, by)
-            chosen = [r for r in records if r.id == target or short_id(r) == by]
-        else:
-            chosen = records
+        chosen = records if by is None else self._named(records, by)
         found = [r for r in chosen if kind in r.published]
         if not found:
             return None
         if len(found) > 1:
             raise Ambiguous(f"{kind} is published by {[r.id for r in found]}; pass by=")
         return found[0].published[kind]
+
+    def _named(self, records: list[Record], by: str) -> list[Record]:
+        """`by`: my child's name, a sibling's name, a name in the tree, an agent id, in that
+        order; the first rule that matches decides."""
+        rules = (
+            lambda r: r.id == self.record.children.get(by),
+            lambda r: r.name == by and r.parent == self.record.parent,
+            lambda r: r.name == by,
+            lambda r: r.id == by or short_id(r) == by,
+        )
+        for rule in rules:
+            found = [r for r in records if rule(r)]
+            if found:
+                return found
+        return []
 
     async def read(self, kind: str, by: str | None = None) -> Artifact:
         """A published artifact of the tree: `read("documents")`, or `by=` a child's name or

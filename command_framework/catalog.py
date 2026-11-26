@@ -1,6 +1,6 @@
 """Which agents exist: feature packages, their `agent.yaml` declarations and their classes.
 
-An agent is named `<feature>:<id>` in records (`ipb:battlefield_analysis`); a parent spawns a
+An agent is named `<feature>:<id>` in records (`demo:notes_digest`); a parent spawns a
 child of its own feature by `agent.<id>`, which it must declare in `tools`, like before. A
 feature's `agents/<...>/agent.py` defines one `Agent` subclass; a skill with a contract runs as
 the general agentic agent (`command_framework.agentic.SkillAgent`).
@@ -42,7 +42,7 @@ def code_hash(spec: AgentSpec) -> str:
 
 @dataclass
 class Catalog:
-    """Feature name -> its package (`ipb` -> `command_agents_ipb`)."""
+    """Feature name -> its package (`demo` -> `command_agents_demo`)."""
 
     packages: dict[str, str]
     #: Classes given directly, for tests: `<feature>:<id>` -> (Agent subclass, spec or None).
@@ -96,7 +96,7 @@ class Catalog:
                         f"{module.__name__} defines {len(found)} Agent classes; one is expected"
                     )
                 cls = found[0]
-            cls.check()
+            cls.check_definition()
             self._classes[ref] = cls
         return self._classes[ref]
 

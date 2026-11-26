@@ -255,9 +255,13 @@ class AgenticAgent(Agent):
             return await ctx.skill(ctx.spec.skills[0])
         return ""
 
-    def check_output(self, ctx, payload: Any) -> str | None:
+    def check_output(self, ctx, data: dict[str, Any], payload: Any) -> str | None:
         """A problem with the final answer (asked again), or None."""
         return None
+
+    def shape_output(self, ctx, data: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
+        """The artifact payload made from a checked answer (measured values joined in here)."""
+        return payload
 
     # ---- states -----------------------------------------------------------------------------
     @state
@@ -369,7 +373,7 @@ class AgenticAgent(Agent):
             payload = parse_json(text) if self.json_output else {"text": text}
             if not isinstance(payload, dict):
                 raise ValueError("the answer is not a JSON object")
-            problem = self.check_output(ctx, payload)
+            problem = self.check_output(ctx, data, payload)
         except (ValueError, json.JSONDecodeError) as exc:
             problem = f"{type(exc).__name__}: {exc}"
             payload = None
@@ -390,7 +394,7 @@ class AgenticAgent(Agent):
         if data["output"]:
             await ctx.write(
                 data["output"],
-                payload,
+                self.shape_output(ctx, data, payload),
                 summary={"turns": data["turns"], "tool_calls": data["calls"]},
             )
         return Done
@@ -425,7 +429,7 @@ class AgenticAgent(Agent):
 
     def _tools(self, ctx) -> list[dict[str, Any]]:
         declared = self._declared(ctx)
-        describe = getattr(ctx._services.tools, "describe", None)
+        describe = getattr(ctx._services.tools_of(ctx.id), "describe", None)
         out = []
         for name in declared:
             if name.startswith(AGENT_PREFIX):
@@ -614,7 +618,7 @@ class Decider(AgenticAgent):
             + '\n\nAnswer as {"answer": <matching the schema>, "reason": "<one sentence>"}.'
         )
 
-    def check_output(self, ctx, payload: Any) -> str | None:
+    def check_output(self, ctx, data: dict[str, Any], payload: Any) -> str | None:
         if "answer" not in payload:
             return "no answer field"
         options = (ctx.input.get("schema") or {}).get("enum")

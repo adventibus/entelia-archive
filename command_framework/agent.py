@@ -5,7 +5,7 @@
 
         @state
         async def measure(self, ctx, data):
-            data["facts"] = await ctx.call("terrain.obstacle_facts")
+            data["facts"] = await ctx.call("maps.measure")
             return Spawn({"paragraph": ("agent.decider", {...})}, then="wait")
 
         @state
@@ -77,7 +77,7 @@ class Agent:
     schema_version: ClassVar[int] = 1
 
     @classmethod
-    def states(cls) -> dict[str, Any]:
+    def agent_states(cls) -> dict[str, Any]:
         found = {}
         for klass in reversed(cls.__mro__):
             for name, value in vars(klass).items():
@@ -86,8 +86,8 @@ class Agent:
         return found
 
     @classmethod
-    def check(cls) -> None:
-        states = cls.states()
+    def check_definition(cls) -> None:
+        states = cls.agent_states()
         start = getattr(cls, "start", None)
         if start not in states:
             raise AgentDefinitionError(f"{cls.__name__}.start names no state: {start!r}")
@@ -114,7 +114,7 @@ class StepEffects:
 def to_transition(
     agent: type[Agent], result: Any, data: dict[str, Any], effects: StepEffects
 ) -> Transition:
-    states = agent.states()
+    states = agent.agent_states()
 
     def known(name: str | None, what: str) -> str | None:
         if name is not None and name not in states:
@@ -157,7 +157,7 @@ def to_transition(
 
 async def run_state(agent: type[Agent], record: Record, ctx: Any) -> Transition | Fault:
     """Run the record's current state once. `ctx.effects` collects signals and publications."""
-    handler = agent.states().get(record.state)
+    handler = agent.agent_states().get(record.state)
     if handler is None:
         return Fault(f"{agent.__name__} has no state {record.state!r}")
     data = copy.deepcopy(record.data)

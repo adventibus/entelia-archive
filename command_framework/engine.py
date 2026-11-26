@@ -28,7 +28,7 @@ from .executor import Executor, Services, install_skills, new_record
 from .process import Lease, Record
 from .store import StateStore
 from .transitions import InvalidAnswer, apply_answer, view
-from .workspace import Files, ScopedFiles
+from .workspace import Files
 
 
 def agent_of_question(question_id: str) -> str:
@@ -65,7 +65,7 @@ class Engine:
     def store(self) -> StateStore:
         return self.services.store
 
-    def workspace(self, root: str) -> ScopedFiles:
+    def workspace(self, root: str) -> Any:
         return self.services.files_of(root)
 
     # ---- control ------------------------------------------------------------------------------
@@ -142,7 +142,8 @@ class Engine:
         found = [
             r
             for r in await self.tree(root)
-            if kind in r.published and (by is None or r.id == by or r.agent.endswith(":" + by))
+            if kind in r.published
+            and (by is None or by in (r.id, r.name) or r.agent.endswith(":" + by))
         ]
         if len(found) != 1:
             raise LookupError(f"{kind}: published by {[r.id for r in found]}")
