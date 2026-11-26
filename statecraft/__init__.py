@@ -4,9 +4,11 @@
     agentic     AgenticAgent (the model loop as states), the Model port, core:decider
     engine      Engine: spawn, signal, answer, events, run
     stores      the state store: memory (tests) and SQLite (local)
-    workspace   the files port; adapters/ for MCP and the `files` tool
+    views       files derived from the records, and the tree's cumulative state
+    workspace   the files port: a local folder, or any store with get/put/create
+    testing     tools answered by plain functions
 
-It knows no application domain: features, their rules and their data live above it. Design:
+It knows no application: agents, their tools and their data live above it. Design:
 docs/design.md.
 """
 

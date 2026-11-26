@@ -1,15 +1,13 @@
-# Framework design: a durable process runtime for semi-agentic systems
+# statecraft design: a durable state machine executor for agents
 
 > Agents are checkpointed state machines; models are optional reasoning components.
 
-Status: **design, not implemented.** This document specifies the engine the framework becomes. It
-replaces the current runner (`run(ctx)` as one long coroutine, journal replay, `TaskGroup` in
-agents, ADK as the model loop). The MVP scope, the migration plan and the acceptance tests are at
-the end.
+Status: sections 1 to 11 are implemented; section 12 is planned. Items marked *(planned)* are
+specified but not built yet. The recovery properties the tests check are in section 13.
 
 ## 0. Goals
 
-The framework runs **semi-agentic** systems: fixed procedures (code) and model-driven agents
+statecraft runs **semi-agentic** systems: fixed procedures (code) and model-driven agents
 working together, for hours or days, with people answering questions on the way. So:
 
 1. **Recovery from anywhere.** A worker, a machine or a deploy may die at any time; an agent may
@@ -33,7 +31,7 @@ working together, for hours or days, with people answering questions on the way.
   through the **workspace**.
 - **Every agent is a state machine.** Scripted agents subclass `Agent`; model-driven agents
   subclass `AgenticAgent` (section 9). A parent does not know or care how a child works.
-- **No ADK.** A model is a port: a chat client with tool calling.
+- **No agent framework inside.** A model is a port: a chat client with tool calling.
 - The **execution context is managed, not a call stack**: an agent's context is its record in the
   state store (state, `data`, waits, wake input, children, intents). A state handler's stack exists
   only while that one step runs.
@@ -151,68 +149,84 @@ executor holds a lease (owner, epoch e) on the agent at step s
 
 ### Examples
 
+A leaf agent that measures with a tool, asks a decision agent, and checks its answer:
+
 ```python
 from statecraft import Agent, Spawn, Wait, Done, state
 
-class ObstacleAnalysis(Agent):
-    start = "measure"
+
+class ClaimCheck(Agent):
+    start = "gather"
 
     @state
-    async def measure(self, ctx, data):
-        data["facts"] = await ctx.call("terrain.obstacle_facts", **rule_context(ctx))
-        return Spawn({"paragraph": ("agent.decider", {"question": question_of(data["facts"]),
-                                                      "skill": "obstacle-analysis-doctrine"})},
-                     then="wait_paragraph")
+    async def gather(self, ctx, data):
+        data["facts"] = await ctx.call("search.facts", claim=ctx.input["claim"])
+        return Spawn(
+            {
+                "verdict": (
+                    "core:decider",
+                    {
+                        "question": question_of(data["facts"]),
+                        "schema": {"enum": ["true", "false"]},
+                        "default": "false",
+                    },
+                )
+            },
+            then="wait_verdict",
+        )
 
     @state
-    async def wait_paragraph(self, ctx, data):
-        return Wait(join=["paragraph"], then="write", on_fault="write")
+    async def wait_verdict(self, ctx, data):
+        return Wait(join=["verdict"], then="write", on_fault="write")
 
     @state
     async def write(self, ctx, data):
         answer = None
-        if ctx.woke["children"].get("paragraph") == "succeeded":
-            answer = check(await ctx.read("decision", by="paragraph"), data["facts"])
-        await ctx.write("obstacle_artifact", {..., "text": answer or data["facts"]["default"]})
+        if ctx.woke["children"].get("verdict") == "succeeded":
+            answer = (await ctx.read("decision", by="verdict")).payload["answer"]
+        await ctx.write("claim_report", {"facts": data["facts"], "verdict": answer or "unknown"})
         return Done
 ```
 
+A procedure: one step, then several in parallel, then a sequence; a person decides about a
+child's fault:
+
 ```python
-class BattlefieldAnalysis(Agent):
-    start = "area"
+class ResearchReport(Agent):
+    start = "outline"
 
     @state
-    async def area(self, ctx, data):
-        return Spawn({"area": ("agent.operational_area_identification", {})}, then="wait_area")
+    async def outline(self, ctx, data):
+        return Spawn({"outline": ("agent.outline", {})}, then="wait_outline")
 
     @state
-    async def wait_area(self, ctx, data):
-        data["waiting_in"] = "wait_area"
-        return Wait(join=["area"], then="features", on_fault="child_failed")
+    async def wait_outline(self, ctx, data):
+        data["waiting_in"] = "wait_outline"
+        return Wait(join=["outline"], then="sources", on_fault="child_failed")
 
     @state
-    async def features(self, ctx, data):
-        if ctx.woke["children"]["area"] != "succeeded":  # a join ends waiting, it does not
-            raise ChildFailed("area")  # promise success: the agent decides
-        return Spawn({name: (f"agent.{name}", {}) for name in FEATURES}, then="wait_features")
+    async def sources(self, ctx, data):
+        if ctx.woke["children"]["outline"] != "succeeded":  # a join ends waiting, it does not
+            raise ChildFailed("outline")  # promise success: the agent decides
+        return Spawn({name: (f"agent.{name}", {}) for name in SOURCES}, then="wait_sources")
 
     @state
-    async def wait_features(self, ctx, data):
-        data["waiting_in"] = "wait_features"
-        return Wait(join=FEATURES, then="stage", on_fault="child_failed")
+    async def wait_sources(self, ctx, data):
+        data["waiting_in"] = "wait_sources"
+        return Wait(join=SOURCES, then="section", on_fault="child_failed")
 
     @state
-    async def stage(self, ctx, data):
+    async def section(self, ctx, data):
         index = data.get("index", 0)
-        if index == len(STAGES):
+        if index == len(SECTIONS):
             return Spawn({"report": ("agent.report", {})}, then="wait_report")
         data["index"] = index + 1
-        return Spawn({STAGES[index]: (f"agent.{STAGES[index]}", {})}, then="wait_stage")
+        return Spawn({SECTIONS[index]: (f"agent.{SECTIONS[index]}", {})}, then="wait_section")
 
     @state
-    async def wait_stage(self, ctx, data):
-        data["waiting_in"] = "wait_stage"
-        return Wait(join=[STAGES[data["index"] - 1]], then="stage", on_fault="child_failed")
+    async def wait_section(self, ctx, data):
+        data["waiting_in"] = "wait_section"
+        return Wait(join=[SECTIONS[data["index"] - 1]], then="section", on_fault="child_failed")
 
     @state
     async def wait_report(self, ctx, data):
@@ -245,7 +259,7 @@ class BattlefieldAnalysis(Agent):
 
 **A join is end synchronization, not a success guarantee**: a child ended by `TERM` (for
 instance after a person answered `end`) clears the join as `terminated`, and each parent checks
-the results it needs. The engine adds no such policy. `STAGES` and `FEATURES` are plain lists in
+the results it needs. The engine adds no such policy. `SOURCES` and `SECTIONS` are plain lists in
 the agent's own module. No sequence, parallel or graph
 helpers. A child that faults again later produces a new question (its id carries the parent's step,
 section 8), and is found again when the parent waits again.
@@ -255,17 +269,17 @@ section 8), and is found again when the parent waits again.
 The authoritative record of an agent lives in the **state store** (section 10):
 
 ```json
-{ "id": "battlefield_analysis/obstacle_analysis", "agent": "obstacle_analysis",
-  "parent": "battlefield_analysis", "name": "obstacle_analysis", "input": {...},
+{ "id": "report/claim_check", "agent": "research:claim_check",
+  "parent": "report", "name": "claim_check", "input": {...},
   "code": "<hash of the agent's folder>", "schema_version": 1, "mode": "python",
   "revision": 42, "step": 7,
   "status": "active", "state": "write", "data": {...},
-  "reasons": [], "wake": {"kind": "join", "children": {"paragraph": "succeeded"}},
-  "intents": [{"id": ".../paragraph", "kind": "spawn", "done": true}],
-  "children": {"paragraph": "battlefield_analysis/obstacle_analysis/paragraph"},
-  "published": {"obstacle_artifact": {"path": "home/<id>/objects/ab12….json",
+  "reasons": [], "wake": {"kind": "join", "children": {"verdict": "succeeded"}},
+  "intents": [{"id": ".../verdict", "kind": "spawn", "done": true}],
+  "children": {"verdict": "report/claim_check/verdict"},
+  "published": {"claim_report": {"path": "home/<id>/objects/ab12….json",
                                       "sha256": "ab12…", "step": 6}},
-  "inbox_seen": 3, "error": null }
+  "inbox_applied": 3, "error": null }
 ```
 
 **History**: the step commit includes a history entry (a snapshot of the record after the step);
@@ -304,12 +318,12 @@ publication (section 7). Durable events and history entries are written by the c
 
 ## 7. Effects and artifacts
 
-State execution is at-least-once, so every effect has a declared class (tools declare theirs in
-their catalog entries, `ToolHints`, already in the tool contract).
+State execution is at-least-once, so every effect has a class, which a tool should declare
+(MCP tools, for instance, in their annotations).
 
 | Effect | Rule |
 |---|---|
-| reads, pure computation (most domain tools) | repeat freely |
+| reads, pure computation (most tools) | repeat freely |
 | idempotent writes (overwrite by key, create-if-absent) | repeat with the same key |
 | model calls | may repeat (a recovered `think` asks again from the same history) |
 | the agent's staging space | per attempt: `staging/<step>/<epoch>/`, so a stale worker never touches the current attempt's files |
@@ -365,7 +379,7 @@ When a wait clears, the engine commits (`commit_control`) the resolution **and t
 the record: `wake = {kind: "join", children: {...}, faulted: [...]}`, `{kind: "answer",
 question_id, answer}`, `{kind: "sleep"}`. The woken state sees it as `ctx.woke`; it stays in the
 record through faults, crashes and retries of that state, and is consumed when the state commits.
-`ctx.signals` (USR) follow the same rule (`inbox_seen` advances only at a commit).
+`ctx.signals` (USR) follow the same rule (`inbox_applied` advances only at a commit).
 
 ### Questions and answers
 
@@ -383,21 +397,19 @@ record through faults, crashes and retries of that state, and is consumed when t
 
 `@state` methods, a `start` state, optional `on_term`, `schema_version` and `migrate_data`.
 
-### `AgenticAgent`: the ADK-style agent as our own states
+### `AgenticAgent`: a model loop as states
 
 | Feature | How |
 |---|---|
-| instruction | its skill (`SKILL.md`) plus the framework's general instruction; `instruction()` overridable |
-| tools | its declared MCP tools, plus the agent primitives as tools: `spawn`, `join`, `ask_person`, `sleep`, `read`, `write`, `files_*`, `signal` |
-| skills | listed (`list_skills`), loaded on demand (`load_skill`), resources read as files |
-| structured output | `output_schema`; an invalid final answer is asked again (limited) |
-| result | **the final answer is written as its output artifact** (`writes`); its parent joins, then reads it |
-| model | the `Model` port; a model name may be declared per agent |
-| history | in `data`, or an immutable object referenced from `data` when large |
-| compaction | older turns summarized, **only when no tool call is pending** (a tool call and its response are never split) |
-| callbacks | before/after model, before/after tool: overridable methods |
-| sub-agents | other agents, through the `spawn`/`join` tools |
-| limits | `max_model_turns`, `max_tool_calls`, `max_children`, `max_depth`, a token/cost budget, a model timeout |
+| instruction | `instruction`, or the agent's first skill (`SKILL.md`); `task_instruction(ctx)` and `task(ctx)` are overridable |
+| tools | its declared tools (`model_tools(ctx)` may narrow them), plus the agent primitives as tools: `read_artifact`, `read_file`, `list_files`, `load_skill`, `spawn_agent`, `wait_for`, `ask_person` |
+| skills | installed in its home when it starts; listed in the instruction, loaded on demand (`load_skill`) |
+| structured output | JSON by default (`json_output`); `check_output` refuses an answer, which is asked again (`max_output_retries`); `shape_output` normalizes it |
+| result | **the final answer is written as its output artifact** (`output_type`, or its one declared type); its parent joins, then reads it |
+| model | the `Model` port; `model_override` names a model per agent |
+| history | the conversation, in `data`; the model's private reasoning is never kept |
+| limits | `max_model_turns`, `max_tool_calls`, `max_children` |
+| compaction, callbacks, a token budget, a depth limit | *(planned)* |
 
 States, **one tool call per transition**:
 
@@ -439,7 +451,7 @@ A **decision agent** (`decider`) is an `AgenticAgent` whose input is a question
 ### Interface for applications (non-blocking)
 
 ```python
-root = await engine.spawn("ipb:battlefield_analysis", input={...})  # a new root and workspace
+root = await engine.spawn("research:report", input={...})  # a new root and workspace
 await engine.signal(agent_id, "STOP" | "CONT" | "TERM" | "KILL" | ("USR", message))
 await engine.answer(question_id, answer)
 async for event in engine.events(root, since=seq):
@@ -470,7 +482,7 @@ conversation can ask about whichever run is current.
 | data | small, structured | large files included |
 | concurrency | strict | immutable objects; private spaces |
 | local adapter | **SQLite** (Python standard library) | local folder |
-| distributed adapter | a transactional store (to be chosen and verified) | the `files` MCP server (local folder or S3/SeaweedFS) |
+| distributed adapter | a transactional store *(planned)* | any service with `get`, `put`, `create` (the `Files` port) |
 
 The workspace layout below is logical. With SQLite, the authoritative records are in SQLite and
 the JSON files in `run/` are projections for people and tools. (Atomic file renames alone do not
@@ -558,18 +570,19 @@ renew the leases of running steps
 
 ### Ports
 
-| Port | Local adapter (ships with the engine) | Web adapter (in `stack/`) |
+| Port | Ships with the engine | An application may supply |
 |---|---|---|
-| `StateStore` | SQLite; in-memory for tests | a transactional store (to be chosen and verified) |
-| `Workspace` | local folder | the `files` MCP server (local folder or S3/SeaweedFS) |
-| `Tools` | in-process tool servers | MCP over HTTP |
-| `Model` | an OpenAI-compatible chat client (OpenRouter, vLLM); a scripted model for tests | the same |
-| `EventChannel` | in-memory | SSE to apps |
+| `StateStore` | SQLite; in-memory for tests | a transactional store *(planned)* |
+| `Files` (workspace) | a local folder, scoped per root | any store with `get`, `put`, `create` (a remote file service, object storage) |
+| `Tools` | `testing.MemoryTools` (plain functions) | anything with `async call(server, tool, arguments)`: in-process servers, MCP over HTTP |
+| `Model` | an OpenAI-compatible chat client (OpenRouter, vLLM); a scripted model for tests | any object with `complete(messages, tools)`, a wrapper that filters what is sent |
+| events | `engine.events(root, since)` from the durable log | a push channel (SSE) over it |
+| envelope, state, views | `Artifact`, `agents_state`, `StateView` | its own envelope class, cumulative state and views |
 
 The engine imports no web framework, broker or model SDK beyond the chat client; a test enforces
-it. The web deployment is a small HTTP gateway (control calls, SSE out) and executor processes.
+it. A web deployment is a small HTTP gateway (control calls, events out) and executor processes.
 
-### Module layout (target)
+### Module layout
 
 ```
 statecraft/
@@ -580,10 +593,14 @@ statecraft/
   stores/         memory.py, sqlite.py
   workspace.py    the Files port, LocalFiles, per-root scoping
   catalog.py      feature packages -> agent specs and classes
+  spec.py         agent.yaml and SKILL.md as data
+  artifacts.py    the artifact envelope
+  views.py        views and the default cumulative state
+  testing.py      tools answered by plain functions
   context.py      ctx for one step
   executor.py     the loop
   engine.py       spawn, signal, answer, events, run
-  agentic.py      AgenticAgent, the Model port
+  agentic.py      AgenticAgent, the Model port, the decider
 ```
 
 `transitions.py` and `process.py` hold the pure rules; `executor.py` runs steps; `store.py` defines
@@ -594,7 +611,7 @@ the contract.
 ```
 <workspace>/
   shared/                       read-write for every agent of the tree
-    input/                      the root's input (scenario)
+    input/                      the root's input, if an application writes it there
     ...                         shared files, written as new immutable files
   home/<agent-id>/
     private/                    the agent's own scratch space: only it reads and writes
@@ -602,37 +619,15 @@ the contract.
     objects/                    content-addressed, create-only; others read them only through
                                 committed references
     skills/<name>/              its installed skills
-  run/                          the engine's, read-only for agents
-    agents/<id>.json            records (projections when the store is SQLite)
-    agents/<id>.history.jsonl   history (projection when the store is SQLite)
-    events.jsonl                the durable event log (projection)
-    views/                      table.json, questions.json, artifacts.json, state.json
+  run/                          reserved for the engine; readable by every agent
+  <view paths>                  what the views write (`StateView`: `view/`); readable by every agent
 ```
 
-- An agent may be **isolated** (`workspace: isolated`): its `shared/` is a fresh folder of its own.
+- An agent may work in a sub-space of its own (`workspace: own`).
 - `ctx` enforces the permissions: another agent's `private/` and `staging/` cannot be read; no
   agent writes another's home or `run/`; typed artifacts are read through published references.
-- A doc page lists every file and its shape; a test checks it against the engine's paths.
 
-## 12. What changes from the current framework
-
-| Today | Design |
-|---|---|
-| `run(ctx)`: one coroutine | states; a step commit is the checkpoint |
-| journal of every effect, replay, generations, `ReplayMismatch` | gone; only engine intents |
-| `rerun_from` | `set_state` (later) |
-| `ctx.call("agent.x")`, `TaskGroup` | `Spawn` / `Wait(join)` |
-| `decide`, `ModelAnswers`, `PersonAnswers` | `Wait(answer)` for people; decision agents for models |
-| ADK as the model loop; `ModelAgent`; skill agents | `AgenticAgent` (our states), the `Model` port |
-| failure travels up as an exception | a fault suspends the agent; the parent decides |
-| `run_agent_async`, `app.Sessions` | `engine.spawn/signal/answer/events`; executors |
-| session status board in the workspace | records in the state store (SQLite locally) |
-| `analysis/` paths | `shared/`, `home/`, `run/` |
-
-Unchanged: the tools layer (MCP servers), the feature layout (`agents/`, `libs/`, `skills/`),
-contracts on every effect.
-
-## 13. Advanced recovery (not in the MVP)
+## 12. Advanced recovery (planned)
 
 **Setting an agent back** (`engine.set_state(agent, history_entry)`) restores an earlier execution
 context, not the world: it starts a new **lineage** (part of every key and id from then on);
@@ -642,38 +637,9 @@ lineage; artifacts published after it are marked stale in the index.
 Recovery tooling for a faulted root: CLI first (show the fault, `CONT` after a fix, `TERM`), a UI
 later.
 
-## 14. MVP scope
+## 13. Recovery properties
 
-| Feature | MVP |
-|---|---|
-| explicit state handlers, atomic step commits | yes |
-| `Spawn` / `Wait(join, all)` | yes |
-| human answers, sleep | yes |
-| `STOP` / `CONT` / `TERM` / `KILL` | yes |
-| faults handled by parents | yes |
-| durable control intents | yes |
-| immutable artifact publication | yes |
-| SQLite local store | yes |
-| `AgenticAgent` | right after the core |
-| distributed executors | later |
-| `set_state`, lineages | later |
-| automatic data migration | later (explicit `migrate_data` only) |
-| advanced scheduling, `join any` | no |
-| graph DSL, generic effect journal, workflow replay | no |
-
-## 15. Migration plan
-
-| Step | Scope | Done when |
-|---|---|---|
-| 0. Semantics | this document: counters, commit contracts, intents, effects, wakes, questions, signals | no open ambiguity in the execution rules |
-| 1. Single-executor core | the pure rules, `Agent`, the SQLite and memory stores, the executor, intents, signals, faults; the demo rewritten on it | the demo runs, and resumes after a forced kill |
-| 2. Crash recovery | fault injection at every boundary | the checklists below pass (single executor) |
-| 3. `AgenticAgent`, deciders | the `Model` port, `think`/`act_one`/`wait_result`/`finish`, skills, output, limits | the same recovery rules hold (scripted models in tests) |
-| 4. ipb | every agent a state machine (libs pure), model judgments as decision agents | the reference runs equal (scripted models where a model decides) |
-| 5. Distributed and web | a distributed store adapter, several executors, the gateway with SSE | the checklists pass again with several executors killed at random |
-| 6. Advanced recovery, staff | `set_state`, lineages, recovery CLI/UI, staff agents | |
-
-### Acceptance checklist
+The tests check each of these.
 
 Crash points:
 1. The executor dies just before a state runs.
@@ -717,7 +683,7 @@ History, events, views:
 31. All projections deleted: rebuilt from the records.
 32. The event channel fails, and a client reconnects with `since`.
 
-From the implementation review:
+Further:
 33. A terminated agent's pending spawn intents are carried out after a restart (and the child gets
     its `TERM`).
 34. A fault reported by a worker whose lease expired is refused.
@@ -730,25 +696,25 @@ suite for the memory and SQLite stores: atomicity, leases, fencing), **crash int
 subprocess killed with `SIGKILL`, then recovery from the SQLite file and the workspace alone;
 never a raised exception, which runs `finally` blocks).
 
-Single-executor items run in step 2; those that need the distributed adapter run again in step 5.
+Items that need several executors on a distributed store are checked again when that adapter
+exists.
 
-## 16. Decisions
+## 14. Decisions
 
 | Question | Decision |
 |---|---|
 | handler style | class methods registered with `@state`; nothing durable on `self` |
 | history | snapshots of state-level changes, committed with them; immutable references; retention policy |
-| `join any` | not in the MVP |
+| `join any` | not planned |
 | non-repeatable tools | effect classes in the tool contract; idempotency keys by step; same key with a different payload refused |
 | faulted-root tooling | CLI first |
 | state store | SQLite locally; separate from the workspace |
 | code updates | applied while suspended; `schema_version` and explicit `migrate_data` |
 | `AgenticAgent` result | its output artifact, read by the parent after `join` |
 
-Still open: the distributed store for step 5 (and whether SeaweedFS's conditional writes could
-serve any part of it).
+Still open: the distributed state store.
 
-## 17. Research: how other frameworks recover
+## 15. Research: how other frameworks recover
 
 | Framework | Saves | After a crash | Human input | Note |
 |---|---|---|---|---|

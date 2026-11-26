@@ -1,18 +1,21 @@
 """Views: files derived from the committed records, for readers that cannot ask the store.
 
-A view is rebuilt from the records alone (invariant 8), so losing one costs nothing. The executor
-refreshes a root's views before a step of that root runs, whenever the tree changed, so a state's
-tools see every publication committed before it.
+A view is rebuilt from the records alone, so losing one costs nothing. The executor refreshes a
+root's views before a step of that root runs, whenever the tree changed, so a state's tools see
+every publication committed before it. A view declares the workspace paths it writes
+(`paths`); every agent of the tree may read them.
 
-`SessionView` keeps the session layout the tool servers read by reference:
+    class Index:
+        paths = ("index/",)
 
-    input/workspace_snapshot.json    the root's `scenario` input
-    artifacts/<agent>/<type>.json    each published artifact (its envelope), by agent id
-    analysis/artifacts.json          artifact type -> the path of its latest publication
-    analysis/state.json              each agent's entry: what it published, the envelope summary
-                                     of its last artifact, its phase, and its notes
+        async def refresh(self, files, tree, *, read, spec_of):
+            for _seq, record, kind, ref in published_in_order(tree):
+                await files.put(f"index/{kind}.json", await read(ref["path"]))
 
-Entries and the index follow the order of publication (the sequence the store stamps).
+`StateView` is a ready one: the default state and an index of the latest publications.
+
+`agents_state` is the tree's default cumulative state (`ctx.state()`); an application may give
+the engine its own (`Engine(state=...)`).
 """
 
 from __future__ import annotations
@@ -20,21 +23,13 @@ from __future__ import annotations
 import json
 from typing import Any, Protocol
 
-from .artifacts import STATE_PATH, artifact_path
 from .process import Record
-
-INDEX_PATH = "analysis/artifacts.json"
-SCENARIO_PATH = "input/workspace_snapshot.json"
 
 
 class View(Protocol):
-    async def refresh(
-        self, files: Any, tree: list[Record], phase_of: Any, read: Any = None
-    ) -> None: ...
+    paths: tuple[str, ...]
 
-
-def dumps(value: Any) -> bytes:
-    return json.dumps(value, ensure_ascii=False, indent=1, sort_keys=True, default=str).encode()
+    async def refresh(self, files: Any, tree: list[Record], *, read: Any, spec_of: Any) -> None: ...
 
 
 def short_id(record: Record) -> str:
@@ -42,6 +37,8 @@ def short_id(record: Record) -> str:
 
 
 def published_in_order(tree: list[Record]) -> list[tuple[int, Record, str, dict[str, Any]]]:
+    """(sequence, record, artifact type, reference) of every publication, in the order the store
+    stamped them."""
     found = [
         (int(ref.get("seq") or 0), record, kind, ref)
         for record in tree
@@ -50,75 +47,38 @@ def published_in_order(tree: list[Record]) -> list[tuple[int, Record, str, dict[
     return sorted(found, key=lambda x: (x[0], x[1].id, int(x[3].get("n") or 0), x[2]))
 
 
-async def cumulative_state(
-    tree: list[Record], get: Any, phase_of: Any
-) -> tuple[dict[str, Any], dict[str, str], list[tuple[str, bytes]]]:
-    """(stages, index, copies) of a tree. `stages`: each agent's entry by agent id, in id order
-    (its notes, then what it published: the types, the envelope of its last artifact, its
-    phase). `index`: artifact type -> the path of its latest publication. `copies`: (path,
-    envelope bytes) per publication. `get(path)` reads an object."""
-    index: dict[str, str] = {}
-    stages: dict[str, Any] = {}
-    copies: list[tuple[str, bytes]] = []
-    envelopes: dict[str, dict[str, Any]] = {}
-    last: dict[str, Record] = {}
+async def agents_state(tree: list[Record], read: Any, spec_of: Any) -> dict[str, Any]:
+    """Each agent's entry by its short id, in id order: its notes, the artifact types it
+    published (in order) and the summary of its last artifact."""
+    agents: dict[str, dict[str, Any]] = {}
     for _seq, record, kind, ref in published_in_order(tree):
-        body = await get(ref["path"])
-        path = artifact_path(short_id(record), kind)
-        copies.append((path, body))
-        index[kind] = path
-        envelopes[record.id] = json.loads(body)
-        last[short_id(record)] = record
-        entry = stages.setdefault(short_id(record), {"artifact_types": []})
-        if kind not in entry["artifact_types"]:
-            entry["artifact_types"].append(kind)
-    for name, entry in stages.items():
-        record = last[name]
-        envelope = envelopes[record.id]
-        outcome = {
-            "artifact_types": entry["artifact_types"],
-            "assumptions": envelope.get("assumptions", []),
-            "confidence": envelope.get("confidence"),
-            "summary": envelope.get("summary", {}),
-            "structured_facts": envelope.get("structured_facts", {}),
-        }
-        phase = phase_of(record.agent)
-        if phase:
-            outcome["phase"] = phase
-        stages[name] = {**record.notes, **outcome}
+        entry = agents.setdefault(short_id(record), {**record.notes, "published": []})
+        if kind not in entry["published"]:
+            entry["published"].append(kind)
+        entry["summary"] = json.loads(await read(ref["path"])).get("summary", {})
     for record in tree:
-        if record.notes and short_id(record) not in stages:
-            stages[short_id(record)] = dict(record.notes)
-    return dict(sorted(stages.items())), index, copies
+        if record.notes and short_id(record) not in agents:
+            agents[short_id(record)] = dict(record.notes)
+    return {"agents": dict(sorted(agents.items()))}
 
 
-class SessionView:
-    def __init__(self) -> None:
-        self._done: dict[str, set[str]] = {}
-
-    async def refresh(
-        self, files: Any, tree: list[Record], phase_of: Any, read: Any = None
-    ) -> None:
-        root = next((r for r in tree if r.parent is None), None)
-        copied = self._done.setdefault(root.id if root else "", set())
-        if root is not None and "scenario" in root.input and SCENARIO_PATH not in copied:
-            await files.put(SCENARIO_PATH, dumps(root.input["scenario"]))
-            copied.add(SCENARIO_PATH)
-        stages, index, copies = await cumulative_state(tree, read or files.get, phase_of)
-        for path, body in copies:
-            key = f"{path}#{hash(body)}"
-            if key not in copied:
-                await files.put(path, body)
-                copied.add(key)
-        await files.put(INDEX_PATH, dumps(index))
-        await files.put(STATE_PATH, dumps({"stages": stages}))
+def dumps(value: Any) -> bytes:
+    return json.dumps(value, ensure_ascii=False, indent=1, sort_keys=True, default=str).encode()
 
 
-__all__ = [
-    "INDEX_PATH",
-    "SCENARIO_PATH",
-    "SessionView",
-    "View",
-    "cumulative_state",
-    "published_in_order",
-]
+class StateView:
+    """Writes, for tools that read files:
+
+    view/state.json                  the tree's default state (`agents_state`)
+    view/index.json                  artifact type -> its latest publication's object path
+    """
+
+    paths = ("view/",)
+
+    async def refresh(self, files: Any, tree: list[Record], *, read: Any, spec_of: Any) -> None:
+        index = {kind: ref["path"] for _seq, _record, kind, ref in published_in_order(tree)}
+        await files.put("view/index.json", dumps(index))
+        await files.put("view/state.json", dumps(await agents_state(tree, read, spec_of)))
+
+
+__all__ = ["StateView", "View", "agents_state", "dumps", "published_in_order", "short_id"]

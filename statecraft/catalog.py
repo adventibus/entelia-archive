@@ -1,7 +1,7 @@
 """Which agents exist: feature packages, their `agent.yaml` declarations and their classes.
 
-An agent is named `<feature>:<id>` in records (`demo:notes_digest`); a parent spawns a
-child of its own feature by `agent.<id>`, which it must declare in `tools`, like before. A
+An agent is named `<feature>:<id>` in records (`notes:digest_all`); a parent spawns a
+child of its own feature by `agent.<id>`, which it must declare in `tools`. A
 feature's `agents/<...>/agent.py` defines one `Agent` subclass; a skill with a contract runs as
 the general agentic agent (`statecraft.agentic.SkillAgent`).
 """

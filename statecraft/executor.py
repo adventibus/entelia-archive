@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .agent import run_state
+from .artifacts import Artifact
 from .catalog import Catalog
 from .context import Context
 from .process import ChildView, Fault, Lease, Record, Transition
@@ -36,9 +37,12 @@ from .transitions import (
     mark_intent_done,
     resolve_wait,
 )
+from .views import agents_state
 from .workspace import HOME_FOLDERS, Files, ScopedFiles, home
 
 log = logging.getLogger("statecraft.executor")
+#: Paths every agent may read besides the views': shared files and the engine's files.
+READABLE = ("shared/", "run/")
 
 
 @dataclass
@@ -52,6 +56,10 @@ class Services:
     model: Any = None
     contracts: Any = None
     clock: Callable[[], float] = time.time
+    #: The artifact envelope (`artifacts.Artifact` or an application's subclass).
+    envelope: type[Artifact] = Artifact
+    #: The tree's cumulative state, `state(tree, read, spec_of)` (default `views.agents_state`).
+    state: Callable[..., Any] | None = None
     listeners: list[Callable[[dict[str, Any]], None]] = field(default_factory=list)
     wakeup: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -121,7 +129,7 @@ class Services:
             return
         files = self.files_of(root)
         for view in self.views:
-            await view.refresh(files, tree, self.phase_of, self.read_object)
+            await view.refresh(files, tree, read=self.read_object, spec_of=self.spec_of)
         self._seen[root] = mark
 
     async def visible_tree(self, root: str) -> list[Record]:
@@ -155,9 +163,16 @@ class Services:
             await self.prepare(owner)
         return await self.files_of(owner).get(path)
 
-    def phase_of(self, ref: str) -> str:
-        spec = self.catalog_spec(ref)
-        return spec.phase if spec is not None else ""
+    def spec_of(self, ref: str) -> AgentSpec | None:
+        return self.catalog_spec(ref)
+
+    @property
+    def readable(self) -> tuple[str, ...]:
+        """Paths every agent may read: shared files, the engine's files and the views' paths."""
+        return (*READABLE, *(p for view in self.views for p in getattr(view, "paths", ())))
+
+    async def state_of(self, tree: list[Record]) -> dict[str, Any]:
+        return await (self.state or agents_state)(tree, self.read_object, self.spec_of)
 
     def notify(self) -> None:
         self.wakeup.set()

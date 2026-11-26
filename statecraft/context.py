@@ -5,7 +5,7 @@
                                                              # commit publishes it
     await ctx.read("operational_area")                       # a published artifact of the tree
     await ctx.state()                                        # what earlier agents recorded
-    await ctx.files.read("shared/input/scenario.json")       # workspace files
+    await ctx.files.read("shared/input.json")                # workspace files
     ctx.signal("child", "STOP")                              # sent after the commit
     ctx.woke, ctx.signals, ctx.input, ctx.effect_key("send")
 
@@ -24,15 +24,10 @@ from .agent import StepEffects
 from .artifacts import Artifact
 from .process import Lease, Record
 from .spec import AGENT_PREFIX, AgentSpec
-from .views import cumulative_state
 from .workspace import HOME_FOLDERS, Files, clean, home
 
 if TYPE_CHECKING:
     from .executor import Services
-
-
-#: Paths every agent may read: shared files, the engine's files, and the views (`views.py`).
-VIEW_PATHS = ("shared/", "run/", "artifacts/", "analysis/", "input/")
 
 
 class NotDeclared(PermissionError):
@@ -71,7 +66,7 @@ class AgentFiles:
         )
 
     async def _check_read(self, path: str) -> None:
-        if path.startswith(VIEW_PATHS) or self._mine(path):
+        if path.startswith(self._ctx._services.readable) or self._mine(path):
             return
         if path.startswith("home/"):
             rest = path.removeprefix("home/").split("/")
@@ -216,7 +211,9 @@ class Context:
     async def write(self, artifact: Artifact | str, payload: Any = None, **envelope: Any) -> str:
         """Store the artifact as a create-only object; this step's commit publishes it."""
         if isinstance(artifact, str):
-            artifact = Artifact(artifact_type=artifact, payload=payload or {}, **envelope)
+            artifact = self._services.envelope(
+                artifact_type=artifact, payload=payload or {}, **envelope
+            )
         kind = artifact.artifact_type
         if self.spec is not None and not self.spec.may_write(kind):
             raise NotDeclared(f"agent {self.spec.id} did not declare writing {kind}")
@@ -280,7 +277,8 @@ class Context:
         ref = await self._ref(kind, by)
         if ref is None:
             raise KeyError(f"no agent of this tree has published {kind}")
-        return Artifact.model_validate(json.loads(await self._services.read_object(ref["path"])))
+        found = json.loads(await self._services.read_object(ref["path"]))
+        return self._services.envelope.model_validate(found)
 
     async def has(self, kind: str, by: str | None = None) -> bool:
         self._check_read(kind)
@@ -288,12 +286,9 @@ class Context:
 
     # ---- the tree's cumulative state (a projection of publications and notes) ---------------
     async def state(self) -> dict[str, Any]:
-        """The tree's cumulative state: each agent's entry (its notes, then what it published:
-        the types, its last artifact's envelope, its phase), as the session view writes it."""
-        stages, _index, _copies = await cumulative_state(
-            await self._records(), self._services.read_object, self._services.phase_of
-        )
-        return {"stages": stages}
+        """The tree's cumulative state: by default each agent's notes and what it published
+        (`views.agents_state`); the application's own when it gave the engine one."""
+        return await self._services.state_of(await self._records())
 
     async def describe(self, root: str) -> dict[str, Any]:
         """Another run's progress, read only: its agent and status, which of its agents (by

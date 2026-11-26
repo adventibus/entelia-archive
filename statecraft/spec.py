@@ -1,9 +1,9 @@
 """Agents and skills as data: leaf folders in a feature package's `agents/` and `skills/`.
 
-    demo/                                   a feature package (a folder that is also a package)
+    notes/                                  a feature package (a folder that is also a package)
       agents/                               its agents, grouped freely
-        notes_digest/
-          orchestrator/  agent.yaml agent.py   an agent that calls others (id: notes_digest)
+        digest_all/
+          orchestrator/  agent.yaml agent.py   an agent that calls others (id: digest_all)
           subagents/
             digest/      agent.yaml agent.py   an agent: a folder with agent.yaml
       skills/                               its skills, grouped freely
@@ -24,7 +24,7 @@ the feature. An agent outside `agents/` or a skill outside `skills/` is reported
     tools: [files.read_file, agent.intake]   # MCP tools and other agents it may call
     skills: [note-style]                # skills installed in its workspace when it starts
     workspace: own                      # shared (the session, default) or own (a sub-space)
-    phase: scope                        # optional label, kept in the run's state
+    owner: research                     # any other key is the application's (`spec.meta`)
 
     # notes/note-style/SKILL.md          (the Agent Skills format Google ADK loads)
     ---
@@ -77,6 +77,20 @@ SKILL_NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 SKILL_AGENT_ENTRY = "statecraft.agentic:SkillAgent"
 #: Artifact types the framework's own agents write (`core:decider` writes `decision`).
 CORE_WRITES = frozenset({"decision"})
+#: The keys of `agent.yaml` the engine reads; the others are kept in `AgentSpec.meta`.
+AGENT_KEYS = frozenset(
+    {
+        "id",
+        "description",
+        "modes",
+        "reads",
+        "optional_reads",
+        "writes",
+        "tools",
+        "skills",
+        "workspace",
+    }
+)
 #: Folders of a feature that never hold agents or skills.
 SKIPPED_FOLDERS = frozenset({"tests", "examples", "docs", "__pycache__"})
 #: Where a feature keeps its agents and its skills (its shared code is in `libs/`).
@@ -145,8 +159,8 @@ class AgentSpec:
     tools: tuple[str, ...] | None = None
     skills: tuple[str, ...] = ()
     workspace: str = "shared"
-    #: A free label for the agent's place in a larger procedure, kept in the run's state.
-    phase: str = ""
+    #: The declaration's other keys, for the application (the engine reads none of them).
+    meta: dict[str, Any] = field(default_factory=dict, hash=False, compare=False)
     description: str = ""
     folder: Path | None = None
 
@@ -240,7 +254,7 @@ def load_agent(module: str, folder: Path) -> AgentSpec:
         tools=_strings(declared.get("tools")),
         skills=_strings(declared.get("skills")),
         workspace=workspace,
-        phase=str(declared.get("phase") or ""),
+        meta={k: v for k, v in declared.items() if k not in AGENT_KEYS},
         description=str(declared.get("description") or ""),
         folder=folder,
     )

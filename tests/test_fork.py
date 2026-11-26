@@ -1,7 +1,7 @@
 """A fork: a run that takes over an earlier run's publications for the agents it does not run.
 
 What must hold: the fork reads the kept agents' artifacts as its own (ctx.read, the cumulative
-state, the session view) without copying them; an agent it runs again overrides the inherited
+state, the views) without copying them; an agent it runs again overrides the inherited
 one; agents not kept are not seen; the earlier run is left as it was; inheriting from a root that
 does not exist is refused.
 """
@@ -16,7 +16,7 @@ from statecraft.agent import Agent, Done, Spawn, Wait, state
 from statecraft.catalog import Catalog
 from statecraft.engine import Engine
 from statecraft.stores import MemoryStore
-from statecraft.views import SessionView
+from statecraft.views import StateView
 from statecraft.workspace import LocalFiles
 
 
@@ -66,14 +66,14 @@ def engine(tmp_path):
         files=LocalFiles(tmp_path),
         tools=None,
         catalog=Catalog({}, extra={"t:chain": (Chain, None), "t:step": (Step, None)}),
-        views=[SessionView()],
+        views=[StateView()],
     )
 
 
 async def test_a_fork_reads_the_kept_agents_and_runs_the_rest(engine, tmp_path) -> None:
     await engine.spawn("t:chain", {"value": 1}, root_id="run1")
     await engine.run("run1", scan_every=0.01)
-    before = (tmp_path / "run1" / "analysis" / "state.json").read_text()
+    before = (tmp_path / "run1" / "view" / "state.json").read_text()
     await engine.spawn(
         "t:chain",
         {"from": "c", "value": 2},
@@ -84,12 +84,12 @@ async def test_a_fork_reads_the_kept_agents_and_runs_the_rest(engine, tmp_path) 
     assert {r["view"] for r in await engine.table("fork1")} == {"succeeded"}
     seen = (await engine.artifact("fork1", "seen"))["payload"]
     assert seen == {"a": "run1/a", "b": "run1/b", "c": "fork1/c"}
-    view = json.loads((tmp_path / "fork1" / "analysis" / "state.json").read_text())
-    assert set(view["stages"]) == {"chain", "step"}
-    index = json.loads((tmp_path / "fork1" / "analysis" / "artifacts.json").read_text())
+    view = json.loads((tmp_path / "fork1" / "view" / "state.json").read_text())
+    assert set(view["agents"]) == {"chain", "step"}
+    index = json.loads((tmp_path / "fork1" / "view" / "index.json").read_text())
     assert set(index) >= {"out_a", "out_b", "out_c", "seen"}
-    assert (tmp_path / "fork1" / "artifacts" / "step" / "out_a.json").exists()
-    assert (tmp_path / "run1" / "analysis" / "state.json").read_text() == before
+    assert index["out_a"].startswith("home/run1/")  # read where run1 published it
+    assert (tmp_path / "run1" / "view" / "state.json").read_text() == before
     assert not list((tmp_path / "fork1").glob("home/run1/**/*.json"))  # nothing copied
 
 

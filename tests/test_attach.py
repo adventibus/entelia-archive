@@ -16,7 +16,7 @@ from statecraft.agent import Agent, Done, Spawn, Wait, state
 from statecraft.catalog import Catalog
 from statecraft.engine import Engine
 from statecraft.stores import MemoryStore
-from statecraft.views import SessionView
+from statecraft.views import StateView
 from statecraft.workspace import LocalFiles
 
 
@@ -35,9 +35,9 @@ class Reader(Agent):
 
     @state
     async def read(self, ctx, data):
-        state_view = json.loads(await ctx.files.read_text("analysis/state.json"))
+        state_view = json.loads(await ctx.files.read_text("view/state.json"))
         note = await ctx.files.read_text("shared/notes.txt")
-        await ctx.write("answer", {"stages": list(state_view["stages"]), "note": note})
+        await ctx.write("answer", {"agents": list(state_view["agents"]), "note": note})
         return Done
 
 
@@ -61,26 +61,26 @@ def engine(tmp_path):
         files=LocalFiles(tmp_path),
         tools=tools,
         catalog=Catalog({}, extra={"t:run": (Run, None), "t:reader": (Reader, None)}),
-        views=[SessionView()],
+        views=[StateView()],
     )
     return e, tools, tmp_path
 
 
 async def test_an_attached_root_reads_the_run_and_leaves_its_views(engine) -> None:
     e, _tools, folder = engine
-    run = await e.spawn("t:run", {"scenario": {"name": "x"}}, root_id="run1")
+    run = await e.spawn("t:run", {"topic": {"name": "x"}}, root_id="run1")
     await e.run(run, scan_every=0.01)
-    before = (folder / "run1" / "analysis" / "state.json").read_text()
+    before = (folder / "run1" / "view" / "state.json").read_text()
     chat = await e.spawn("t:reader", {"message": "hi"}, root_id="chat1", workspace="run1")
     [row] = await e.run(chat, scan_every=0.01)
     assert row["view"] == "succeeded"
     answer = json.loads(
         (folder / "run1" / (await e.store.load(chat)).published["answer"]["path"]).read_text()
     )["payload"]
-    assert answer == {"stages": ["run"], "note": "the run's note"}
-    assert (folder / "run1" / "analysis" / "state.json").read_text() == before
+    assert answer == {"agents": ["run"], "note": "the run's note"}
+    assert (folder / "run1" / "view" / "state.json").read_text() == before
     assert json.loads((folder / "run1" / "shared" / "input" / "input.json").read_text()) == {
-        "scenario": {"name": "x"}
+        "topic": {"name": "x"}
     }
     assert (folder / "run1" / "shared" / "input" / "chat1.json").exists()
     assert not (folder / "chat1").exists()
@@ -114,12 +114,12 @@ class Asker(Agent):
 async def test_a_child_can_be_attached_to_another_runs_workspace(engine) -> None:
     e, _tools, folder = engine
     e.services.catalog.extra["t:asker"] = (Asker, None)
-    await e.spawn("t:run", {"scenario": {"name": "x"}}, root_id="run1")
+    await e.spawn("t:run", {"topic": {"name": "x"}}, root_id="run1")
     await e.run("run1", scan_every=0.01)
     await e.spawn("t:asker", {"run": "run1"}, root_id="conv1")
     table = await e.run("conv1", scan_every=0.01)
     assert {r["view"] for r in table} == {"succeeded"}, table
     heard = (await e.artifact("conv1", "heard"))["payload"]
-    assert heard == {"stages": ["run"], "note": "the run's note"}
+    assert heard == {"agents": ["run"], "note": "the run's note"}
     assert (folder / "run1" / "home" / "conv1" / "reader" / "objects").is_dir()
     assert not (folder / "conv1" / "home" / "conv1" / "reader").exists()

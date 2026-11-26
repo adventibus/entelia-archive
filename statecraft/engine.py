@@ -2,7 +2,7 @@
 
     engine = Engine(store=SqliteStore(path), files=LocalFiles(folder), tools=tools,
                     catalog=Catalog({"notes": "my_agents_notes"}))
-    root = await engine.spawn("demo:runtime_demo", input={...})
+    root = await engine.spawn("notes:digest", input={...})
     await engine.signal(agent_id, "STOP" | "CONT" | "TERM" | "KILL" | ("USR", message))
     await engine.answer(question_id, answer)
     async for event in engine.events(root, since=seq): ...
@@ -22,6 +22,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
+from .artifacts import Artifact
 from .catalog import Catalog
 from .context import dumps
 from .executor import Executor, Services, install_skills, new_record
@@ -51,6 +52,8 @@ class Engine:
         contracts: Any = None,
         clock: Callable[[], float] = time.time,
         views: list[Any] | None = None,
+        envelope: type[Artifact] = Artifact,
+        state: Callable[..., Any] | None = None,
     ) -> None:
         self.services = Services(
             store=store,
@@ -61,6 +64,8 @@ class Engine:
             contracts=contracts,
             clock=clock,
             views=list(views or []),
+            envelope=envelope,
+            state=state,
         )
 
     @property

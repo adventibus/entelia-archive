@@ -2,14 +2,12 @@
 
 What must hold: one tool call per transition; tool failures go back to the model; spawning,
 waiting and asking a person are boundaries the engine checkpoints; the final answer is the
-agent's output artifact and an unusable one is asked again (limited); limits are faults; grid
-references reach the model only as tokens and come back as written; the decider's answer must
-match its schema.
+agent's output artifact and an unusable one is asked again (limited); limits are faults; the
+decider's answer must match its schema.
 """
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 from statecraft.agent import Agent, Done, Spawn, Wait, state
@@ -25,8 +23,6 @@ class Tools:
     async def call(self, server: str, tool: str, arguments: dict[str, Any]) -> Any:
         if tool == "add":
             return {"sum": arguments["a"] + arguments["b"]}
-        if tool == "where":
-            return {"grid": "52SCH1234567890", "note": "the site"}
         raise ValueError(f"no tool {tool}")
 
     def describe(self, server: str, tool: str) -> dict[str, Any]:
@@ -172,21 +168,6 @@ async def test_limits_are_faults(tmp_path) -> None:
     root = await engine.spawn("t:adder", {"goal": "loop"})
     [row] = await engine.run(root, timeout=10, scan_every=0.01)
     assert row["view"] == "suspended" and "more than" in row["error"]
-
-
-async def test_grid_references_reach_the_model_only_as_tokens(tmp_path) -> None:
-    def step(messages, tools):
-        turn = sum(1 for m in messages if m["role"] == "assistant")
-        if turn == 0:
-            return call("math__where")
-        assert all("52SCH" not in str(m.get("content")) for m in messages)
-        token = next(t for t in ("GRID-001",) if t in str(messages[-1]["content"]))
-        return say(json.dumps({"site": token}))
-
-    engine = engine_with(tmp_path, ScriptedModel(step_fn=step))
-    root = await engine.spawn("t:adder", {"goal": "where is it"})
-    await engine.run(root, timeout=10, scan_every=0.01)
-    assert (await engine.artifact(root, "answer"))["payload"] == {"site": "52SCH1234567890"}
 
 
 async def test_the_decider_answers_within_its_schema(tmp_path) -> None:

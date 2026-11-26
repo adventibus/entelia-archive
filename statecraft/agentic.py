@@ -12,9 +12,8 @@ An `AgenticAgent` is an `Agent` whose states run a model loop, one tool call per
 
 So the engine checkpoints between model turns and between tool calls: a crash reruns only the
 unfinished turn or call. The conversation is in `data`; the model's private reasoning is never
-kept. Grid references reach the model only as tokens (`grid_mask`). Tool failures go back to the
-model as the tool's response; limits and model failures are faults (the parent decides). The
-final answer is the agent's output artifact.
+kept. Tool failures go back to the model as the tool's response; limits and model failures are
+faults (the parent decides). The final answer is the agent's output artifact.
 
 The model is a port (`Model`): `ChatModel` for any OpenAI-compatible endpoint (OpenRouter with
 zero retention), `ScriptedModel` for tests.
@@ -32,7 +31,6 @@ from typing import Any, ClassVar, Protocol
 import httpx
 
 from .agent import Agent, Done, Spawn, Wait, state
-from .grid_mask import GridMask
 from .spec import AGENT_PREFIX
 
 # ---- the model port -------------------------------------------------------------------------
@@ -308,19 +306,16 @@ class AgenticAgent(Agent):
             raise RuntimeError(f"more than {self.max_model_turns} model turns")
         if ctx.model is None:
             raise RuntimeError("an agentic agent needs a model (none configured)")
-        mask = GridMask()
-        sent = [_masked(m, mask) for m in data["messages"]]
-        reply = await ctx.model.complete(sent, self._tools(ctx), model=self.model_override)
+        reply = await ctx.model.complete(
+            [dict(m) for m in data["messages"]], self._tools(ctx), model=self.model_override
+        )
         data["turns"] += 1
         for key, value in (reply.get("usage") or {}).items():
             short = {"prompt_tokens": "prompt", "completion_tokens": "completion"}.get(key)
             if short and isinstance(value, int):
                 data["usage"][short] += value
-        content = mask.unmask(reply.get("content") or "")
-        calls = [
-            {**c, "arguments": mask.unmask_value(c["arguments"])}
-            for c in reply.get("tool_calls") or []
-        ]
+        content = reply.get("content") or ""
+        calls = list(reply.get("tool_calls") or [])
         message: dict[str, Any] = {"role": "assistant", "content": content or None}
         if calls:
             message["tool_calls"] = [
@@ -593,18 +588,6 @@ class AgenticAgent(Agent):
             return await ctx.call(declared[name], **dict(arguments or {}))
         except Exception as exc:
             return {"error": f"{type(exc).__name__}: {exc}"}
-
-
-def _masked(message: dict[str, Any], mask: GridMask) -> dict[str, Any]:
-    out = dict(message)
-    if isinstance(out.get("content"), str):
-        out["content"] = mask.mask(out["content"])
-    if out.get("tool_calls"):
-        out["tool_calls"] = [
-            {**c, "function": {**c["function"], "arguments": mask.mask(c["function"]["arguments"])}}
-            for c in out["tool_calls"]
-        ]
-    return out
 
 
 class SkillAgent(AgenticAgent):

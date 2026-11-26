@@ -1,17 +1,19 @@
 [project]
 name = "statecraft"
 version = "0.1.0"
-description = "The engine: a durable process runtime for semi-agentic systems (agents as state machines, a fenced state store, the agentic loop without ADK)"
+description = "A durable state machine executor for agents: agents as state machines, a fenced state store, model-driven agents as states"
+readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-  "anyio>=4",
   "httpx>=0.27",
-  "httpx2",
-  "jsonschema>=4.20",
-  "mcp>=2.3",
   "pydantic>=2.7,<3",
   "pyyaml>=6.0",
 ]
+
+[project.optional-dependencies]
+# the decider checks answers against a full JSON Schema (without it: type and enum only)
+schema = ["jsonschema>=4.20"]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "jsonschema>=4.20"]
 
 [build-system]
 requires = ["setuptools>=68"]
