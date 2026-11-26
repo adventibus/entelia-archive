@@ -197,3 +197,28 @@ async def test_the_decider_answers_within_its_schema(tmp_path) -> None:
     root = await engine.spawn("t:ask")
     await engine.run(root, timeout=10, scan_every=0.01)
     assert (await engine.artifact(root, "plan"))["payload"] == {"answer": "go"}
+
+
+def test_format_tokens_a_model_leaks_into_a_tool_name_are_cut() -> None:
+    from statecraft.agentic import _reply
+
+    raw = {
+        "choices": [
+            {
+                "message": {
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "a",
+                            "function": {
+                                "name": "read_file<|channel|>commentary",
+                                "arguments": '{"path": "x"}',
+                            },
+                        }
+                    ],
+                }
+            }
+        ]
+    }
+    [found] = _reply(raw)["tool_calls"]
+    assert (found["name"], found["arguments"]) == ("read_file", {"path": "x"})

@@ -116,6 +116,15 @@ class ChatModel:
         raise last or ModelError("model endpoint failed")
 
 
+#: Chat-format tokens some models leak into a tool's name (`read_file<|channel|>commentary`).
+FORMAT_TOKEN = re.compile(r"<\|.*$", re.S)
+
+
+def tool_name_of(raw: str) -> str:
+    """The tool name a model meant: format tokens it leaked cut off, spaces trimmed."""
+    return FORMAT_TOKEN.sub("", str(raw)).strip()
+
+
 def _reply(raw: dict[str, Any]) -> dict[str, Any]:
     if raw.get("error"):
         raise ModelError(f"model error: {str(raw['error'])[:300]}")
@@ -133,7 +142,7 @@ def _reply(raw: dict[str, Any]) -> dict[str, Any]:
         calls.append(
             {
                 "id": call.get("id") or f"call_{len(calls)}",
-                "name": function.get("name", ""),
+                "name": tool_name_of(function.get("name", "")),
                 "arguments": arguments,
             }
         )
