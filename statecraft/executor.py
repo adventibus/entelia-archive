@@ -107,14 +107,40 @@ class Services:
         root = agent_id.split("/")[0]
         if self.session_of(root) != root:
             return  # an attached root reads another run's workspace; its views are that run's
-        tree = await self.store.tree(root)
+        tree = await self.visible_tree(root)
         mark = tuple((r.id, r.revision) for r in tree if r.published or r.notes or not r.parent)
         if self._seen.get(root) == mark:
             return
         files = self.files_of(root)
         for view in self.views:
-            await view.refresh(files, tree, self.phase_of)
+            await view.refresh(files, tree, self.phase_of, self.read_object)
         self._seen[root] = mark
+
+    async def visible_tree(self, root: str) -> list[Record]:
+        """The root's tree, and what it inherits from earlier runs: their records for the agents
+        it keeps (by name or agent id), unless its own tree has an agent of that name."""
+        own = await self.store.tree(root)
+        record = next((r for r in own if r.id == root), None)
+        inherits = record.inherits if record is not None else None
+        if not inherits:
+            return own
+        mine = {r.name for r in own if r.parent}
+        kept = set(inherits.get("agents") or [])
+        found = []
+        for other in await self.visible_tree(str(inherits["root"])):
+            if other.parent is None or other.name in mine:
+                continue
+            short = other.agent.partition(":")[2]
+            if not kept or other.name in kept or short in kept:
+                found.append(other)
+        return [*own, *found]
+
+    async def read_object(self, path: str) -> bytes:
+        """An object or file of any root, read in the workspace of the root its path names
+        (`home/<root>/...`); other paths in the first root that keeps them."""
+        parts = path.split("/")
+        root = parts[1] if parts[0] == "home" and len(parts) > 2 else ""
+        return await self.files_of(root).get(path)
 
     def phase_of(self, ref: str) -> str:
         spec = self.catalog_spec(ref)

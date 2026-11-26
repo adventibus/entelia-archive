@@ -64,6 +64,9 @@ class Record:
     notes: dict[str, Any] = field(default_factory=dict)
     #: A root attached to another root's workspace works in that one (None: its own).
     workspace: str | None = None
+    #: A forked root reads an earlier run's publications as its own: {"root": <run>,
+    #: "agents": [<names or agent ids kept>]} (all of that run's agents when no list).
+    inherits: dict[str, Any] | None = None
     error: str | None = None
 
     @property

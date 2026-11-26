@@ -28,7 +28,9 @@ SCENARIO_PATH = "input/workspace_snapshot.json"
 
 
 class View(Protocol):
-    async def refresh(self, files: Any, tree: list[Record], phase_of: Any) -> None: ...
+    async def refresh(
+        self, files: Any, tree: list[Record], phase_of: Any, read: Any = None
+    ) -> None: ...
 
 
 def dumps(value: Any) -> bytes:
@@ -94,13 +96,15 @@ class SessionView:
     def __init__(self) -> None:
         self._done: dict[str, set[str]] = {}
 
-    async def refresh(self, files: Any, tree: list[Record], phase_of: Any) -> None:
+    async def refresh(
+        self, files: Any, tree: list[Record], phase_of: Any, read: Any = None
+    ) -> None:
         root = next((r for r in tree if r.parent is None), None)
         copied = self._done.setdefault(root.id if root else "", set())
         if root is not None and "scenario" in root.input and SCENARIO_PATH not in copied:
             await files.put(SCENARIO_PATH, dumps(root.input["scenario"]))
             copied.add(SCENARIO_PATH)
-        stages, index, copies = await cumulative_state(tree, files.get, phase_of)
+        stages, index, copies = await cumulative_state(tree, read or files.get, phase_of)
         for path, body in copies:
             key = f"{path}#{hash(body)}"
             if key not in copied:

@@ -97,6 +97,9 @@ class AgentFiles:
     async def read(self, path: str) -> bytes:
         path = clean(path)
         await self._check_read(path)
+        parts = path.split("/")
+        if parts[0] == "home" and len(parts) > 2 and parts[1] != self._ctx.id.split("/")[0]:
+            return await self._ctx._services.read_object(path)  # another root's (inherited)
         return await self._ctx._files.get(path)
 
     async def read_text(self, path: str) -> str:
@@ -232,7 +235,7 @@ class Context:
 
     async def _records(self) -> list[Record]:
         if self._tree is None:
-            self._tree = await self._services.store.tree(self.record.id.split("/")[0])
+            self._tree = await self._services.visible_tree(self.record.id.split("/")[0])
         return self._tree
 
     async def _published_paths(self) -> set[str]:
@@ -277,7 +280,7 @@ class Context:
         ref = await self._ref(kind, by)
         if ref is None:
             raise KeyError(f"no agent of this tree has published {kind}")
-        return Artifact.model_validate(json.loads(await self._files.get(ref["path"])))
+        return Artifact.model_validate(json.loads(await self._services.read_object(ref["path"])))
 
     async def has(self, kind: str, by: str | None = None) -> bool:
         self._check_read(kind)
@@ -288,9 +291,26 @@ class Context:
         """The tree's cumulative state: each agent's entry (its notes, then what it published:
         the types, its last artifact's envelope, its phase), as the session view writes it."""
         stages, _index, _copies = await cumulative_state(
-            await self._records(), self._files.get, self._services.phase_of
+            await self._records(), self._services.read_object, self._services.phase_of
         )
         return {"stages": stages}
+
+    async def describe(self, root: str) -> dict[str, Any]:
+        """Another run's progress, read only: its agent and status, which of its agents (by
+        name) succeeded, which are suspended on a fault, and what each published."""
+        tree = await self._services.store.tree(root)
+        if not tree:
+            raise KeyError(f"no root {root}")
+        head = next(r for r in tree if r.id == root)
+        return {
+            "id": root,
+            "agent": head.agent,
+            "status": head.status,
+            "succeeded": [r.name for r in tree if r.parent and r.status == "succeeded"],
+            "faulted": [r.name for r in tree if r.reason("fault") is not None],
+            "published": {r.name or r.id: sorted(r.published) for r in tree if r.published},
+            "inherits": head.inherits,
+        }
 
     def discard(self) -> None:
         """Drop what this step staged (artifacts, notes): it ends at a boundary before its work

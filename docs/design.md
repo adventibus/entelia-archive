@@ -451,6 +451,12 @@ workspace=<root>)`): its tools and files work in that session, so a conversation
 run reads the run's files and views; its own objects stay under its home, its input is written
 beside the run's, and it never rewrites the run's views.
 
+A root may be a **fork** (`engine.spawn(ref, input, inherit={"root": <run>, "agents": [...]})`):
+it reads the earlier run's publications of the kept agents as its own (`ctx.read`, the cumulative
+state, the views), unless it runs an agent of that name itself; nothing is copied and the earlier
+run is left as it was. `ctx.describe(root)` reads another run's progress (status, the agents that
+succeeded or faulted, what each published), read only.
+
 ### Two stores with different guarantees
 
 | | `StateStore` | `Workspace` |

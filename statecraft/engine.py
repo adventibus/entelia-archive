@@ -78,21 +78,28 @@ class Engine:
         *,
         root_id: str | None = None,
         workspace: str | None = None,
+        inherit: dict[str, Any] | None = None,
     ) -> str:
         """A new root and its workspace; its input is also written to `shared/input/`.
 
         With `workspace`, the root is attached to that root's workspace instead: its tools and
         files work in that session (it reads the run there, as a conversation about a finished
         run does), its own objects stay under its home, and it never rewrites that run's views.
+
+        With `inherit` ({"root": <run>, "agents": [...]}), the root is a fork: it reads that
+        run's publications of the listed agents (by name or agent id; all of them without a
+        list) as its own, unless it runs an agent of that name itself. Nothing is copied.
         """
         root_id = root_id or f"{ref.partition(':')[2]}-{uuid.uuid4().hex[:8]}"
         if "/" in root_id:
             raise ValueError("a root id has no '/'")
         if workspace is not None and await self.store.find(workspace) is None:
             raise ValueError(f"no root {workspace} to attach to")
+        if inherit is not None and await self.store.find(str(inherit.get("root"))) is None:
+            raise ValueError(f"no root {inherit.get('root')} to inherit from")
         record = new_record(
             self.services.catalog, ref, root_id, data_input=input, workspace=workspace
-        )
+        ).but(inherits=dict(inherit) if inherit else None)
         self.services._sessions[root_id] = workspace or root_id
         given = f"shared/input/{root_id}.json" if workspace else "shared/input/input.json"
         await self.workspace(root_id).put(given, dumps(record.input))
