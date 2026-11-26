@@ -47,10 +47,11 @@ from google.adk.skills import load_skill_from_dir
 from google.adk.tools import FunctionTool
 from google.adk.tools.skill_toolset import SkillToolset
 from google.genai import types
-from pydantic import ConfigDict
+from pydantic import ConfigDict, Field
 
 from ..runtime.durable import digest
 from .ctx_tools import builtin_tools
+from .grid_mask import GridMask
 from .workspace_env import WorkspaceEnvironment
 
 APP = "model_agent"
@@ -103,24 +104,53 @@ def turn_input(request: LlmRequest, instruction_seen: bool) -> dict[str, Any]:
     return found
 
 
+def masked_request(request: LlmRequest, mask: GridMask) -> LlmRequest:
+    """The request as the model may see it: grid references in the instruction, the texts, the
+    tool calls and the tool results replaced by tokens (`grid_mask`)."""
+    sent = request.model_copy()  # tools and live handles stay shared; the texts are copied
+    sent.contents = [content.model_copy(deep=True) for content in request.contents or []]
+    if request.config is not None:
+        sent.config = request.config.model_copy()
+        if isinstance(sent.config.system_instruction, str):
+            sent.config.system_instruction = mask.mask(sent.config.system_instruction)
+    for content in sent.contents or []:
+        for part in content.parts or []:
+            if part.text:
+                part.text = mask.mask(part.text)
+            if part.function_call is not None and part.function_call.args:
+                part.function_call.args = mask.mask_value(dict(part.function_call.args))
+            if part.function_response is not None and part.function_response.response:
+                part.function_response.response = mask.mask_value(
+                    dict(part.function_response.response)
+                )
+    return sent
+
+
 class JournaledLlm(BaseLlm):
     """The context's model, with every turn journaled through `ctx.recorded` (replayed on
-    resume): what was new in the request, and the responses without reasoning."""
+    resume): what was new in the request, and the responses without reasoning. Grid references
+    reach the model only as tokens and come back as written (`grid_mask`); the journal keeps what
+    the agent saw."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
     inner: Any = None
     ctx: Any = None
     instruction_seen: bool = False
+    mask: GridMask = Field(default_factory=GridMask)
 
     async def generate_content_async(self, llm_request: LlmRequest, stream: bool = False):
         given = turn_input(llm_request, self.instruction_seen)
         self.instruction_seen = True
+        sent = masked_request(llm_request, self.mask)
 
         async def produce() -> list[dict[str, Any]]:
-            return [
-                without_thoughts(response.model_dump(mode="json", exclude_none=True))
-                async for response in self.inner.generate_content_async(llm_request, stream)
-            ]
+            found = []
+            async for response in self.inner.generate_content_async(sent, stream):
+                dumped = without_thoughts(response.model_dump(mode="json", exclude_none=True))
+                if "content" in dumped:
+                    dumped["content"] = self.mask.unmask_value(dumped["content"])
+                found.append(dumped)
+            return found
 
         responses, _replayed = await self.ctx.recorded("model", given, produce)
         for response in responses:
@@ -215,4 +245,4 @@ class ModelAgent:
         return json.loads(block.group(1) if block else text)
 
 
-__all__ = ["JournaledLlm", "ModelAgent", "tool_name", "turn_input"]
+__all__ = ["JournaledLlm", "ModelAgent", "masked_request", "tool_name", "turn_input"]
