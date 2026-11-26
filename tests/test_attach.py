@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from statecraft.agent import Agent, Done, state
+from statecraft.agent import Agent, Done, Spawn, Wait, state
 from statecraft.catalog import Catalog
 from statecraft.engine import Engine
 from statecraft.stores import MemoryStore
@@ -90,3 +90,36 @@ async def test_attaching_to_nothing_is_refused(engine) -> None:
     e, _tools, _folder = engine
     with pytest.raises(ValueError):
         await e.spawn("t:reader", {}, workspace="nowhere")
+
+
+class Asker(Agent):
+    """Spawns a reader attached to `run`, then reads what it answered."""
+
+    start = "ask"
+
+    @state
+    async def ask(self, ctx, data):
+        return Spawn({"reader": ("t:reader", {})}, then="wait", attach={"reader": ctx.input["run"]})
+
+    @state
+    async def wait(self, ctx, data):
+        return Wait(join=["reader"], then="done")
+
+    @state
+    async def done(self, ctx, data):
+        await ctx.write("heard", (await ctx.read("answer", by="reader")).payload)
+        return Done
+
+
+async def test_a_child_can_be_attached_to_another_runs_workspace(engine) -> None:
+    e, _tools, folder = engine
+    e.services.catalog.extra["t:asker"] = (Asker, None)
+    await e.spawn("t:run", {"scenario": {"name": "x"}}, root_id="run1")
+    await e.run("run1", scan_every=0.01)
+    await e.spawn("t:asker", {"run": "run1"}, root_id="conv1")
+    table = await e.run("conv1", scan_every=0.01)
+    assert {r["view"] for r in table} == {"succeeded"}, table
+    heard = (await e.artifact("conv1", "heard"))["payload"]
+    assert heard == {"stages": ["run"], "note": "the run's note"}
+    assert (folder / "run1" / "home" / "conv1" / "reader" / "objects").is_dir()
+    assert not (folder / "conv1" / "home" / "conv1" / "reader").exists()

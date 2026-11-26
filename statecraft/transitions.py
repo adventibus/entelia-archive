@@ -92,6 +92,7 @@ def apply_transition(record: Record, t: Transition, *, now: float) -> Record:
                 "done": False,
                 "agent": agent,
                 "name": name,
+                "workspace": t.attach.get(name),
                 "parent": record.id,
                 "input": copy.deepcopy(child_input),
             }

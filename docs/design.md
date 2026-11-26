@@ -457,6 +457,10 @@ state, the views), unless it runs an agent of that name itself; nothing is copie
 run is left as it was. `ctx.describe(root)` reads another run's progress (status, the agents that
 succeeded or faulted, what each published), read only.
 
+A spawned child may be attached too (`Spawn(children, then=..., attach={name: <root>})`): its
+subtree works in that root's workspace while its parent stays in its own, so a long-lived
+conversation can ask about whichever run is current.
+
 ### Two stores with different guarantees
 
 | | `StateStore` | `Workspace` |

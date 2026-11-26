@@ -44,6 +44,8 @@ def state(fn):
 class Spawn:
     children: dict[str, tuple[str, dict[str, Any]]]
     then: str
+    #: Children that work in another root's workspace: {child name: root} (see `attach`).
+    attach: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -135,7 +137,10 @@ def to_transition(
         return Transition(state=known(result, "the next state"), **common)
     if isinstance(result, Spawn):
         return Transition(
-            state=known(result.then, "Spawn.then"), spawns=dict(result.children), **common
+            state=known(result.then, "Spawn.then"),
+            spawns=dict(result.children),
+            attach=dict(result.attach),
+            **common,
         )
     if isinstance(result, Wait):
         chosen = [k for k in ("join", "answer", "sleep") if getattr(result, k) is not None]

@@ -80,16 +80,24 @@ class Services:
         return self._files[session]
 
     def session_of(self, agent_id: str) -> str:
-        """The workspace (session) an agent's root works in: its own, or the one it was attached
-        to (`prepare` learns it from the root's record)."""
-        root = agent_id.split("/")[0]
-        return self._sessions.get(root, root)
+        """The workspace (session) an agent works in: its root's, or the one its nearest attached
+        ancestor (itself included) was attached to (`prepare` learns them from the records)."""
+        parts = agent_id.split("/")
+        for depth in range(len(parts), 0, -1):
+            found = self._sessions.get("/".join(parts[:depth]))
+            if found:
+                return found
+        return parts[0]
 
     async def prepare(self, agent_id: str) -> None:
-        root = agent_id.split("/")[0]
-        if root not in self._sessions:
-            record = await self.store.find(root)
-            self._sessions[root] = (record.workspace if record else None) or root
+        parts = agent_id.split("/")
+        for depth in range(1, len(parts) + 1):
+            key = "/".join(parts[:depth])
+            if key not in self._sessions:
+                record = await self.store.find(key)
+                if record is None:
+                    continue
+                self._sessions[key] = record.workspace or (parts[0] if depth == 1 else "")
 
     def catalog_spec(self, ref: str) -> AgentSpec | None:
         try:
@@ -136,11 +144,16 @@ class Services:
         return [*own, *found]
 
     async def read_object(self, path: str) -> bytes:
-        """An object or file of any root, read in the workspace of the root its path names
-        (`home/<root>/...`); other paths in the first root that keeps them."""
+        """An object or file of any agent, read in the workspace of the agent whose home the path
+        names (`home/<agent id>/<objects|private|staging|skills>/...`)."""
         parts = path.split("/")
-        root = parts[1] if parts[0] == "home" and len(parts) > 2 else ""
-        return await self.files_of(root).get(path)
+        owner = ""
+        if parts[0] == "home":
+            folder = next((i for i, p in enumerate(parts) if i > 1 and p in HOME_FOLDERS), None)
+            owner = "/".join(parts[1:folder]) if folder else parts[1]
+        if owner:
+            await self.prepare(owner)
+        return await self.files_of(owner).get(path)
 
     def phase_of(self, ref: str) -> str:
         spec = self.catalog_spec(ref)
@@ -349,8 +362,10 @@ class Executor:
                     parent=record.id,
                     name=intent["name"],
                     data_input=intent["input"],
+                    workspace=intent.get("workspace"),
                 )
                 if await self.store.create(child):
+                    await self.s.prepare(child.id)  # an attached child works elsewhere
                     await install_skills(self.s, child)
             else:
                 target = await self.store.find(intent["target"])

@@ -115,6 +115,8 @@ class Transition:
     done: bool = False
     data: dict[str, Any] = field(default_factory=dict)
     spawns: dict[str, tuple[str, dict[str, Any]]] = field(default_factory=dict)
+    #: Spawned children that work in another root's workspace: {child name: root}.
+    attach: dict[str, str] = field(default_factory=dict)
     signals: list[tuple[str, Any]] = field(default_factory=list)
     published: dict[str, dict[str, Any]] = field(default_factory=dict)
     signals_seen: int = 0
