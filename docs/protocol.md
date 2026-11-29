@@ -497,12 +497,14 @@ protocol, as processes (`engine_stack.Stack`, parametrized over `python` and `ru
 engine is skipped when it is not built). Today they cover: a run in a worker; a worker that dies
 mid-state and another that takes over; an engine killed and restarted under running workers; a
 Python parent joining TypeScript children (one of which crashes); registry lifecycle and `check`;
-and a run that one engine starts and the other finishes on the same store and workspace folder
-(both directions). Shared cases (`tests/protocol/cases/*.json`) are read by both
-implementations' unit tests (version ranges). Still to add: the access cases (a workspace
+a run that one engine starts and the other finishes on the same store and workspace folder
+(both directions); and access with no SDK at all (`test_access.py`: an attempt route without its
+credential or with another is 403, an ended attempt is 410, the worker's file requests keep the
+workspace rules, a token guards every route but `/health`). Shared cases (`tests/protocol/cases/*.json`) are read by both
+implementations' unit tests (version ranges). Still to add: workspace grants (a workspace
 without a grant is refused, an explicitly shared one is reachable with its mode, a child cannot
-widen its grants, an expired credential is refused, an effect gets only its invocation scope, a
-published object cannot be changed), an SDK suite (an SDK follows the exchange and decides
+widen its grants; the Rust engine does not take `attach` yet), an effect gets only its invocation
+scope, an SDK suite (an SDK follows the exchange and decides
 nothing itself), and differential runs (the same scripted inputs give the same records, events
 and journal on both engines).
 

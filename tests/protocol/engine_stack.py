@@ -67,8 +67,9 @@ def until(check, timeout: float = 60, every: float = 0.1):
 
 
 class Stack:
-    def __init__(self, tmp_path: Path, engine: str = "python") -> None:
+    def __init__(self, tmp_path: Path, engine: str = "python", token: str | None = None) -> None:
         self.kind = engine
+        self.token = token
         self.port = free_port()
         self.url = f"http://127.0.0.1:{self.port}"
         self.config = tmp_path / "engine.yaml"
@@ -87,8 +88,9 @@ class Stack:
             else [sys.executable, "-m", "entelia", "serve"]
         )
         self.engine = subprocess.Popen(
-            [*command, "--config", str(self.config), "--port", str(self.port)], env=env()
-        )
+            [*command, "--config", str(self.config), "--port", str(self.port),
+             *(["--token", self.token] if self.token else [])], env=env(),
+        )  # fmt: skip
         until(lambda: httpx.get(f"{self.url}/health", timeout=1).is_success)
 
     def start_worker(self, name: str) -> subprocess.Popen:
