@@ -92,7 +92,7 @@ class Runtime:
         return await self.client.wait(run, timeout, **kwargs)
 
     async def result(self, run: str, timeout: float = 300) -> Any:
-        row = await self.wait(run, timeout, stop_on=())
+        row = await self.wait(run, timeout, stop_on=("fault",))
         if row["status"] != "succeeded":
             raise RuntimeError(f"{run} ended {row['status']}: {row.get('error')}")
         return row["result"]

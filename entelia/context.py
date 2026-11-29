@@ -57,6 +57,8 @@ class Context:
         self.name: str | None = task.get("name")
         self.woke: dict[str, Any] | None = task.get("wake") or None
         self.effects: dict[str, str] = task.get("effects") or {}
+        #: description, input schema and policy of each effect (to offer them as model tools)
+        self.specs: dict[str, dict[str, Any]] = task.get("specs") or {}
         self.workspace: dict[str, Any] | None = task.get("workspace")
         self._mailbox: list[Any] = list(task.get("mailbox") or [])
         self.signals_seen = 0

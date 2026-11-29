@@ -559,6 +559,17 @@ impl Engine {
     fn task(&self, a: &Attempt) -> Value {
         let r = &a.record;
         let effects: Map<String, Value> = r.bindings.iter().map(|(k, v)| (k.clone(), v["version"].clone())).collect();
+        // What a model-driven agent needs to offer its effects as tools: description and schema.
+        let specs: Map<String, Value> = r
+            .bindings
+            .iter()
+            .filter_map(|(k, v)| {
+                let d = self.definition("effect", k, v["version"].as_str()?)?;
+                Some((k.clone(), json!({"version": v["version"], "description": d.get("description").cloned().unwrap_or(json!("")),
+                                       "input_schema": d.get("input_schema").cloned().unwrap_or(json!({"type": "object"})),
+                                       "policy": v["policy"]})))
+            })
+            .collect();
         let workspace = self.workspace_of(r).map(|(id, access)| json!({"id": id, "access": access})).unwrap_or(Value::Null);
         json!({
             "kind": "agent", "attempt_id": a.id, "credential": a.credential,
@@ -568,7 +579,7 @@ impl Engine {
             "input": r.input, "data": r.data,
             "wake": r.wake.clone().map(Value::Object).unwrap_or(json!({})),
             "mailbox": r.mailbox.iter().map(|m| m.get("message").cloned().unwrap_or(Value::Null)).collect::<Vec<_>>(),
-            "children": r.children, "effects": effects, "workspace": workspace,
+            "children": r.children, "effects": effects, "specs": specs, "workspace": workspace,
         })
     }
 

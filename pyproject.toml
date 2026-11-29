@@ -15,7 +15,7 @@ dependencies = [
 # One package; an extra is named after what it adds: `effect-<name>` (effects a worker serves) or
 # `agent-<name>` (agents). The engine is a separate binary (`entelia engine install`).
 effect-llm = []                        # entelia.effects.llm: OpenAI-compatible chat models
-effect-mcp = ["mcp>=1.2"]              # entelia.effects.mcp: tools of MCP servers as effects
+effect-mcp = ["mcp>=2.3"]              # entelia.effects.mcp: tools of MCP servers as effects
 effect-workspace = []                  # entelia.effects.workspace: files in the run's workspace
 effect-sandbox = []                    # entelia.effects.sandbox: commands in a sandbox
 agent-llm = []                         # entelia.agents.llm: a tool-using model agent

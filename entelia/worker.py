@@ -337,7 +337,8 @@ class Worker:
                 result = await asyncio.wait_for(asyncio.to_thread(d.fn, **kwargs), d.timeout)
         except EffectError as exc:
             error = exc.to_json()
-            await self._report(inv, {"outcome": "failed", "error": error})
+            outcome = "unknown" if exc.kind == "indeterminate" else "failed"
+            await self._report(inv, {"outcome": outcome, "error": error})
             return 422, {"error": error}
         except TimeoutError:
             error = {"class": "timeout", "message": f"{d.name} took longer than {d.timeout}s"}

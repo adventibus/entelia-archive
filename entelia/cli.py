@@ -77,6 +77,7 @@ def main(argv: list[str] | None = None) -> int:
         "--ipc", nargs="?", const=True, default=None, help="serve effects on a Unix socket"
     )
     w.add_argument("--path", action="append", default=[], help="add to sys.path first")
+    w.add_argument("--mcp", default=None, help="a YAML file of MCP servers whose tools to serve")
 
     r = sub.add_parser("runtime", help="run a standalone deployment (engine and workers)")
     r.add_argument("--config", default="runtime.yaml")
@@ -122,17 +123,31 @@ def main(argv: list[str] | None = None) -> int:
         sys.path[:0] = [*args.path, os.getcwd()]
         agents = [a for spec in args.agents for a in load(spec, agents=True)]
         effects = [f for spec in args.effects for f in load(spec, agents=False)]
-        if not agents and not effects:
-            parser.error("a worker serves --agents, --effects, or both")
-        worker = Worker(args.url, agents=agents, effects=effects, token=args.token,
-                        concurrency=args.concurrency, listen=args.listen, advertise=args.advertise,
-                        ipc=args.ipc)  # fmt: skip
-        print(
-            f"entelia worker: {len(agents)} agents, {len(effects)} effects -> {args.url}",
-            flush=True,
-        )
+        if not agents and not effects and not args.mcp:
+            parser.error("a worker serves --agents, --effects (or --mcp), or both")
+
+        async def serve() -> None:
+            async with contextlib.AsyncExitStack() as stack:
+                served = list(effects)
+                if args.mcp:
+                    import yaml
+
+                    from .effects.mcp import McpEffects
+
+                    with open(args.mcp) as f:
+                        servers = yaml.safe_load(f) or {}
+                    served += (await stack.enter_async_context(McpEffects(servers))).effects
+                worker = Worker(args.url, agents=agents, effects=served, token=args.token,
+                                concurrency=args.concurrency, listen=args.listen,
+                                advertise=args.advertise, ipc=args.ipc)  # fmt: skip
+                print(
+                    f"entelia worker: {len(agents)} agents, {len(served)} effects -> {args.url}",
+                    flush=True,
+                )
+                await worker.run()
+
         with contextlib.suppress(KeyboardInterrupt):
-            asyncio.run(worker.run())
+            asyncio.run(serve())
         return 0
     if args.command == "runtime":
         from .runtime import RuntimeManager

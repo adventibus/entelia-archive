@@ -43,7 +43,13 @@ async def _serve_connection(handler: Handler, reader, writer) -> None:
             except ValueError:
                 status, answer = 400, {"error": {"class": "invalid", "message": "not JSON"}}
             else:
-                status, answer = await handler(method, path, body)
+                try:
+                    status, answer = await handler(method, path, body)
+                except Exception as exc:  # the handler's bug is an answer, not a dropped call
+                    status, answer = (
+                        500,
+                        {"error": {"class": "failed", "message": f"{type(exc).__name__}: {exc}"}},
+                    )
         data = json.dumps(answer).encode()
         writer.write(
             f"HTTP/1.1 {status} {REASONS.get(status, 'Status')}\r\n"
