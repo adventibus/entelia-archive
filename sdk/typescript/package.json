@@ -1,0 +1,19 @@
+{
+  "name": "@entelia/sdk",
+  "version": "0.0.3",
+  "description": "entelia's TypeScript SDK: agents and tools served by a worker over the execution protocol",
+  "type": "module",
+  "exports": {".": "./src/index.ts"},
+  "bin": {"entelia-worker-ts": "./src/cli.ts"},
+  "engines": {"node": ">=23.6"},
+  "scripts": {
+    "test": "node --test",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2",
+    "@types/node": "24.10.1"
+  },
+  "license": "UNLICENSED",
+  "private": true
+}
