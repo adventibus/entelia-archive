@@ -294,8 +294,8 @@ An MCP server or other effect provider that reads or writes files declares it at
 
 ```yaml
 mcp:
-  geo:
-    url: http://geo-mcp:8080/mcp
+  files:
+    url: http://files-mcp:8080/mcp
     version: 1.0.0
     workspace: {required: true, access: read-write}
   search:
@@ -441,6 +441,11 @@ Lifecycle of agent type versions and MCP server versions:
 | `draining` | refused | allowed |
 | `retired` | refused | none may continue (the record stays as a tombstone) |
 
+`POST /v1/registry/agents/{type}/lifecycle` `{"state", "version"?}` (admin; CLI `entelia
+lifecycle TYPE STATE`) sets it; the registry lists each type's `lifecycle`. A refused new run is a
+400; a child spawn of a closed version faults the parent's step; a step of an instance pinned to a
+retired version is not leased (setting it active again lets the run go on).
+
 A version that any run references is never deleted; retiring it keeps a tombstone so that the
 record of what ran stays readable. A changed digest under the same version is refused at
 registration.
@@ -453,10 +458,16 @@ An application states what it needs; the engine checks it.
 # entelia-app.yaml
 protocol: "1"
 agents:
-  analysis:battlefield: ">=1.2,<2"
+  research:survey: ">=1.2,<2"
 mcp:
-  geo: ">=0.4"
+  search: ">=0.4"
 ```
+
+`POST /v1/check` with the manifest (CLI: `entelia check entelia-app.yaml --url URL`, exit 1 when
+not ok). Version ranges: comma-separated clauses `>=`, `<=`, `>`, `<`, `==`, `!=`, a bare version,
+`^1.2`, `~1.2`; empty or `*` is any; a pre-release sorts before its release. The report is
+`{"ok", "entries": [{"kind", "name", "want", "version", "problems": [{"kind", "severity",
+"detail"}]}]}`; `ok` is false when a problem has severity `error` (`deprecated` is a `warning`).
 
 `check` reports per entry: `missing`, `version` (outside the range), `contract` (incompatible
 schema change, or digest change without a version), `unreachable` (an MCP server does not answer
@@ -472,14 +483,19 @@ native binding (PyO3) is a later option, never a requirement.
 
 ## 16. Conformance and migration
 
-**Conformance suite** (`tests/conformance/`): language-neutral cases (JSON in, JSON out) for each
-guarantee of section 2 and each row of section 12, run against an engine through the protocol.
-Access cases are part of it: a workspace without a grant is refused, an explicitly shared one is
-reachable with its mode, a child cannot widen its grants, a wrong or expired credential is
-refused, an effect gets only its invocation scope, a published object cannot be changed.
-An SDK suite checks that an SDK follows the exchange and decides nothing itself. A second engine
-is also checked by **differential runs**: the same scripted inputs on both engines must give the
-same records, events and journal.
+**Conformance suite** (`tests/protocol/`): the same tests run against every engine through the
+protocol, as processes (`engine_stack.Stack`, parametrized over `python` and `rust`; the Rust
+engine is skipped when it is not built). Today they cover: a run in a worker; a worker that dies
+mid-state and another that takes over; an engine killed and restarted under running workers; a
+Python parent joining TypeScript children (one of which crashes); registry lifecycle and `check`;
+and a run that one engine starts and the other finishes on the same store and workspace folder
+(both directions). Shared cases (`tests/protocol/cases/*.json`) are read by both
+implementations' unit tests (version ranges). Still to add: the access cases (a workspace
+without a grant is refused, an explicitly shared one is reachable with its mode, a child cannot
+widen its grants, an expired credential is refused, an effect gets only its invocation scope, a
+published object cannot be changed), an SDK suite (an SDK follows the exchange and decides
+nothing itself), and differential runs (the same scripted inputs give the same records, events
+and journal on both engines).
 
 The kernel's rules are pure functions of a record and a command (`apply_transition`,
 `apply_signal`, `apply_answer`, `resolve_wait` in the Python kernel); the Rust kernel keeps that
@@ -495,10 +511,14 @@ engine applies decisions with conditional updates in one transaction.
 | both engines on one store | not supported; one engine kind per store at a time |
 | SDK | unchanged: the SDK speaks the protocol, not an engine |
 
-## 17. Open points (to settle in phase 1)
+## 17. Open points
 
-- The exact HTTP paths and the OpenAPI document (`docs/protocol.openapi.yaml`).
+- The OpenAPI document is generated from the Python engine's route table
+  (`entelia/server/openapi.py`, served at `/openapi.json`, `/v1` included); the Rust engine
+  serves the same `/v1` routes and the client routes the conformance suite uses.
 - Batching several effect intents of one state in one request.
 - How long operation results are kept on a busy engine (a size bound).
 - The header and argument names that carry `workspace_id` to tool servers.
 - Workspace lifecycle operations (create, attach, end, retain) in the API.
+- MCP servers registered through the API (today: configured on the Python engine, reported by
+  `check`; the Rust engine has none yet).

@@ -1,0 +1,16 @@
+# entelia's Rust engine (docs/protocol.md): the kernel's pure rules and the engine that serves
+# the execution protocol. The Python engine is the reference implementation it is checked
+# against (tests/protocol).
+[workspace]
+resolver = "2"
+members = ["crates/kernel", "crates/engine"]
+
+[workspace.package]
+version = "0.0.3"
+edition = "2021"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }

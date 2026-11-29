@@ -1,0 +1,11 @@
+[package]
+name = "entelia-kernel"
+description = "entelia's execution rules as pure functions: record and command in, record out"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
