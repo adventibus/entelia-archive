@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs: {version: "${{ steps.v.outputs.version }}"}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - id: v
         run: |
           V="${GITHUB_REF_NAME#v}"
@@ -36,7 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     env: {V: "${{ needs.check.outputs.version }}"}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v6
       - run: uv build -o dist
       - name: compose bundle (the survey sample beside it, the image of this version)
@@ -54,7 +54,7 @@ jobs:
           echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
           helm push "chart/entelia-$V.tgz" "$CHARTS"
           cp "chart/entelia-$V.tgz" "dist/entelia-chart-$V.tgz"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with: {name: python, path: dist/*}
 
   image:
@@ -62,7 +62,7 @@ jobs:
     runs-on: ubuntu-latest
     env: {V: "${{ needs.check.outputs.version }}"}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
@@ -89,14 +89,14 @@ jobs:
     runs-on: ${{ matrix.os }}
     defaults: {run: {working-directory: desktop}}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with: {node-version: 22, cache: npm, cache-dependency-path: desktop/package-lock.json}
       - run: npm ci
       - run: npm test
       - run: npm run dist
         env: {CSC_IDENTITY_AUTO_DISCOVERY: "false"}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: desktop-${{ matrix.os }}
           path: |
@@ -112,9 +112,12 @@ jobs:
       V: "${{ needs.check.outputs.version }}"
       GH_TOKEN: "${{ github.token }}"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: {path: assets, merge-multiple: true}
+      - uses: actions/checkout@v5
+      # only the release files (buildx also stores a build record as an artifact)
+      - uses: actions/download-artifact@v5
+        with: {name: python, path: assets}
+      - uses: actions/download-artifact@v5
+        with: {pattern: "desktop-*", path: assets, merge-multiple: true}
       - run: |
           ls -la assets
           gh release create "$GITHUB_REF_NAME" --title "entelia $V" --notes-file "docs/releases/$V.md" assets/*
