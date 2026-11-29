@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 import os
 
-from statecraft import Agent, Done, state
+from entelia import Agent, Done, state
 
 
 class Pipeline(Agent):

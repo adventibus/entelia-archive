@@ -25,13 +25,13 @@ from pathlib import Path
 import httpx
 import pytest
 
-from statecraft import Agent, Done, Wait, state, tool
-from statecraft.kernel.executor import Executor
-from statecraft.providers.workspaces import LocalFiles
-from statecraft.runtime.config import configure
-from statecraft.runtime.registry import RegistryError
-from statecraft.server import server_app
-from statecraft.testing import memory_runtime
+from entelia import Agent, Done, Wait, state, tool
+from entelia.kernel.executor import Executor
+from entelia.providers.workspaces import LocalFiles
+from entelia.runtime.config import configure
+from entelia.runtime.registry import RegistryError
+from entelia.server import server_app
+from entelia.testing import memory_runtime
 
 
 class Slow(Agent):

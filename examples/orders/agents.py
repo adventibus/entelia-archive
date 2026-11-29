@@ -7,7 +7,7 @@ shipping  print a label (its tool raises once: a fault the parent decides on)
 
 from __future__ import annotations
 
-from statecraft import Agent, ChildFailed, Done, Spawn, Wait, state
+from entelia import Agent, ChildFailed, Done, Spawn, Wait, state
 
 
 class Order(Agent):

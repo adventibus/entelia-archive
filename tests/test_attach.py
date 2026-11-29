@@ -11,9 +11,9 @@ import json
 
 import pytest
 
-from statecraft.runtime.views import StateView
-from statecraft.sdk.agent import Agent, Done, Spawn, Wait, state
-from statecraft.testing import permissive_runtime
+from entelia.runtime.views import StateView
+from entelia.sdk.agent import Agent, Done, Spawn, Wait, state
+from entelia.testing import permissive_runtime
 
 
 class Run(Agent):

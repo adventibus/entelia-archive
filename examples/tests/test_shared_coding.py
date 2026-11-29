@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from statecraft import Runtime
+from entelia import Runtime
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -30,7 +30,7 @@ def at_the_repository_root(monkeypatch):
 
 
 def config(tmp_path: Path) -> dict:
-    data = yaml.safe_load((ROOT / "examples" / "shared_coding" / "statecraft.yaml").read_text())
+    data = yaml.safe_load((ROOT / "examples" / "shared_coding" / "entelia.yaml").read_text())
     data["store"] = {"provider": "sqlite", "path": str(tmp_path / "state.db")}
     data["workspace"] = {"provider": "local", "root": str(tmp_path / "ws")}
     data["runtime"] = {"concurrency": 4, "scan_every": 0.01}
@@ -49,7 +49,7 @@ async def test_a_team_codes_in_one_workspace(tmp_path: Path) -> None:
     shared = tmp_path / "ws" / "team" / "shared"
     assert (shared / "mathx" / "core.py").exists() and (shared / "textx" / "core.py").exists()
     assert (shared / "README.md").read_text() == "# shared coding\n"
-    agents = sorted(box["labels"]["statecraft-agent"] for box in backend.sandboxes.values())
+    agents = sorted(box["labels"]["entelia-agent"] for box in backend.sandboxes.values())
     assert agents == ["team", "team-mathx", "team-textx"]
 
 

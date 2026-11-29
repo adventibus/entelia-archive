@@ -1,4 +1,4 @@
-"""The plugin: `register(registrar)` is all statecraft calls (entry point `notes`)."""
+"""The plugin: `register(registrar)` is all entelia calls (entry point `notes`)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from statecraft_agentic import ScriptedModel, add_model, add_skills, openrouter, say
+from entelia_agentic import ScriptedModel, add_model, add_skills, openrouter, say
 
 from .agents import Digest
 from .tools import normalize
@@ -36,5 +36,5 @@ def register(registrar: Any) -> None:
         writes=["digest"],
     )
     add_skills(registrar, Path(__file__).parent / "skills")
-    real = os.environ.get("STATECRAFT_REAL_MODEL")
+    real = os.environ.get("ENTELIA_REAL_MODEL")
     add_model(registrar, "default", openrouter(real) if real else ScriptedModel(step_fn=summarize))

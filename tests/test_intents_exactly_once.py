@@ -8,8 +8,8 @@ What must hold
 
 from __future__ import annotations
 
-from statecraft import Agent, Done, Spawn, Wait, state
-from statecraft.testing import memory_runtime
+from entelia import Agent, Done, Spawn, Wait, state
+from entelia.testing import memory_runtime
 
 
 class Listens(Agent):

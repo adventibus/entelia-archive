@@ -1,7 +1,7 @@
 """The runtime served over HTTP, and the client (architecture §11.1; checklist 19, 22).
 
 What must hold
-  * the same scenario gives the same result embedded (`Runtime`) and served (`StatecraftClient`
+  * the same scenario gives the same result embedded (`Runtime`) and served (`EnteliaClient`
     against `server_app`): spawn, events, questions, answer, signal, tree, history, artifacts,
     registry listings;
   * errors come back as statuses (an unknown agent 404, a second answer 409);
@@ -18,12 +18,12 @@ from typing import Any
 import pytest
 import uvicorn
 
-from statecraft import Agent, Done, Wait, state
-from statecraft.cli.main import main as cli
-from statecraft.client import StatecraftClient, StatecraftError
-from statecraft.server import server_app
-from statecraft.testing import memory_runtime
-from statecraft.testing.tools import add
+from entelia import Agent, Done, Wait, state
+from entelia.cli.main import main as cli
+from entelia.client import EnteliaClient, EnteliaError
+from entelia.server import server_app
+from entelia.testing import memory_runtime
+from entelia.testing.tools import add
 
 
 class Asker(Agent):
@@ -104,14 +104,14 @@ async def test_the_same_api_embedded_and_served() -> None:
     while not server.started:
         await asyncio.sleep(0.02)
     try:
-        async with StatecraftClient(f"http://127.0.0.1:{port}") as client:
+        async with EnteliaClient(f"http://127.0.0.1:{port}") as client:
             served = await scenario(client)
-            with pytest.raises(StatecraftError) as unknown:
+            with pytest.raises(EnteliaError) as unknown:
                 await client.get("nobody")
             assert unknown.value.status == 404
             assert await client.questions() == []  # the question was answered
             # an ended agent takes no more signals: refused, not silently dropped
-            with pytest.raises(StatecraftError) as ended:
+            with pytest.raises(EnteliaError) as ended:
                 await client.signal("s1", "STOP")
             assert ended.value.status == 409
     finally:
@@ -124,7 +124,7 @@ async def test_the_same_api_embedded_and_served() -> None:
 
 def test_the_cli_runs_an_agent_from_a_configuration(tmp_path, capsys, monkeypatch) -> None:
     (tmp_path / "cli_summer.py").write_text(
-        "from statecraft import Agent, Done, state\n"
+        "from entelia import Agent, Done, state\n"
         "class Summer(Agent):\n"
         "    start = 'go'\n"
         "    @state\n"
@@ -133,13 +133,13 @@ def test_the_cli_runs_an_agent_from_a_configuration(tmp_path, capsys, monkeypatc
         "        return Done\n"
     )
     monkeypatch.syspath_prepend(str(tmp_path))
-    config = tmp_path / "statecraft.yaml"
+    config = tmp_path / "entelia.yaml"
     config.write_text(
         f"store: {{provider: sqlite, path: '{tmp_path}/state.db'}}\n"
         f"workspace: {{provider: local, root: '{tmp_path}/ws'}}\n"
         "runtime: {scan_every: 0.01}\n"
         "effect_providers:\n"
-        "  math: {provider: python, module: statecraft.testing.tools}\n"
+        "  math: {provider: python, module: entelia.testing.tools}\n"
         "agents:\n"
         "  summer: {entry: cli_summer:Summer, tools: [math.add]}\n"
     )

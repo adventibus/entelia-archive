@@ -11,7 +11,7 @@ What must hold
   * bad input is 4xx, never 500: a body that is not JSON or not an object, fields of the wrong
     type, a non-numeric `since`, a path outside the workspace (403), an unknown agent's history
     (404), a repin of an ended agent (409);
-  * `statecraft resume` of an unknown root says so instead of crashing.
+  * `entelia resume` of an unknown root says so instead of crashing.
 """
 
 from __future__ import annotations
@@ -19,12 +19,12 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from statecraft import Agent, Done, Wait, state
-from statecraft.cli.main import main as cli
-from statecraft.client import StatecraftClient
-from statecraft.server import server_app
-from statecraft.server.guard import require_token
-from statecraft.testing import memory_runtime
+from entelia import Agent, Done, Wait, state
+from entelia.cli.main import main as cli
+from entelia.client import EnteliaClient
+from entelia.server import server_app
+from entelia.server.guard import require_token
+from entelia.testing import memory_runtime
 
 
 class Holder(Agent):
@@ -104,18 +104,18 @@ async def test_a_token_is_required_from_any_host() -> None:
         async with client(app, "box.lan", authorization="Bearer s3cret") as c:
             assert (await c.get("/agents")).status_code == 200
         http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://box.lan")
-        api = StatecraftClient("http://box.lan", http=http, token="s3cret")
+        api = EnteliaClient("http://box.lan", http=http, token="s3cret")
         async with api:
             assert await api.runs() == []
 
 
 def test_a_public_bind_needs_a_token(monkeypatch) -> None:
-    monkeypatch.delenv("STATECRAFT_TOKEN", raising=False)
+    monkeypatch.delenv("ENTELIA_TOKEN", raising=False)
     with pytest.raises(SystemExit, match="needs a token"):
         require_token("0.0.0.0", None)
     assert require_token("127.0.0.1", None) is None
     assert require_token("0.0.0.0", "t") == "t"
-    monkeypatch.setenv("STATECRAFT_TOKEN", "env")
+    monkeypatch.setenv("ENTELIA_TOKEN", "env")
     assert require_token("192.168.1.4", None) == "env"
 
 
@@ -146,7 +146,7 @@ async def test_bad_input_is_a_client_error() -> None:
 
 
 def test_resume_of_an_unknown_root_says_so(tmp_path, capsys) -> None:
-    config = tmp_path / "statecraft.yaml"
+    config = tmp_path / "entelia.yaml"
     config.write_text(
         f"store: {{provider: sqlite, path: '{tmp_path}/db'}}\n"
         f"workspace: {{provider: local, root: '{tmp_path}/ws'}}\n"

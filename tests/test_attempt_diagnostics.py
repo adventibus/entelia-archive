@@ -14,10 +14,10 @@ from __future__ import annotations
 
 import asyncio
 
-from statecraft import Agent, Done, Spawn, Wait, state
-from statecraft.kernel.store import Fenced
-from statecraft.testing import memory_runtime
-from statecraft.testing.tools import add
+from entelia import Agent, Done, Spawn, Wait, state
+from entelia.kernel.store import Fenced
+from entelia.testing import memory_runtime
+from entelia.testing.tools import add
 
 
 class Adds(Agent):

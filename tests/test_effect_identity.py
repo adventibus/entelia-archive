@@ -21,12 +21,12 @@ from typing import Any, ClassVar
 
 import pytest
 
-from statecraft import Agent, Done, EffectDefinition, EffectError, EffectPolicy, state
-from statecraft.ports.effects import Reconciled
-from statecraft.providers.stores import SqliteStore
-from statecraft.providers.workspaces import LocalWorkspace
-from statecraft.runtime.runtime import Runtime
-from statecraft.testing import memory_runtime
+from entelia import Agent, Done, EffectDefinition, EffectError, EffectPolicy, state
+from entelia.ports.effects import Reconciled
+from entelia.providers.stores import SqliteStore
+from entelia.providers.workspaces import LocalWorkspace
+from entelia.runtime.runtime import Runtime
+from entelia.testing import memory_runtime
 
 
 class Ledger:

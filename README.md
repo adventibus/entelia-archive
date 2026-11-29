@@ -1,7 +1,7 @@
-# statecraft
+# entelia
 
 A durable execution runtime for composable agents. Bring your own agents, tools, models and
-storage; statecraft manages execution, concurrency, persistence, coordination and recovery.
+storage; entelia manages execution, concurrency, persistence, coordination and recovery.
 
 Agents are checkpointed state machines. Every step commits atomically to a state store, so a run
 survives crashes, restarts and deploys: committed steps are never lost, and an unfinished state
@@ -18,10 +18,10 @@ questions; signals stop, continue and end agents; a parent decides what a child'
   a lost lease cancel what is in flight.
 - **Registries.** Agents and tools register by Python API, configuration or installed plugins;
   each instance pins the code and tool contracts it started with.
-- **Embedded or served.** One `Runtime` API in your process, or `statecraft serve` over HTTP with
+- **Embedded or served.** One `Runtime` API in your process, or `entelia serve` over HTTP with
   a client and a CLI; same semantics.
-- **Extensions.** `statecraft-agentic` (model-driven agents as state machines, models as tools,
-  skills), `statecraft-mcp` (MCP servers as tool providers), `statecraft-console` (the
+- **Extensions.** `entelia-agentic` (model-driven agents as state machines, models as tools,
+  skills), `entelia-mcp` (MCP servers as tool providers), `entelia-console` (the
   visualizer).
 
 Design: [docs/design.md](docs/design.md) (how a step runs) and
@@ -30,7 +30,7 @@ Design: [docs/design.md](docs/design.md) (how a step runs) and
 ## Quick start
 
 ```python
-from statecraft import Agent, Done, Runtime, Spawn, Wait, state, tool
+from entelia import Agent, Done, Runtime, Spawn, Wait, state, tool
 
 
 @tool(name="math.add", policy="read_only")
@@ -81,7 +81,7 @@ class Total(Agent):
         return Done
 
 
-runtime = Runtime.local("./statecraft-data", executors=0)
+runtime = Runtime.local("./entelia-data", executors=0)
 runtime.registrar.tools.register(add)
 runtime.registrar.agents.register("add", Add, tools=["math.add"])
 runtime.registrar.agents.register("total", Total, spawns=["add"])
@@ -100,8 +100,8 @@ it again on the same folder: it continues from the last committed step.
 ## Configuration, server, CLI
 
 ```yaml
-# statecraft.yaml
-store: {provider: sqlite, path: ./statecraft.db}
+# entelia.yaml
+store: {provider: sqlite, path: ./entelia.db}
 workspace: {provider: local, root: ./workspaces}
 runtime: {concurrency: 16, executors: 1}
 plugins: [agentic, mcp, my-package]          # installed plugins are enabled by name
@@ -113,11 +113,11 @@ agents:
 ```
 
 ```bash
-statecraft serve --config statecraft.yaml            # HTTP API with server-sent events
-statecraft run report --config statecraft.yaml --input '{"topic": "robots"}'
-statecraft resume ROOT --config statecraft.yaml      # continue a root after a crash
-statecraft ps | inspect ID | signal ID STOP | answer QUESTION VALUE (--config F | --url U)
-python -m statecraft_console --config statecraft.yaml  # the visualizer
+entelia serve --config entelia.yaml            # HTTP API with server-sent events
+entelia run report --config entelia.yaml --input '{"topic": "robots"}'
+entelia resume ROOT --config entelia.yaml      # continue a root after a crash
+entelia ps | inspect ID | signal ID STOP | answer QUESTION VALUE (--config F | --url U)
+python -m entelia_console --config entelia.yaml  # the visualizer
 ```
 
 Configuration is strict: an unknown key or provider is an error, durations take a unit
@@ -125,11 +125,11 @@ Configuration is strict: an unknown key or provider is an error, durations take 
 
 The server and the console answer loopback only, refuse cross-site browser requests and accept
 changes only as JSON. To serve beyond the machine, give a token (`--token` or
-`STATECRAFT_TOKEN`); clients send it as `Authorization: Bearer <token>` (the CLI and
-`StatecraftClient` read `STATECRAFT_TOKEN`). It is one shared operator secret, not user
+`ENTELIA_TOKEN`); clients send it as `Authorization: Bearer <token>` (the CLI and
+`EnteliaClient` read `ENTELIA_TOKEN`). It is one shared operator secret, not user
 authentication.
 
-A plugin is a package that declares `register(registrar)` under the `statecraft.plugins` entry
+A plugin is a package that declares `register(registrar)` under the `entelia.plugins` entry
 point; see [examples/notes_plugin](examples/notes_plugin).
 
 ## Samples
@@ -142,13 +142,13 @@ scripted or a real model), recovery (a killed process resumes), and a plugin pac
 
 | Package | What |
 |---|---|
-| `statecraft` | kernel, sdk, runtime, providers (memory, SQLite, local workspace, Python tools), server, client, CLI, testing |
-| `statecraft-agentic` (`packages/`) | `AgenticAgent`, model tools, skills, decider, skill agent, sequence and fan-out |
-| `statecraft-mcp` (`packages/`) | MCP servers (HTTP, stdio, in memory) as tool providers |
-| `statecraft-console` (`packages/`) | the web console over the runtime API |
-| `statecraft-opensandbox` (`packages/`) | shell commands in OpenSandbox sandboxes as a durable effect |
-| `statecraft-postgres` (`packages/`) | the state store on PostgreSQL, for executors on several hosts |
-| `statecraft-coding` (`packages/`) | a coding agent and a durable terminal session |
+| `entelia` | kernel, sdk, runtime, providers (memory, SQLite, local workspace, Python tools), server, client, CLI, testing |
+| `entelia-agentic` (`packages/`) | `AgenticAgent`, model tools, skills, decider, skill agent, sequence and fan-out |
+| `entelia-mcp` (`packages/`) | MCP servers (HTTP, stdio, in memory) as tool providers |
+| `entelia-console` (`packages/`) | the web console over the runtime API |
+| `entelia-opensandbox` (`packages/`) | shell commands in OpenSandbox sandboxes as a durable effect |
+| `entelia-postgres` (`packages/`) | the state store on PostgreSQL, for executors on several hosts |
+| `entelia-coding` (`packages/`) | a coding agent and a durable terminal session |
 
 What is and is not exactly once: [docs/guarantees.md](docs/guarantees.md). Writing providers:
 [docs/providers.md](docs/providers.md). Stable surface and versions:
@@ -157,9 +157,9 @@ What is and is not exactly once: [docs/guarantees.md](docs/guarantees.md). Writi
 ## Develop
 
 ```bash
-python -m pip install -e ".[dev]" -e packages/statecraft-agentic -e packages/statecraft-mcp \
-  -e packages/statecraft-console -e packages/statecraft-opensandbox \
-  -e packages/statecraft-postgres -e packages/statecraft-coding -e examples/notes_plugin
+python -m pip install -e ".[dev]" -e packages/entelia-agentic -e packages/entelia-mcp \
+  -e packages/entelia-console -e packages/entelia-opensandbox \
+  -e packages/entelia-postgres -e packages/entelia-coding -e examples/notes_plugin
 python -m pytest -q
 ```
 

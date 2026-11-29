@@ -21,19 +21,19 @@ from pathlib import Path
 
 import pytest
 
-from statecraft import Agent, Done, EffectDefinition, EffectPolicy, state
-from statecraft.ports.workspace import mount_plan
-from statecraft.providers.workspaces import (
+from entelia import Agent, Done, EffectDefinition, EffectPolicy, state
+from entelia.ports.workspace import mount_plan
+from entelia.providers.workspaces import (
     Escape,
     LocalFiles,
     LocalWorkspace,
     MemoryWorkspace,
     beneath_supported,
 )
-from statecraft.runtime.registry import RegistryError
-from statecraft.runtime.runtime import Runtime
-from statecraft.testing import memory_runtime, permissive_runtime
-from statecraft.testing.local_shell import LocalShell
+from entelia.runtime.registry import RegistryError
+from entelia.runtime.runtime import Runtime
+from entelia.testing import memory_runtime, permissive_runtime
+from entelia.testing.local_shell import LocalShell
 
 linux_only = pytest.mark.skipif(not beneath_supported(), reason="needs openat2")
 
@@ -168,7 +168,7 @@ PATH_METHODS = {"read_text", "read_bytes", "write_text", "write_bytes", "open", 
 def test_no_runtime_code_opens_workspace_paths_itself() -> None:
     """Only the workspace provider touches workspace folders, contained (a sandbox mounts what it
     hands out): a runtime module that opened paths itself would follow links planted by a shell."""
-    package = Path(__file__).resolve().parents[1] / "statecraft"
+    package = Path(__file__).resolve().parents[1] / "entelia"
     found = []
     for path in sorted([*package.glob("runtime/*.py"), *package.glob("providers/**/*.py")]):
         rel = str(path.relative_to(package))

@@ -20,10 +20,10 @@ from typing import ClassVar
 
 import pytest
 
-from statecraft import Agent, Done, Spawn, Wait, state
-from statecraft.kernel.executor import Executor
-from statecraft.kernel.transitions import InvalidAnswer
-from statecraft.testing import memory_runtime
+from entelia import Agent, Done, Spawn, Wait, state
+from entelia.kernel.executor import Executor
+from entelia.kernel.transitions import InvalidAnswer
+from entelia.testing import memory_runtime
 
 
 class Holder(Agent):
@@ -179,7 +179,7 @@ class SignalsNobody(Agent):
 
 
 async def test_a_signal_to_a_missing_agent_is_recorded() -> None:
-    from statecraft.kernel.process import Transition
+    from entelia.kernel.process import Transition
 
     rt = memory_runtime(executors=0)
     rt.registrar.agents.register("nobody", SignalsNobody)

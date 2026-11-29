@@ -21,9 +21,9 @@ from pathlib import Path
 
 import pytest
 
-from statecraft.kernel.process import Record
-from statecraft.kernel.store import StoreError, Unavailable
-from statecraft.providers.stores import SqliteStore
+from entelia.kernel.process import Record
+from entelia.kernel.store import StoreError, Unavailable
+from entelia.providers.stores import SqliteStore
 
 
 def _open(path: str, barrier, results) -> None:

@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import tempfile
 
-from statecraft import Agent, Done, Runtime, Spawn, Wait, state, tool
+from entelia import Agent, Done, Runtime, Spawn, Wait, state, tool
 
 
 @tool(name="math.add", policy="read_only")

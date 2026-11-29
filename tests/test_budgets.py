@@ -18,9 +18,9 @@ import asyncio
 
 import httpx
 
-from statecraft import Agent, Done, EffectDefinition, EffectError, EffectPolicy, state
-from statecraft.server import server_app
-from statecraft.testing import memory_runtime
+from entelia import Agent, Done, EffectDefinition, EffectError, EffectPolicy, state
+from entelia.server import server_app
+from entelia.testing import memory_runtime
 
 
 class Meter:
@@ -137,7 +137,7 @@ async def test_no_budget_holds_nothing_and_forget_removes_it() -> None:
 
 
 async def test_the_budget_over_http(tmp_path) -> None:
-    from statecraft.server.tokens import TokenBook
+    from entelia.server.tokens import TokenBook
 
     book = TokenBook(tmp_path / "tokens.json")
     ci, ops = book.add("ci", scopes=["control"]), book.add("ops", scopes=["admin"])

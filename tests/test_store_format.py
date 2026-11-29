@@ -1,12 +1,12 @@
 """The store's data format is versioned, and an old one is migrated explicitly (roadmap C1).
 
 What must hold
-  * a new SQLite store records its format; this statecraft reads format 3;
-  * a statecraft 0.2 store (format 1, written by its schema) is refused with what to do; after
-    `statecraft store migrate` (which backs it up first) it opens, its records load as they were,
+  * a new SQLite store records its format; this entelia reads format 3;
+  * an entelia 0.2 store (format 1, written by its schema) is refused with what to do; after
+    `entelia store migrate` (which backs it up first) it opens, its records load as they were,
     and the call journal works;
-  * a store with a newer format is refused (upgrade statecraft);
-  * `statecraft store check` says which and exits non-zero when the store cannot be read.
+  * a store with a newer format is refused (upgrade entelia);
+  * `entelia store check` says which and exits non-zero when the store cannot be read.
 """
 
 from __future__ import annotations
@@ -17,13 +17,13 @@ from pathlib import Path
 
 import pytest
 
-from statecraft.cli.main import main as cli
-from statecraft.kernel.process import Record
-from statecraft.kernel.store import FormatError
-from statecraft.providers.stores import SqliteStore
-from statecraft.providers.stores.sqlite import FORMAT, check, migrate
+from entelia.cli.main import main as cli
+from entelia.kernel.process import Record
+from entelia.kernel.store import FormatError
+from entelia.providers.stores import SqliteStore
+from entelia.providers.stores.sqlite import FORMAT, check, migrate
 
-#: statecraft 0.2's schema, as it wrote stores (format 1)
+#: entelia 0.2's schema, as it wrote stores (format 1)
 SCHEMA_0_2 = """
 CREATE TABLE IF NOT EXISTS agents  (id TEXT PRIMARY KEY, work INTEGER NOT NULL, body TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS agents_work ON agents(work);
@@ -86,13 +86,13 @@ def test_a_newer_store_is_refused(tmp_path: Path) -> None:
     db.execute("UPDATE meta SET value = '99' WHERE key = 'format'")
     db.commit()
     db.close()
-    with pytest.raises(FormatError, match="upgrade statecraft"):
+    with pytest.raises(FormatError, match="upgrade entelia"):
         SqliteStore(path)
 
 
 def test_the_cli_checks_and_migrates(tmp_path: Path, capsys) -> None:
     store_0_2(tmp_path / "state.db")
-    config = tmp_path / "statecraft.yaml"
+    config = tmp_path / "entelia.yaml"
     config.write_text(f"store: {{provider: sqlite, path: '{tmp_path}/state.db'}}\n")
     assert cli(["store", "check", "--config", str(config)]) == 1
     assert cli(["store", "migrate", "--config", str(config)]) == 0

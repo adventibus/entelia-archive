@@ -12,15 +12,15 @@ from __future__ import annotations
 
 import re
 
-import statecraft
-import statecraft.ports.effects as effect_port
-import statecraft.ports.workspace as workspace_port
-import statecraft.testing as testing
-from statecraft.kernel.store import Tables
-from statecraft.runtime.config import RUNTIME_KEYS, SECTIONS
-from statecraft.server import server_app
-from statecraft.server.openapi import PATHS, document
-from statecraft.testing import memory_runtime
+import entelia
+import entelia.ports.effects as effect_port
+import entelia.ports.workspace as workspace_port
+import entelia.testing as testing
+from entelia.kernel.store import Tables
+from entelia.runtime.config import RUNTIME_KEYS, SECTIONS
+from entelia.server import server_app
+from entelia.server.openapi import PATHS, document
+from entelia.testing import memory_runtime
 
 CORE = [
     "Agent",
@@ -108,18 +108,18 @@ def test_every_route_is_documented_and_nothing_else() -> None:
         (path, method)
         for path, ops in PATHS.items()
         for method, op in ops.items()
-        if op["x-statecraft-scope"] == "admin"
+        if op["x-entelia-scope"] == "admin"
     }
     assert admin == ADMIN
 
 
 def test_the_public_names_are_the_stable_ones() -> None:
-    assert statecraft.__all__ == CORE
+    assert entelia.__all__ == CORE
     assert effect_port.__all__ == EFFECT_PORT
     assert workspace_port.__all__ == WORKSPACE_PORT
     assert testing.__all__ == TESTING
     for module, names in (
-        (statecraft, CORE),
+        (entelia, CORE),
         (effect_port, EFFECT_PORT),
         (workspace_port, WORKSPACE_PORT),
         (testing, TESTING),

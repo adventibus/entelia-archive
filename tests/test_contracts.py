@@ -9,9 +9,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from statecraft.runtime.runtime import Runtime
-from statecraft.sdk.agent import Agent, Done, state
-from statecraft.testing import permissive_runtime
+from entelia.runtime.runtime import Runtime
+from entelia.sdk.agent import Agent, Done, state
+from entelia.testing import permissive_runtime
 
 
 class Contracts:

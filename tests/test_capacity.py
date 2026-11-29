@@ -16,8 +16,8 @@ import threading
 import time
 from typing import ClassVar
 
-from statecraft import Agent, Done, EffectError, Spawn, Wait, state, tool
-from statecraft.testing import memory_runtime
+from entelia import Agent, Done, EffectError, Spawn, Wait, state, tool
+from entelia.testing import memory_runtime
 
 LIVE = {"now": 0, "peak": 0, "runs": 0}
 LOCK = threading.Lock()

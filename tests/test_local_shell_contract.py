@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from statecraft.testing.effect_contract import *  # noqa: F403
-from statecraft.testing.effect_contract import EffectHarness
-from statecraft.testing.local_shell import LocalShell
+from entelia.testing.effect_contract import *  # noqa: F403
+from entelia.testing.effect_contract import EffectHarness
+from entelia.testing.local_shell import LocalShell
 
 
 @pytest.fixture

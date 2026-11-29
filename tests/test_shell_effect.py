@@ -18,11 +18,11 @@ import os
 from pathlib import Path
 from typing import ClassVar
 
-from statecraft import Agent, Done, EffectDefinition, EffectError, EffectPolicy, state
-from statecraft.providers.stores import SqliteStore
-from statecraft.providers.workspaces import LocalWorkspace
-from statecraft.runtime.runtime import Runtime
-from statecraft.testing.local_shell import LocalShell
+from entelia import Agent, Done, EffectDefinition, EffectError, EffectPolicy, state
+from entelia.providers.stores import SqliteStore
+from entelia.providers.workspaces import LocalWorkspace
+from entelia.runtime.runtime import Runtime
+from entelia.testing.local_shell import LocalShell
 
 
 class Runs(Agent):

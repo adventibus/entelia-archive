@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 
-from statecraft import tool
+from entelia import tool
 
 
 @tool(name="search.web", policy="read_only", timeout=10)

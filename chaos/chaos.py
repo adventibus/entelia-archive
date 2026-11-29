@@ -1,4 +1,4 @@
-"""Chaos and stress test for the statecraft kernel: independent executor processes on one SQLite
+"""Chaos and stress test for the entelia kernel: independent executor processes on one SQLite
 store, with random SIGKILLs, restarts, pauses past the lease (stale executors), STOP/CONT, USR
 messages, answers and TERM; then the faults stop and every invariant is checked.
 
@@ -46,7 +46,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from statecraft import (
+from entelia import (
     Agent,
     Done,
     EffectDefinition,
@@ -57,11 +57,11 @@ from statecraft import (
     state,
     tool,
 )
-from statecraft.kernel.store import Ended, Unavailable
-from statecraft.kernel.transitions import InvalidAnswer
-from statecraft.providers.stores import SqliteStore
-from statecraft.providers.workspaces import LocalWorkspace
-from statecraft.testing.local_shell import LocalShell
+from entelia.kernel.store import Ended, Unavailable
+from entelia.kernel.transitions import InvalidAnswer
+from entelia.providers.stores import SqliteStore
+from entelia.providers.workspaces import LocalWorkspace
+from entelia.testing.local_shell import LocalShell
 
 LEASE_TTL = 1.5
 #: message-heavy runs: leaves live longer (more steps, each followed by a short sleep)
@@ -194,10 +194,10 @@ def register(runtime: Runtime, folder: Path) -> Runtime:
 def make_store(folder: Path) -> Any:
     """SQLite in the run's folder, or PostgreSQL (`--pg DSN`): a schema per run, shared by the
     driver and every worker process."""
-    dsn = os.environ.get("STATECRAFT_CHAOS_PG")
+    dsn = os.environ.get("ENTELIA_CHAOS_PG")
     if not dsn:
         return SqliteStore(folder / "state.db")
-    from statecraft_postgres import PostgresStore
+    from entelia_postgres import PostgresStore
 
     schema = "chaos_" + "".join(c if c.isalnum() else "_" for c in folder.resolve().name)
     return PostgresStore(dsn, schema=schema.lower())
@@ -656,7 +656,7 @@ def main() -> None:
     global LONG
     LONG = args.messages
     if args.pg:
-        os.environ["STATECRAFT_CHAOS_PG"] = args.pg  # the workers inherit it
+        os.environ["ENTELIA_CHAOS_PG"] = args.pg  # the workers inherit it
         Path(args.out).mkdir(parents=True, exist_ok=True)
         make_store(Path(args.out)).drop()  # a fresh schema for this run
     report = asyncio.run(Driver(args).run())

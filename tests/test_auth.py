@@ -9,7 +9,7 @@ What must hold
     other run, must name its new root, and cannot attach to or inherit from a run it does not own;
   * every change over HTTP is an `audit` event in the run's durable log naming the principal; an
     answer is recorded as given by the principal, whatever the body claims;
-  * `statecraft token add|list|revoke` manages the book; `serve` on a non-loopback address starts
+  * `entelia token add|list|revoke` manages the book; `serve` on a non-loopback address starts
     with a token book alone;
   * the console takes the same tokens (its cookie) and shows a restricted principal its runs only.
 """
@@ -22,12 +22,12 @@ import httpx
 import pytest
 from starlette.testclient import TestClient
 
-from statecraft import Agent, Done, Wait, state
-from statecraft.cli.main import main as cli
-from statecraft.server import server_app
-from statecraft.server.guard import require_token
-from statecraft.server.tokens import TokenBook
-from statecraft.testing import memory_runtime
+from entelia import Agent, Done, Wait, state
+from entelia.cli.main import main as cli
+from entelia.server import server_app
+from entelia.server.guard import require_token
+from entelia.server.tokens import TokenBook
+from entelia.testing import memory_runtime
 
 
 class Holder(Agent):
@@ -201,7 +201,7 @@ def test_the_cli_manages_the_book_and_serve_accepts_it(tmp_path, capsys) -> None
 
 
 async def test_the_console_signs_in_a_principal(book) -> None:
-    from statecraft_console.app import console_app
+    from entelia_console.app import console_app
 
     made, secrets = book
     async with runtime() as rt:
@@ -265,7 +265,7 @@ async def test_review_regressions_for_tokens_and_runs(tmp_path) -> None:
 
 
 def test_the_console_cookie_is_only_a_proven_token(tmp_path) -> None:
-    from statecraft_console.app import console_app
+    from entelia_console.app import console_app
 
     book = TokenBook(tmp_path / "t.json")
     ops = book.add("ops", scopes=["admin"])

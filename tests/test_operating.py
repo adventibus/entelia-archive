@@ -24,12 +24,12 @@ import logging
 
 import httpx
 
-from statecraft import Agent, Done, Wait, state
-from statecraft.cli.main import main as cli
-from statecraft.server import server_app
-from statecraft.server.tokens import TokenBook
-from statecraft.testing import memory_runtime
-from statecraft.testing.tools import add
+from entelia import Agent, Done, Wait, state
+from entelia.cli.main import main as cli
+from entelia.server import server_app
+from entelia.server.tokens import TokenBook
+from entelia.testing import memory_runtime
+from entelia.testing.tools import add
 
 
 class Counter(Agent):
@@ -146,18 +146,18 @@ async def test_steps_and_calls_are_traced() -> None:
     async with runtime(tracer=tracer) as rt:
         await rt.spawn("breaks", root_id="t")
         await rt.run("t", timeout=5)
-    step = next(s for s in tracer.spans if s.name == "statecraft.step")
-    call = next(s for s in tracer.spans if s.name == "statecraft.effect")
+    step = next(s for s in tracer.spans if s.name == "entelia.step")
+    call = next(s for s in tracer.spans if s.name == "entelia.effect")
     assert call.parent is step
-    assert step.attributes["statecraft.agent"] == "t"
-    assert step.attributes["statecraft.outcome"] == "fault" and step.status is not None
-    assert call.attributes["statecraft.effect"] == "math.add"
-    assert call.attributes["statecraft.ok"] is True
+    assert step.attributes["entelia.agent"] == "t"
+    assert step.attributes["entelia.outcome"] == "fault" and step.status is not None
+    assert call.attributes["entelia.effect"] == "math.add"
+    assert call.attributes["entelia.ok"] is True
     assert not any(str(v) == "5" for v in call.attributes.values())  # no result
 
 
 async def test_log_records_carry_the_agent_and_root(caplog) -> None:
-    caplog.set_level(logging.INFO, logger="statecraft.executor")
+    caplog.set_level(logging.INFO, logger="entelia.executor")
     async with runtime() as rt:
         await rt.spawn("holder", root_id="lg")
         await rt.run("lg", timeout=5)
@@ -196,14 +196,14 @@ async def test_operator_routes_over_http(tmp_path) -> None:
             assert (await c.post("/maintenance", json={"on": True})).status_code == 403
         async with client(ops) as c:
             text = (await c.get("/metrics")).text
-            assert 'statecraft_agents{view="suspended"} 2' in text
+            assert 'entelia_agents{view="suspended"} 2' in text
             assert (await c.post("/maintenance", json={"on": True})).json() == {"on": True}
             assert (await c.post("/maintenance", json={"on": "yes"})).status_code == 400
         assert await rt.maintenance() is True
 
 
 def test_the_cli_operates_a_store(tmp_path, capsys) -> None:
-    config = tmp_path / "statecraft.yaml"
+    config = tmp_path / "entelia.yaml"
     config.write_text(
         f"store: {{provider: sqlite, path: '{tmp_path}/state.db'}}\n"
         f"workspace: {{provider: local, root: '{tmp_path}/ws'}}\n"
@@ -220,8 +220,8 @@ def test_the_cli_operates_a_store(tmp_path, capsys) -> None:
     assert run("maintenance", "off") == {"maintenance": False}
     assert run("faults") == []
     assert run("metrics")["runs"] == 0
-    from statecraft.kernel.process import Record
-    from statecraft.providers.stores import SqliteStore
+    from entelia.kernel.process import Record
+    from entelia.providers.stores import SqliteStore
 
     async def journal() -> None:
         store = SqliteStore(tmp_path / "state.db")

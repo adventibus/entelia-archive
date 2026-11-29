@@ -19,16 +19,16 @@ from pathlib import Path
 
 import pytest
 
-from statecraft import Agent, Done, Spawn, Wait, state
-from statecraft.providers.workspaces import (
+from entelia import Agent, Done, Spawn, Wait, state
+from entelia.providers.workspaces import (
     Escape,
     LocalFiles,
     LocalWorkspace,
     MemoryFiles,
     ScopedFiles,
 )
-from statecraft.runtime.workspace import NotAllowed
-from statecraft.testing import memory_runtime
+from entelia.runtime.workspace import NotAllowed
+from entelia.testing import memory_runtime
 
 
 @pytest.fixture

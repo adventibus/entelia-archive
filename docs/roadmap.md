@@ -1,10 +1,10 @@
-# Statecraft roadmap: from P0.6 to 1.0
+# Entelia roadmap: from P0.6 to 1.0
 
 Status: approved with amendments (applied below). In progress on branch `p1`: B1 done;
 A1 done (identity, journal, indeterminate, scope, capabilities, provider view, local shell,
 contract kits, native edits); A2 done; A3 done on `p1-a3` (internal links beneath their area,
 mount plan, mountable and workspace_requires, host-path rule, folder fsync, W9, W10); A4 done
-(`packages/statecraft-opensandbox`: the effect contract kit passes on the fake backend and on a
+(`packages/entelia-opensandbox`: the effect contract kit passes on the fake backend and on a
 real OpenSandbox 1.2.1 server, in both cancel modes; the A4 hardening rows are configuration of
 the OpenSandbox deployment, documented in the package README, not yet automated); A5 done
 (`examples/shared_coding`, the chaos harness in `chaos/` with a shell effect, a real-model run
@@ -12,9 +12,9 @@ through the sandbox shell). Track A is done except the optional A6. B2 done (MCP
 partly: a connection closed with a request out stays `transient`, the client cannot prove it
 unsent). B3 done (A4, A6, A7, A8, A11, A12, A13, V8, R7, R8, compaction quality, T8, T9, T10,
 T14; R11 moves with E1; T13 partly: the `run()` races behind the flaky tests are fixed).
-C1 done (store format 2 recorded; 0.2 stores refused until `statecraft store migrate`; newer
+C1 done (store format 2 recorded; 0.2 stores refused until `entelia store migrate`; newer
 formats refused; `store check`; tested from the 0.2 schema). D1 done (named tokens hashed at
-rest in a token book, `statecraft token add|list|revoke`; scopes read, control, admin; per-run
+rest in a token book, `entelia token add|list|revoke`; scopes read, control, admin; per-run
 prefixes filter lists and refuse other runs; HTTP changes audited in the run's event log; admin
 routes to list an agent's calls and settle one of unknown outcome; the console signs in with the
 same tokens; `--token` stays as the operator's single secret). C2 done (history checkpoints
@@ -33,20 +33,20 @@ E1 done (an `attempt` event with why and the calls of every attempt that did not
 CHLD as an event to the parent; a fault that replaces an unstorable outcome keeps its calls).
 E3 done (tree limits counted again in the commit's transaction with pending spawns; per-tree
 budgets: reserve before a metered send, settle with reported use, refuse unsent over budget,
-dead attempts' holds spent; statecraft-agentic holds `tokens` and `usd`; checked with
+dead attempts' holds spent; entelia-agentic holds `tokens` and `usd`; checked with
 gpt-oss-20b through OpenRouter: cost reported and counted). C3 done
-(`packages/statecraft-postgres`: SERIALIZABLE writes retried on conflicts, snapshot reads; the
+(`packages/entelia-postgres`: SERIALIZABLE writes retried on conflicts, snapshot reads; the
 store contract suite unchanged, 21/21; four processes racing for one lease; chaos with 4 and 6
 worker processes over TCP against one database, 6 seeds incl. message-heavy, all invariants;
-store kinds come from packages through `statecraft.stores`; separate hosts not tested, and no
-LISTEN/NOTIFY: executors poll). F1 done (`packages/statecraft-coding`: project discovery with
+store kinds come from packages through `entelia.stores`; separate hosts not tested, and no
+LISTEN/NOTIFY: executors poll). F1 done (`packages/entelia-coding`: project discovery with
 AGENTS.md, list/read/write/edit tools safe to repeat, the shell through the granted effect,
 output shaping, sessions and a terminal session; a real-model run fixed a bug and checked it;
 an empty text answer is now asked for again in the agentic loop). R1 done (the HTTP API as an
 OpenAPI 3.1 document at `/openapi.json`, every served route in it; the stable names, ports,
 store contract and configuration listed in `tests/test_public_api.py`; deprecation policy, store
-formats and a compatibility matrix in `docs/stability.md`; packages in lockstep at 0.3.0, each
-requiring statecraft 0.3; `scripts/check_wheels.sh` installs each extension alone from its wheel;
+formats and a compatibility matrix in `docs/stability.md`; packages in lockstep (now 0.0.x), each
+requiring the same entelia line; `scripts/check_wheels.sh` installs each extension alone from its wheel;
 `docs/guarantees.md` and `docs/providers.md`; `mkdocs.yml` for a site, not built here).
 R2 gate passed on the branch: three independent reviews of B2 to F1 (23 findings, all fixed with
 regression tests, three limits recorded in the finding map); mutants 62/62 caught
@@ -55,9 +55,9 @@ added); chaos at HEAD: the 11 original seeds on SQLite with the shell effect (se
 stopped the harness itself: its driver waited on a lock held by a worker it had paused; the
 driver now moves on, and 31, 34, 35 pass), 3 seeds on PostgreSQL with 4 to 6 workers; the §17
 acceptance samples, item 23 included, pass from a clean environment with only the built wheels
-installed. Released by pushing `main` to GitHub (kimGreg/statecraft); by the owner's decision the
-packages are not published to PyPI (the name `statecraft` there belongs to another project):
-install from the repository or from wheels built with `scripts/check_wheels.sh`. Not in 1.0: D2
+installed. Released as GitHub releases of kimGreg/entelia (the project was renamed from statecraft and
+restarted at 0.0.1): development versions 0.0.x are GitHub releases only; 0.1.x and later are
+also published to PyPI (the PyPI names hold a 0.0.0 placeholder until then). Not in 1.0: D2
 (isolated workers), C4, A6, E2, F2 (command-agentic stays pinned at `2e56619`).
 Baseline `main` at `84830e5` (P0.6 remediation merged, P0.7 gate passed).
 This plan follows the revised architecture: the kernel stays minimal, sandboxes and volumes are
@@ -65,7 +65,7 @@ provider concerns, and every new guarantee is a generic effect or workspace cont
 
 ## 0. What "complete" means
 
-Statecraft 1.0 is a durable execution runtime that a team can deploy for its own agents:
+Entelia 1.0 is a durable execution runtime that a team can deploy for its own agents:
 
 1. **Correct.** The kernel's invariants hold under chaos on every supported store, including
    several hosts on one database. Every audit finding is fixed or explicitly out of scope.
@@ -79,8 +79,8 @@ Statecraft 1.0 is a durable execution runtime that a team can deploy for its own
    recovery tooling, documented upgrade path.
 5. **Extensible.** Providers and extensions plug in through public contracts; the core installs
    and runs alone; contract test kits let third parties verify their providers.
-6. **Released.** Frozen public API with semantic versions, packages published as a GitHub release
-   (not PyPI: the owner's decision; v0.3.0 at github.com/kimGreg/statecraft/releases), documentation,
+6. **Released.** Frozen public API with semantic versions, packages published as GitHub releases
+   (0.0.x, github.com/kimGreg/entelia/releases) and on PyPI from 0.1.x, documentation,
    and the acceptance checklist (architecture §17) passing, including item 23 (an unrelated
    package builds and recovers a job).
 
@@ -192,7 +192,7 @@ contract (payments, remote jobs and database changes need it as much as shells).
 
 | # | Work |
 |---|---|
-| A1.14 | `statecraft.testing.contracts`: public, versioned conformance suites. **Baseline** (every effect provider): classification, `sent` honesty, timeouts, cancellation of the awaiting call, schema. **Optional capabilities**, each declared by the provider and tested only when declared: `deduplicated` (identity, digest conflict, reattach), `reconcile` (A1.7), `remote_work` (A1.9), `shared_capacity` (A1.10), `mounts` (A3). The same layout for workspace providers (baseline files; optional `mountable`, `internal_links`) and stores |
+| A1.14 | `entelia.testing.contracts`: public, versioned conformance suites. **Baseline** (every effect provider): classification, `sent` honesty, timeouts, cancellation of the awaiting call, schema. **Optional capabilities**, each declared by the provider and tested only when declared: `deduplicated` (identity, digest conflict, reattach), `reconcile` (A1.7), `remote_work` (A1.9), `shared_capacity` (A1.10), `mounts` (A3). The same layout for workspace providers (baseline files; optional `mountable`, `internal_links`) and stores |
 | A1.15 | A fake shell provider with durable receipts (file-backed, outside the workspace) that declares every optional capability and passes the kit; used by all later tests |
 | A1.16 | Boundary moves: `kernel/files.py` to the runtime's workspace port; `classify_status` and the context-overflow phrases to the agentic package; layer test: nothing in `runtime/` except `config.py` and `Runtime.local` constructs a concrete provider; the kernel test keeps it free of models, prompts, tool semantics, MCP, sandboxes, volumes, mounts and infrastructure technologies |
 
@@ -224,7 +224,7 @@ Outcome: a decision record naming the reference backend (OpenSandbox, or another
 E2B or a Kubernetes agent sandbox for the same contract), and the A1 interface changes the
 evidence requires.
 
-**Result (done).** Decision record and evidence: `statecraft-spikes/a2-opensandbox/REPORT.md`
+**Result (done).** Decision record and evidence: `entelia-spikes/a2-opensandbox/REPORT.md`
 (outside the repo; OpenSandbox server 1.2.1, `execd` 1.1.0). OpenSandbox is the reference
 backend for A4, with provider-side receipts; not a security boundary until the A4 hardening
 below is in place. Findings that shaped A1: no server-side dedup (receipts are the provider's);
@@ -249,7 +249,7 @@ Gate: native read and shell `cat` agree; ro attachment refuses shell writes; an 
 planted by the shell is refused natively; an internal link within scope works on Linux and is
 refused where `RESOLVE_BENEATH` is unavailable; containment tests stay green.
 
-### A4. `statecraft-opensandbox` package — L (after A3; independent of B2)
+### A4. `entelia-opensandbox` package — L (after A3; independent of B2)
 
 Plugin and effect provider for `sh.exec` (later `sh.spawn`/`sh.poll` for long jobs), declaring
 the A1 optional capabilities the backend supports (A2 evidence).
@@ -343,7 +343,7 @@ compare execution counts, not sets), T13 (remove wall-clock and global-state fla
 
 ### C1. Store format version and migrations — M (release gate)
 
-A `schema_version` in every store; `statecraft store migrate` and `store check`; refusing to open
+A `schema_version` in every store; `entelia store migrate` and `store check`; refusing to open
 a newer format; migrations tested from every released format with stored fixtures; record and
 history format documented as a contract.
 
@@ -362,7 +362,7 @@ same create-only rules); a dry-run report first.
 
 ### C3. PostgreSQL store — L
 
-`statecraft-postgres` package: the same transaction semantics (`SELECT ... FOR UPDATE` or
+`entelia-postgres` package: the same transaction semantics (`SELECT ... FOR UPDATE` or
 serializable), leases and fencing in the commit transaction, `LISTEN/NOTIFY` for `changes()`
 as an optimization only. Must pass the store contract suite unchanged, the multi-process tests,
 and the chaos harness with executors on several hosts against one database (design §13 items
@@ -441,7 +441,7 @@ Post-1.0: E2 (setting an agent back), hot reload of definitions, namespaces and 
 
 ## Track F: applications and integration
 
-### F1. `statecraft-coding` — M
+### F1. `entelia-coding` — M
 
 A coding agent on the agentic harness: prompts, project discovery, `AGENTS.md` loading, tool
 descriptions and output shaping for `sh`/`read`/`write`/`edit`/`ls`, a CLI session. No shell
@@ -449,7 +449,7 @@ process management of its own (that is A4).
 
 ### F2. command-agentic compatibility — M (separate track)
 
-Run command-agentic's suite against current statecraft `main`; adapt to P0.6 changes (strict
+Run command-agentic's suite against current entelia `main`; adapt to P0.6 changes (strict
 configuration, attach grants, agentic grants for skill agent and patterns, deduplicated tools,
 token for non-loopback serving); unpin only when green. Not a prerequisite for Track A.
 
@@ -459,7 +459,7 @@ token for non-loopback serving); unpin only when green. Not a prerequisite for T
 
 ### R1. API freeze and packaging — M
 
-Public API list (`statecraft.__all__`, SDK, provider protocols, configuration schema, HTTP API
+Public API list (`entelia.__all__`, SDK, provider protocols, configuration schema, HTTP API
 with an OpenAPI document) marked stable; deprecation policy; versions for core and each
 package with a compatibility matrix; wheels for every package; installation test of each
 extension alone; documentation site from `docs/` with a getting-started, the guarantees table

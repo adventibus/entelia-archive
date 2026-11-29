@@ -1,4 +1,4 @@
-# statecraft design: a durable state machine executor for agents
+# entelia design: a durable state machine executor for agents
 
 > Agents are checkpointed state machines; models are optional reasoning components.
 
@@ -9,7 +9,7 @@ into it: [architecture.md](architecture.md).
 
 ## 0. Goals
 
-statecraft runs **semi-agentic** systems: fixed procedures (code) and model-driven agents
+entelia runs **semi-agentic** systems: fixed procedures (code) and model-driven agents
 working together, for hours or days, with people answering questions on the way. So:
 
 1. **Recovery from anywhere.** A worker, a machine or a deploy may die at any time; an agent may
@@ -154,7 +154,7 @@ executor holds a lease (owner, epoch e) on the agent at step s
 A leaf agent that measures with a tool, asks a decision agent, and checks its answer:
 
 ```python
-from statecraft import Agent, Spawn, Wait, Done, state
+from entelia import Agent, Spawn, Wait, Done, state
 
 
 class ClaimCheck(Agent):
@@ -623,7 +623,7 @@ it. A web deployment is a small HTTP gateway (control calls, events out) and exe
 The code is laid out in layers (see [architecture.md](architecture.md)):
 
 ```
-statecraft/
+entelia/
   kernel/      process.py transitions.py store.py executor.py effects.py files.py
   sdk/         agent.py (Agent, @state, Spawn, Wait, Done) context.py effect.py contracts.py
   providers/   stores/ (memory, sqlite), workspaces.py, python_effects.py
@@ -633,7 +633,7 @@ statecraft/
 
 `kernel/transitions.py` and `kernel/process.py` hold the pure rules; `kernel/executor.py` runs
 steps; `kernel/store.py` defines the contract. The model loop (`AgenticAgent`) is the
-`statecraft-agentic` extension.
+`entelia-agentic` extension.
 
 ## 11. Workspace layout (logical)
 

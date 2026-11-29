@@ -8,7 +8,7 @@ whole in its sandbox. Each worker owns one folder: it writes its module with a r
 
 from __future__ import annotations
 
-from statecraft import Agent, Done, Spawn, Wait, state
+from entelia import Agent, Done, Spawn, Wait, state
 
 MODULES = {
     "mathx": "def double(n):\n    return 2 * n\n",

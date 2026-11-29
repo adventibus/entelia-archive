@@ -24,12 +24,12 @@ from typing import Any, ClassVar
 
 import pytest
 
-from statecraft import Agent, Done, EffectDefinition, EffectError, EffectPolicy, state
-from statecraft.providers.stores import SqliteStore
-from statecraft.providers.workspaces import LocalWorkspace
-from statecraft.runtime.runtime import Runtime
-from statecraft.testing import memory_runtime
-from statecraft.testing.local_shell import LocalShell
+from entelia import Agent, Done, EffectDefinition, EffectError, EffectPolicy, state
+from entelia.providers.stores import SqliteStore
+from entelia.providers.workspaces import LocalWorkspace
+from entelia.runtime.runtime import Runtime
+from entelia.testing import memory_runtime
+from entelia.testing.local_shell import LocalShell
 
 
 def shell_runtime(tmp: Path, shell: LocalShell, agent: type, *, timeout: float = 60) -> Runtime:

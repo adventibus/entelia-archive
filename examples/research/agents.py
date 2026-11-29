@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import time
 
-from statecraft import Agent, ChildFailed, Done, Spawn, Wait, state
+from entelia import Agent, ChildFailed, Done, Spawn, Wait, state
 
 
 class Research(Agent):

@@ -1,6 +1,6 @@
 # Guarantees
 
-What statecraft promises, and what it does not. Every row is held by a test named beside it.
+What entelia promises, and what it does not. Every row is held by a test named beside it.
 
 ## Exactly once: logical commits
 
@@ -27,9 +27,9 @@ effect's policy, declared and enforced by the effect manager:
 | `non_repeatable` | refused: such a tool cannot be called from a state at all (a state may run again); give it a key and a `deduplicated` provider, or call it outside | n/a |
 
 `indeterminate` blocks the agent's further effects and its normal commit, survives restarts, and
-is cleared only by the provider's reconciliation or by an operator (`statecraft resolve KEY
+is cleared only by the provider's reconciliation or by an operator (`entelia resolve KEY
 completed|failed|replay`; a replay allows exactly one new send). A new call identity is never a
-way around it. Statecraft does **not** promise that an arbitrary external system sees a request
+way around it. Entelia does **not** promise that an arbitrary external system sees a request
 once: only that supported side-effecting providers either prevent an unsafe second send or report
 `indeterminate`.
 
@@ -37,7 +37,7 @@ once: only that supported side-effecting providers either prevent an unsafe seco
 
 - Isolation of agent code: `ctx` enforces an agent's contract; it is not a sandbox. Untrusted
   agent code needs isolated workers (roadmap D2, not in 1.0).
-- Isolation of shell commands: `LocalShell` (testing) has none; `statecraft-opensandbox` runs them
+- Isolation of shell commands: `LocalShell` (testing) has none; `entelia-opensandbox` runs them
   in sandboxes whose hardening is the deployment's (its README).
 - Wall-clock deadlines beyond the lease: a lease bounds how long a step may run uncommitted, not
   how long an external call takes to have an effect.

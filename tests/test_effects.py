@@ -15,10 +15,10 @@ from __future__ import annotations
 
 import pytest
 
-from statecraft import Agent, Done, EffectError, state, tool
-from statecraft.kernel.effects import EffectPolicy, may_retry
-from statecraft.sdk.effect import EffectDefinition
-from statecraft.testing import FunctionProvider, memory_runtime
+from entelia import Agent, Done, EffectError, state, tool
+from entelia.kernel.effects import EffectPolicy, may_retry
+from entelia.sdk.effect import EffectDefinition
+from entelia.testing import FunctionProvider, memory_runtime
 
 
 class Caller(Agent):
@@ -151,7 +151,7 @@ async def mul(a: float, b: float = 2.0) -> float:
 
 
 def test_tool_takes_its_schemas_from_the_signature_and_requires_a_policy() -> None:
-    definition = mul.__statecraft_effect__
+    definition = mul.__entelia_effect__
     assert definition.input_schema["required"] == ["a"]
     assert definition.input_schema["properties"]["b"]["default"] == 2.0
     assert definition.output_schema == {"type": "number"}
@@ -176,8 +176,8 @@ async def test_a_python_tool_result_breaking_its_schema_fails() -> None:
 
 
 def test_exceptions_and_http_answers_are_classified() -> None:
-    from statecraft import classify
-    from statecraft.ports.effects import classify_status
+    from entelia import classify
+    from entelia.ports.effects import classify_status
 
     class ConnectError(Exception):  # named as HTTP libraries name theirs
         pass
@@ -216,7 +216,7 @@ def test_exceptions_and_http_answers_are_classified() -> None:
 async def test_a_provably_unsent_failure_is_retried_by_the_manager() -> None:
     """`unavailable` with sent=False is tried again, even for a tool that may not repeat a sent
     request: it never left."""
-    from statecraft import EffectDefinition, EffectError
+    from entelia import EffectDefinition, EffectError
 
     class Flaky:
         def __init__(self) -> None:

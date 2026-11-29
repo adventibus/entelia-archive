@@ -1,10 +1,10 @@
-"""Layers point one way, and statecraft knows no extension (architecture §3).
+"""Layers point one way, and entelia knows no extension (architecture §3).
 
 What must hold
   * kernel imports only kernel; sdk imports kernel and sdk; providers import kernel, sdk and
     providers; runtime adds itself; server, client, cli and testing may use all of them;
-  * nothing in statecraft imports an extension (statecraft_agentic, statecraft_mcp,
-    statecraft_console) or names a model;
+  * nothing in entelia imports an extension (entelia_agentic, entelia_mcp,
+    entelia_console) or names a model;
   * the kernel and the sdk use only the standard library and pydantic;
   * every third-party import is a declared dependency (required or an extra).
 """
@@ -18,7 +18,7 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = ROOT / "statecraft"
+PACKAGE = ROOT / "entelia"
 ALLOWED = {
     "kernel": {"kernel"},
     "ports": {"kernel", "ports"},
@@ -32,10 +32,10 @@ ALLOWED = {
 }
 LEAN: dict[str, set[str]] = {"kernel": set(), "ports": set(), "sdk": {"pydantic"}}
 EXTENSIONS = {
-    "statecraft_agentic",
-    "statecraft_mcp",
-    "statecraft_console",
-    "statecraft_opensandbox",
+    "entelia_agentic",
+    "entelia_mcp",
+    "entelia_console",
+    "entelia_opensandbox",
 }
 IMPORT_NAMES = {"pyyaml": "yaml", "opentelemetry-api": "opentelemetry"}
 
@@ -50,7 +50,7 @@ def modules() -> list[tuple[str, Path]]:
 
 def imports(path: Path) -> list[tuple[str, int, str]]:
     """(top package, level, absolute module) of every import, the lazy ones too."""
-    package = ["statecraft", *path.relative_to(PACKAGE).parts[:-1]]
+    package = ["entelia", *path.relative_to(PACKAGE).parts[:-1]]
     found = []
     for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
         if isinstance(node, ast.Import):
@@ -62,13 +62,13 @@ def imports(path: Path) -> list[tuple[str, int, str]]:
                 continue
             base = package[: len(package) - (node.level - 1)]
             target = ".".join([*base, *([module] if module else [])])
-            found.append(("statecraft", node.level, target))
+            found.append(("entelia", node.level, target))
     return found
 
 
 def layer_of(module: str) -> str:
     parts = module.split(".")
-    return parts[1] if len(parts) > 1 and parts[0] == "statecraft" else ""
+    return parts[1] if len(parts) > 1 and parts[0] == "entelia" else ""
 
 
 def test_layers_point_one_way() -> None:
@@ -77,7 +77,7 @@ def test_layers_point_one_way() -> None:
         if not layer:
             continue
         for top, _level, module in imports(path):
-            if top == "statecraft":
+            if top == "entelia":
                 target = layer_of(module)
                 if target and target not in ALLOWED[layer]:
                     wrong.append(f"{path.relative_to(ROOT)}: {layer} imports {module}")
@@ -108,7 +108,7 @@ def test_the_kernel_and_sdk_stay_lean() -> None:
         if layer not in LEAN:
             continue
         for top, _l, module in imports(path):
-            if top not in stdlib and top != "statecraft" and top not in LEAN[layer]:
+            if top not in stdlib and top != "entelia" and top not in LEAN[layer]:
                 wrong.append(f"{path.relative_to(ROOT)}: {module}")
     assert wrong == []
 
@@ -128,7 +128,7 @@ def test_third_party_imports_are_declared() -> None:
         top
         for _layer, path in modules()
         for top, _l, _m in imports(path)
-        if top and top not in stdlib and top != "statecraft"
+        if top and top not in stdlib and top != "entelia"
     }
     assert sorted(found - declared()) == []
 

@@ -9,19 +9,19 @@ What must hold
   * an agent whose step is running is skipped, never swept; a dry run removes nothing;
   * forgetting an ended run with `files` removes its store rows and its workspace; a run still at
     work or still read by another is refused and keeps its files;
-  * `statecraft store collect|compact|forget` are dry unless `--apply`.
+  * `entelia store collect|compact|forget` are dry unless `--apply`.
 """
 
 from __future__ import annotations
 
 import pytest
 
-from statecraft import Agent, Done, Wait, state
-from statecraft.cli.main import main as cli
-from statecraft.kernel.store import Busy
-from statecraft.providers.workspaces import LocalWorkspace
-from statecraft.runtime.upkeep import OWNER
-from statecraft.testing import memory_runtime
+from entelia import Agent, Done, Wait, state
+from entelia.cli.main import main as cli
+from entelia.kernel.store import Busy
+from entelia.providers.workspaces import LocalWorkspace
+from entelia.runtime.upkeep import OWNER
+from entelia.testing import memory_runtime
 
 
 class Writer(Agent):
@@ -101,7 +101,7 @@ async def test_a_running_agent_is_skipped() -> None:
         await rt.store.release("r", lease)
         assert (await rt.collect(dry_run=False, grace=0))["objects"] == [orphan]
         assert await rt.store.lease("r") is None  # collection let go of its lease
-        assert OWNER == "statecraft-upkeep"
+        assert OWNER == "entelia-upkeep"
 
 
 async def test_forget_removes_an_ended_run_and_its_files(tmp_path) -> None:
@@ -140,7 +140,7 @@ async def test_a_fork_keeps_what_it_reads(tmp_path) -> None:
 
 
 def test_the_cli_upkeep_is_dry_unless_applied(tmp_path, capsys) -> None:
-    config = tmp_path / "statecraft.yaml"
+    config = tmp_path / "entelia.yaml"
     config.write_text(
         f"store: {{provider: sqlite, path: '{tmp_path}/state.db'}}\n"
         f"workspace: {{provider: local, root: '{tmp_path}/ws'}}\n"

@@ -17,12 +17,12 @@ import os
 
 import pytest
 
-from statecraft import Agent, Done, EffectPolicy, Wait, state
-from statecraft.providers.stores import SqliteStore
-from statecraft.providers.workspaces import LocalWorkspace
-from statecraft.runtime.runtime import NotStarted, Runtime
-from statecraft.sdk.effect import EffectDefinition
-from statecraft.testing import FunctionProvider
+from entelia import Agent, Done, EffectPolicy, Wait, state
+from entelia.providers.stores import SqliteStore
+from entelia.providers.workspaces import LocalWorkspace
+from entelia.runtime.runtime import NotStarted, Runtime
+from entelia.sdk.effect import EffectDefinition
+from entelia.testing import FunctionProvider
 
 
 class Asker(Agent):
@@ -95,7 +95,7 @@ async def test_changed_code_suspends_the_instance(tmp_path) -> None:
     module = tmp_path / "changed_agent.py"
     module.write_text(
         textwrap.dedent("""
-        from statecraft import Agent, Done, state
+        from entelia import Agent, Done, state
 
         class Asker(Agent):
             start = "first"
@@ -183,19 +183,19 @@ async def test_spawning_before_start_is_refused(tmp_path) -> None:
 
 
 async def test_configuration_builds_the_runtime(tmp_path, monkeypatch) -> None:
-    monkeypatch.setenv("STATECRAFT_TEST_ROOT", str(tmp_path))
-    config = tmp_path / "statecraft.yaml"
+    monkeypatch.setenv("ENTELIA_TEST_ROOT", str(tmp_path))
+    config = tmp_path / "entelia.yaml"
     config.write_text(
-        "store: {provider: sqlite, path: '${STATECRAFT_TEST_ROOT}/state.db'}\n"
-        "workspace: {provider: local, root: '${STATECRAFT_TEST_ROOT}/ws'}\n"
+        "store: {provider: sqlite, path: '${ENTELIA_TEST_ROOT}/state.db'}\n"
+        "workspace: {provider: local, root: '${ENTELIA_TEST_ROOT}/ws'}\n"
         "runtime: {executors: 0, scan_every: 0.01}\n"
         "effect_providers:\n"
-        "  math: {provider: python, module: statecraft.testing.tools}\n"
+        "  math: {provider: python, module: entelia.testing.tools}\n"
         "agents:\n"
         "  summer: {entry: tests_support_summer:Summer, tools: [math.add]}\n"
     )
     (tmp_path / "tests_support_summer.py").write_text(
-        "from statecraft import Agent, Done, state\n"
+        "from entelia import Agent, Done, state\n"
         "class Summer(Agent):\n"
         "    start = 'go'\n"
         "    @state\n"

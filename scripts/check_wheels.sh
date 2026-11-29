@@ -8,7 +8,7 @@ OUT=${1:-$(mktemp -d)}
 mkdir -p "$OUT/wheels"
 uv build --wheel -q -o "$OUT/wheels" "$ROOT"
 for p in "$ROOT"/packages/*; do uv build --wheel -q -o "$OUT/wheels" "$p"; done
-CORE=$(ls "$OUT"/wheels/statecraft-[0-9]*.whl)
+CORE=$(ls "$OUT"/wheels/entelia-[0-9]*.whl)
 check() {  # name, import, then a line of Python to run
   env="$OUT/env-$1"
   uv venv -q --python 3.12 "$env"
@@ -21,10 +21,10 @@ check() {  # name, import, then a line of Python to run
   echo "ok $env"
 }
 W="$OUT/wheels"
-check core "import statecraft; from statecraft.testing import memory_runtime; memory_runtime()"
-check agentic "$W"/statecraft_agentic-*.whl "import statecraft_agentic as a; from statecraft.testing import memory_runtime as m; a.register(m().registrar)"
-check mcp "$W"/statecraft_mcp-*.whl "import statecraft_mcp"
-check console "$W"/statecraft_console-*.whl "import statecraft_console; from statecraft.testing import memory_runtime as m; statecraft_console.console_app(m())"
-check opensandbox "$W"/statecraft_opensandbox-*.whl "from statecraft.runtime.plugins import load; from statecraft.testing import memory_runtime as m; load('opensandbox')(m().registrar)"
-check postgres "$W"/statecraft_postgres-*.whl "from statecraft.runtime.plugins import store_factory; store_factory('postgres')"
-check coding "$W"/statecraft_agentic-*.whl "$W"/statecraft_coding-*.whl "import statecraft_coding"
+check core "import entelia; from entelia.testing import memory_runtime; memory_runtime()"
+check agentic "$W"/entelia_agentic-*.whl "import entelia_agentic as a; from entelia.testing import memory_runtime as m; a.register(m().registrar)"
+check mcp "$W"/entelia_mcp-*.whl "import entelia_mcp"
+check console "$W"/entelia_console-*.whl "import entelia_console; from entelia.testing import memory_runtime as m; entelia_console.console_app(m())"
+check opensandbox "$W"/entelia_opensandbox-*.whl "from entelia.runtime.plugins import load; from entelia.testing import memory_runtime as m; load('opensandbox')(m().registrar)"
+check postgres "$W"/entelia_postgres-*.whl "from entelia.runtime.plugins import store_factory; store_factory('postgres')"
+check coding "$W"/entelia_agentic-*.whl "$W"/entelia_coding-*.whl "import entelia_coding"

@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import pytest
 
-from statecraft.kernel.process import ChildView, Fault, Record, Transition
-from statecraft.kernel.transitions import (
+from entelia.kernel.process import ChildView, Fault, Record, Transition
+from entelia.kernel.transitions import (
     InvalidAnswer,
     InvalidTransition,
     apply_answer,

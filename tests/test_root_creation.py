@@ -16,11 +16,11 @@ import json
 
 import pytest
 
-from statecraft import Agent, Done, state
-from statecraft.providers.stores import SqliteStore
-from statecraft.providers.workspaces import LocalWorkspace
-from statecraft.runtime.runtime import Runtime
-from statecraft.testing import memory_runtime
+from entelia import Agent, Done, state
+from entelia.providers.stores import SqliteStore
+from entelia.providers.workspaces import LocalWorkspace
+from entelia.runtime.runtime import Runtime
+from entelia.testing import memory_runtime
 
 
 class Echo(Agent):

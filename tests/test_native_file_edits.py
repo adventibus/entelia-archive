@@ -13,9 +13,9 @@ from __future__ import annotations
 
 from typing import ClassVar
 
-from statecraft import Agent, Done, state
-from statecraft.runtime.workspace import FileChanged
-from statecraft.testing import memory_runtime
+from entelia import Agent, Done, state
+from entelia.runtime.workspace import FileChanged
+from entelia.testing import memory_runtime
 
 
 class Edits(Agent):

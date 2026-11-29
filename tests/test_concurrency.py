@@ -17,11 +17,11 @@ import asyncio
 import time
 from typing import ClassVar
 
-from statecraft import Agent, Done, EffectPolicy, Spawn, Wait, state
-from statecraft.kernel.process import Lease
-from statecraft.sdk.effect import EffectDefinition
-from statecraft.testing import FunctionProvider, memory_runtime
-from statecraft.testing.tools import burn, sleep
+from entelia import Agent, Done, EffectPolicy, Spawn, Wait, state
+from entelia.kernel.process import Lease
+from entelia.sdk.effect import EffectDefinition
+from entelia.testing import FunctionProvider, memory_runtime
+from entelia.testing.tools import burn, sleep
 
 
 class Sleeper(Agent):
@@ -186,7 +186,7 @@ async def test_cpu_work_in_a_process_keeps_heartbeats_and_others_moving(
     tmp_path, monkeypatch
 ) -> None:
     log = tmp_path / "burns.log"
-    monkeypatch.setenv("STATECRAFT_BURN_LOG", str(log))
+    monkeypatch.setenv("ENTELIA_BURN_LOG", str(log))
     runtime = runtime_with(executors=1, concurrency=4, scan_every=0.01, lease_ttl=0.6, beat=0.1)
     async with runtime:
         burner = await runtime.spawn("burner")
@@ -314,7 +314,7 @@ class KillsItsChild(Agent):
 async def test_a_kill_intent_reaches_a_step_on_another_executor() -> None:
     """A KILL carried out by one executor cancels the child's step on another executor of the
     same runtime at once, not at that executor's next lease renewal."""
-    from statecraft.kernel.executor import Executor
+    from entelia.kernel.executor import Executor
 
     Ticking.ticks, Ticking.started = [], asyncio.Event()
     rt = memory_runtime()

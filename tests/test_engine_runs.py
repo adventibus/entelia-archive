@@ -14,10 +14,10 @@ from typing import Any
 
 import pytest
 
-from statecraft.kernel.executor import Executor
-from statecraft.providers.stores import MemoryStore, SqliteStore
-from statecraft.sdk.agent import Agent, ChildFailed, Done, Spawn, Wait, state
-from statecraft.testing import permissive_runtime as make_runtime
+from entelia.kernel.executor import Executor
+from entelia.providers.stores import MemoryStore, SqliteStore
+from entelia.sdk.agent import Agent, ChildFailed, Done, Spawn, Wait, state
+from entelia.testing import permissive_runtime as make_runtime
 
 FLAKY: dict[str, int] = {}
 

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from statecraft.providers.workspaces import LocalWorkspace, MemoryWorkspace
-from statecraft.testing.workspace_contract import *  # noqa: F403
+from entelia.providers.workspaces import LocalWorkspace, MemoryWorkspace
+from entelia.testing.workspace_contract import *  # noqa: F403
 
 
 @pytest.fixture(params=["memory", "local"])

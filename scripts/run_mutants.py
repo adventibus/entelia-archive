@@ -37,7 +37,7 @@ def run(name: str, mutant: dict, base: Path) -> tuple[str, str, str]:
             if text.count(old) != 1:
                 return name, "STALE", f"{file}: the text to change is not there once"
             path.write_text(text.replace(old, new))
-        paths = [str(work), *(str(work / "packages" / f"statecraft-{p}") for p in PACKAGES)]
+        paths = [str(work), *(str(work / "packages" / f"entelia-{p}") for p in PACKAGES)]
         paths.append(str(work / "examples" / "notes_plugin"))
         env = {**os.environ, "PYTHONPATH": os.pathsep.join(paths), "PYTHONDONTWRITEBYTECODE": "1"}
         out = subprocess.run(
@@ -76,7 +76,7 @@ def main() -> int:
     args = parser.parse_args()
     mutants = json.loads((ROOT / "scripts" / "mutants.json").read_text())
     chosen = {n: m for n, m in mutants.items() if not args.names or n in args.names}
-    base = Path(tempfile.mkdtemp(prefix="statecraft-mutants-"))
+    base = Path(tempfile.mkdtemp(prefix="entelia-mutants-"))
     results = []
     with ThreadPoolExecutor(args.jobs) as pool:
         for name, verdict, detail in pool.map(lambda kv: run(kv[0], kv[1], base), chosen.items()):

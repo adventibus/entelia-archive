@@ -1,0 +1,20 @@
+[project]
+name = "entelia-console"
+version = "0.0.1"
+description = "The entelia console: registry, graphs, providers and live runs"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["entelia>=0.0.1,<0.1", "starlette>=0.37", "uvicorn>=0.29"]
+
+[project.scripts]
+entelia-console = "entelia_console.__main__:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["entelia_console*"]
+
+[tool.setuptools.package-data]
+"entelia_console" = ["static/*"]

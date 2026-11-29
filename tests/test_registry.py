@@ -16,10 +16,10 @@ import textwrap
 
 import pytest
 
-from statecraft import Agent, Done, Spawn, Wait, state
-from statecraft.runtime.registry import Frozen, RegistryError
-from statecraft.testing import memory_runtime
-from statecraft.testing.tools import add
+from entelia import Agent, Done, Spawn, Wait, state
+from entelia.runtime.registry import Frozen, RegistryError
+from entelia.testing import memory_runtime
+from entelia.testing.tools import add
 
 
 class Summer(Agent):
@@ -151,7 +151,7 @@ async def test_manifest_and_package_registration(tmp_path, monkeypatch) -> None:
     )
     (folder / "agent.py").write_text(
         textwrap.dedent("""
-        from statecraft import Agent, Done, state
+        from entelia import Agent, Done, state
 
         class Double(Agent):
             start = "go"
@@ -164,16 +164,14 @@ async def test_manifest_and_package_registration(tmp_path, monkeypatch) -> None:
     """)
     )
     monkeypatch.syspath_prepend(str(tmp_path / "pkg"))
-    from statecraft.runtime.runtime import Runtime
+    from entelia.runtime.runtime import Runtime
 
     runtime = Runtime.from_config(
         {
             "store": {"provider": "memory"},
             "workspace": {"provider": "memory"},
             "runtime": {"executors": 0, "scan_every": 0.01},
-            "effect_providers": {
-                "math": {"provider": "python", "module": "statecraft.testing.tools"}
-            },
+            "effect_providers": {"math": {"provider": "python", "module": "entelia.testing.tools"}},
             "packages": [{"package": "sample_agents", "prefix": "s"}],
             "agents": {
                 "twice": {
@@ -195,10 +193,10 @@ async def test_manifest_and_package_registration(tmp_path, monkeypatch) -> None:
 
 
 async def test_plugins_are_enabled_by_name_only() -> None:
-    from statecraft.runtime import plugins
-    from statecraft.testing import memory_runtime as expected
+    from entelia.runtime import plugins
+    from entelia.testing import memory_runtime as expected
 
-    assert plugins.load("statecraft.testing:memory_runtime") is expected  # module:function
+    assert plugins.load("entelia.testing:memory_runtime") is expected  # module:function
     assert isinstance(plugins.installed(), dict)  # installed plugins are listed, not run
     with pytest.raises(LookupError):
         plugins.load("not-installed")

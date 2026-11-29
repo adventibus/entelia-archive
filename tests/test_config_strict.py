@@ -19,11 +19,11 @@ import textwrap
 
 import pytest
 
-from statecraft import Runtime
-from statecraft.kernel.effects import EffectPolicy
-from statecraft.runtime.config import ConfigError, configure, duration, read
-from statecraft.sdk.effect import EffectDefinition
-from statecraft.testing import memory_runtime
+from entelia import Runtime
+from entelia.kernel.effects import EffectPolicy
+from entelia.runtime.config import ConfigError, configure, duration, read
+from entelia.sdk.effect import EffectDefinition
+from entelia.testing import memory_runtime
 
 
 class Discovering:
@@ -117,7 +117,7 @@ def test_a_python_entry_serves_its_tools_with_its_options(tmp_path, monkeypatch)
     (tmp_path / "strict_tools.py").write_text(
         textwrap.dedent(
             """
-            from statecraft import tool
+            from entelia import tool
 
             @tool(name="reports.render", policy="idempotent")
             def render(x: int) -> int:
@@ -153,11 +153,11 @@ def test_a_python_entry_serves_its_tools_with_its_options(tmp_path, monkeypatch)
 
 
 def test_an_unset_environment_variable_is_an_error(monkeypatch) -> None:
-    monkeypatch.delenv("STATECRAFT_NOPE", raising=False)
-    with pytest.raises(ConfigError, match="STATECRAFT_NOPE"):
-        read({"extensions": {"agentic": {"api_key": "${STATECRAFT_NOPE}"}}})
-    data, _ = read({"extensions": {"agentic": {"api_key": "${STATECRAFT_NOPE:-}"}}})
+    monkeypatch.delenv("ENTELIA_NOPE", raising=False)
+    with pytest.raises(ConfigError, match="ENTELIA_NOPE"):
+        read({"extensions": {"agentic": {"api_key": "${ENTELIA_NOPE}"}}})
+    data, _ = read({"extensions": {"agentic": {"api_key": "${ENTELIA_NOPE:-}"}}})
     assert data["extensions"]["agentic"]["api_key"] == ""
-    monkeypatch.setenv("STATECRAFT_NOPE", "set")
-    data, _ = read({"extensions": {"agentic": {"api_key": "${STATECRAFT_NOPE:-x}"}}})
+    monkeypatch.setenv("ENTELIA_NOPE", "set")
+    data, _ = read({"extensions": {"agentic": {"api_key": "${ENTELIA_NOPE:-x}"}}})
     assert data["extensions"]["agentic"]["api_key"] == "set"

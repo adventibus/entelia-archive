@@ -22,8 +22,8 @@ import asyncio
 
 import pytest
 
-from statecraft import Agent, Done, EffectDefinition, Runtime, Spawn, Wait, state
-from statecraft.testing import FunctionProvider, memory_runtime
+from entelia import Agent, Done, EffectDefinition, Runtime, Spawn, Wait, state
+from entelia.testing import FunctionProvider, memory_runtime
 
 
 class Sleeper(Agent):
@@ -165,8 +165,8 @@ async def test_a_poisoned_inbox_message_is_rejected_and_the_rest_go_on() -> None
 
 
 async def test_a_spawn_that_cannot_be_created_faults_the_parent_until_fixed(tmp_path) -> None:
-    from statecraft.providers.stores import SqliteStore
-    from statecraft.providers.workspaces import LocalWorkspace
+    from entelia.providers.stores import SqliteStore
+    from entelia.providers.workspaces import LocalWorkspace
 
     def make(with_ghost: bool) -> Runtime:
         rt = Runtime(
@@ -185,7 +185,7 @@ async def test_a_spawn_that_cannot_be_created_faults_the_parent_until_fixed(tmp_
         root = await first.spawn("parent", {"child": "ghost"}, root_id="p")
         record = await first.store.load(root)
         # run its first state by hand, stopping before the intent is carried out
-        from statecraft.kernel.process import Transition
+        from entelia.kernel.process import Transition
 
         lease = await first.store.try_acquire(root, "x", 30, first.clock())
         await first.store.commit_step(

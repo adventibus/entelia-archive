@@ -17,9 +17,9 @@ import asyncio
 
 import pytest
 
-from statecraft import Agent, Done, Spawn, Wait, state
-from statecraft.kernel.store import Ended
-from statecraft.testing import memory_runtime
+from entelia import Agent, Done, Spawn, Wait, state
+from entelia.kernel.store import Ended
+from entelia.testing import memory_runtime
 
 
 class Waiter(Agent):

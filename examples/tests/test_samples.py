@@ -9,7 +9,7 @@ What must hold
     approves it; every model and tool call is recorded;
   * recovery: a process killed mid-state resumes from the store; the committed state is not run
     again, the unfinished one reruns with the same key;
-  * notes plugin: a package unrelated to statecraft, installed and enabled by name, registers an
+  * notes plugin: a package unrelated to entelia, installed and enabled by name, registers an
     agent, a Python tool and a skill, uses an MCP tool, and recovers from a killed process.
 """
 
@@ -28,7 +28,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from statecraft import Runtime
+from entelia import Runtime
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLES = ROOT / "examples"
@@ -36,7 +36,7 @@ EXAMPLES = ROOT / "examples"
 
 def config_for(sample: str, tmp_path: Path, **runtime: object) -> dict:
     """The sample's configuration with its store and workspace in `tmp_path`."""
-    data = yaml.safe_load((EXAMPLES / sample / "statecraft.yaml").read_text())
+    data = yaml.safe_load((EXAMPLES / sample / "entelia.yaml").read_text())
     data["store"] = {"provider": "sqlite", "path": str(tmp_path / "state.db")}
     data["workspace"] = {"provider": "local", "root": str(tmp_path / "ws")}
     data["runtime"] = {**(data.get("runtime") or {}), "executors": 0, "scan_every": 0.01, **runtime}
@@ -126,15 +126,15 @@ async def test_assistant(tmp_path) -> None:
 def write_config(sample: str, tmp_path: Path) -> Path:
     data = config_for(sample, tmp_path)
     data["runtime"] = {"lease_ttl": 1, "beat": 0.2, "scan_every": 0.05}
-    path = tmp_path / "statecraft.yaml"
+    path = tmp_path / "entelia.yaml"
     path.write_text(yaml.safe_dump(data))
     return path
 
 
-def statecraft(*args: str) -> subprocess.Popen:
+def entelia(*args: str) -> subprocess.Popen:
     env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(ROOT), *sys.path])}
     return subprocess.Popen(
-        [sys.executable, "-m", "statecraft", *args],
+        [sys.executable, "-m", "entelia", *args],
         cwd=ROOT,
         env=env,
         stdout=subprocess.PIPE,
@@ -155,7 +155,7 @@ def kill_when(path_glob: str, folder: Path, process: subprocess.Popen) -> None:
 
 def test_recovery_after_a_killed_process(tmp_path) -> None:
     config = write_config("recovery", tmp_path)
-    first = statecraft(
+    first = entelia(
         "run",
         "pipeline",
         "--config",
@@ -166,7 +166,7 @@ def test_recovery_after_a_killed_process(tmp_path) -> None:
         json.dumps({"slow": True, "rows": 4}),
     )
     kill_when("ws/p1/home/p1/private/started", tmp_path, first)
-    second = statecraft("resume", "p1", "--config", str(config), "--timeout", "60")
+    second = entelia("resume", "p1", "--config", str(config), "--timeout", "60")
     out, err = second.communicate(timeout=90)
     assert second.returncode == 0, err
     assert json.loads(out)[0]["view"] == "succeeded"
@@ -178,20 +178,20 @@ def test_recovery_after_a_killed_process(tmp_path) -> None:
 
 
 def test_an_unrelated_plugin_package_registers_runs_and_recovers(tmp_path) -> None:
-    if "notes" not in {ep.name for ep in entry_points(group="statecraft.plugins")}:
+    if "notes" not in {ep.name for ep in entry_points(group="entelia.plugins")}:
         pytest.skip("install the sample plugin first: pip install -e examples/notes_plugin")
     config = write_config("notes_plugin", tmp_path)
     notes = {"notes": ["  buy milk", "call Ann about the trip", ""], "slow": True}
-    first = statecraft(
+    first = entelia(
         "run", "notes:digest", "--config", str(config), "--root", "d1", "--input", json.dumps(notes)
     )
     kill_when("ws/d1/home/d1/private/counted", tmp_path, first)
-    second = statecraft("resume", "d1", "--config", str(config), "--timeout", "60")
+    second = entelia("resume", "d1", "--config", str(config), "--timeout", "60")
     out, err = second.communicate(timeout=120)
     assert second.returncode == 0, err
     rows = json.loads(out)
     assert {r["view"] for r in rows} == {"succeeded"} and len(rows) == 2
-    shown = statecraft("inspect", "d1", "--config", str(config))
+    shown = entelia("inspect", "d1", "--config", str(config))
     record = json.loads(shown.communicate(timeout=60)[0])
     assert set(record["bindings"]) == {"notes.normalize", "words.count"}
     assert record["definition"]["name"] == "notes:digest"
@@ -205,9 +205,9 @@ def test_an_unrelated_plugin_package_registers_runs_and_recovers(tmp_path) -> No
 
 
 @pytest.mark.skipif(
-    not os.environ.get("STATECRAFT_REAL_MODEL")
+    not os.environ.get("ENTELIA_REAL_MODEL")
     or not (os.environ.get("OPENROUTER_API_KEY") or os.environ.get("OPENROUTER_KEY")),
-    reason="set STATECRAFT_REAL_MODEL (e.g. openai/gpt-oss-20b) and an OpenRouter key",
+    reason="set ENTELIA_REAL_MODEL (e.g. openai/gpt-oss-20b) and an OpenRouter key",
 )
 async def test_assistant_on_a_real_model(tmp_path) -> None:
     """The same agents on a real model (zero retention): prices with the MCP tools, approves."""

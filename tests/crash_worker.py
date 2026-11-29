@@ -11,10 +11,10 @@ import os
 import sys
 from typing import Any
 
-from statecraft.providers.stores import SqliteStore
-from statecraft.runtime.runtime import Runtime
-from statecraft.sdk.agent import Agent, Done, Spawn, Wait, state
-from statecraft.testing import permissive_runtime
+from entelia.providers.stores import SqliteStore
+from entelia.runtime.runtime import Runtime
+from entelia.sdk.agent import Agent, Done, Spawn, Wait, state
+from entelia.testing import permissive_runtime
 
 ROOT = "crashroot"
 

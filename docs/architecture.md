@@ -1,10 +1,10 @@
 # Architecture
 
-> Statecraft is a durable execution runtime for composable agents. Bring your own agents,
-> tools, models and storage; statecraft manages execution, concurrency, persistence,
+> Entelia is a durable execution runtime for composable agents. Bring your own agents,
+> tools, models and storage; entelia manages execution, concurrency, persistence,
 > coordination and recovery.
 
-Status: **implemented** (statecraft 0.2), except section 18.3's step 8 (remote workers, a
+Status: **implemented** (entelia 0.2), except section 18.3's step 8 (remote workers, a
 distributed store, worker isolation, hot reload). [design.md](design.md) is the kernel's
 execution design (records, steps, fencing, intents, recovery) and stays authoritative for how a
 step runs; this document says what surrounds the kernel to make it a product, and fixes the
@@ -16,11 +16,11 @@ section 20 notes where the implementation settles details this design left open.
 
 ## 0. Identity
 
-Statecraft is closer to an operating system's process runtime than to a resource platform. An
+Entelia is closer to an operating system's process runtime than to a resource platform. An
 operating system runs any program and drives any device without understanding what either does;
-statecraft runs any state machine and calls any effect without understanding what either means.
+entelia runs any state machine and calls any effect without understanding what either means.
 
-| Operating system | Statecraft |
+| Operating system | Entelia |
 |---|---|
 | program | AgentDefinition |
 | executable package | AgentPackage (the installed code) |
@@ -49,7 +49,7 @@ Three layers, and only three:
 | **Runtime** | connection | SDK, registries, providers, configuration, API, server, CLI |
 | **Extensions** | patterns | the agentic loop and models, skills, MCP, reusable agents, the console |
 
-The product test of this layering: **with no model or extension installed, statecraft is a
+The product test of this layering: **with no model or extension installed, entelia is a
 complete asynchronous, parallel state-machine runtime; installing the agentic extension turns
 the same runtime into an AI agent runtime.**
 
@@ -81,7 +81,7 @@ the same runtime into an AI agent runtime.**
 | **Effect** | what it invokes: an external call a state makes through the runtime | kernel (policy, recording), runtime (registry), providers (implementation) |
 | **Provider** | how an effect is carried out | providers |
 | **Skill** | what it knows: instructions and resources for a task | the agentic extension |
-| **Runtime** | how it executes: running, persisting, coordinating, recovering | statecraft |
+| **Runtime** | how it executes: running, persisting, coordinating, recovering | entelia |
 
 Words, kept consistent:
 
@@ -103,13 +103,13 @@ operations (design §6, §8).
 ```
  applications and third-party packages: agents, tools, skills
 ───────────────────────────────────────────────────────────────────────────────
- statecraft-agentic     statecraft-mcp         statecraft-console
+ entelia-agentic     entelia-mcp         entelia-console
  (agentic loop, model   (MCP effect provider,  (observes and controls through
   effects, decider,      MCP-backed workspace)  the runtime API)
   skill catalog,
   patterns)
 ───────────────────────────────────────────────────────────────────────────────
- statecraft
+ entelia
    runtime      Runtime (embedded) and server; registries; plugins; configuration;
                 effect manager; workspace service
    server/client/cli   the same API over HTTP, a client, a shell
@@ -119,8 +119,8 @@ operations (design §6, §8).
    testing      in-memory providers and helpers
 ```
 
-One repository, several distributions: `statecraft`, `statecraft-mcp`, `statecraft-agentic`,
-`statecraft-console` (later others, e.g. object-store workspaces, a postgres store).
+One repository, several distributions: `entelia`, `entelia-mcp`, `entelia-agentic`,
+`entelia-console` (later others, e.g. object-store workspaces, a postgres store).
 
 Dependencies point one way, each rule enforced by a test:
 
@@ -129,7 +129,7 @@ Dependencies point one way, each rule enforced by a test:
   from `kernel` and `runtime`;
 - extensions import only the public API (`sdk`, `runtime`); the console only the runtime API or
   the HTTP client;
-- nothing in `statecraft` names an extension, a built-in agent or an application.
+- nothing in `entelia` names an extension, a built-in agent or an application.
 
 ## 4. Kernel
 
@@ -207,7 +207,7 @@ These extend design §2 and bind agents, providers and the runtime:
   refused, unsent, when spent plus held plus the estimate would pass a limit; it settles with
   what the provider says it used (`charge_of`). A call provably not sent releases its hold; one
   that may have been sent and said nothing spends it; holds of an agent's dead attempts count as
-  spent. The units are the extensions' (statecraft-agentic: `tokens`, and `usd` from reported
+  spent. The units are the extensions' (entelia-agentic: `tokens`, and `usd` from reported
   cost or the client's `prices`); a unit is held only when the provider can estimate it, so a
   `usd` limit without prices is checked against what was spent, and one request can pass it.
   A state that runs again after a fault calls again, and pays again.
@@ -375,7 +375,7 @@ class EffectProvider(Protocol):
     async def close(self) -> None: ...                           # release connections
 ```
 
-`EffectContext` (in `statecraft/ports/effects.py`, the port providers import instead of the
+`EffectContext` (in `entelia/ports/effects.py`, the port providers import instead of the
 runtime) carries the root (the session), the agent, the step, the effect key, the deadline, the
 attempt, the **authorized scope** (the workspace, the shared folder's mode, the agent's private
 folder: computed by the runtime from grants and attachment, never by a model) and `work`.
@@ -389,10 +389,10 @@ the provider's store across processes; `backend`). Undeclared capabilities are n
 unknown names are refused at start. A provider may also take `bind(view)`: a read-only view of
 agents' status, to clean up what it holds for agents that ended and to reconcile after a restart.
 
-Conformance suites are public testing API: `statecraft.testing.effect_contract` (a baseline for
+Conformance suites are public testing API: `entelia.testing.effect_contract` (a baseline for
 every provider and a test group per declared capability), `store_contract` and
 `workspace_contract`. A provider package defines one fixture and imports the suite.
-`statecraft.testing.local_shell` is the reference shell provider (no isolation): durable receipts
+`entelia.testing.local_shell` is the reference shell provider (no isolation): durable receipts
 outside the workspaces, one execution per key, reconcile, process-group cancellation that holds
 capacity until the group is gone. Providers must be safe for concurrent `invoke` calls up to their
 declared `concurrency`, and must honour cancellation. Work a provider starts but cannot stop (a
@@ -405,10 +405,10 @@ attempt.
 
 | Provider | Package | Discovery |
 |---|---|---|
-| Python functions (`@tool`) | `statecraft` | from the functions |
-| MCP (HTTP, stdio, in-memory) | `statecraft-mcp` | `tools/list`, refreshed on list-changed (applied at the next start, section 10) |
+| Python functions (`@tool`) | `entelia` | from the functions |
+| MCP (HTTP, stdio, in-memory) | `entelia-mcp` | `tools/list`, refreshed on list-changed (applied at the next start, section 10) |
 | HTTP / custom | applications | static or custom |
-| model calls | `statecraft-agentic` | from its configuration (section 12.2) |
+| model calls | `entelia-agentic` | from its configuration (section 12.2) |
 
 ## 8. Workspace
 
@@ -427,7 +427,7 @@ class WorkspaceProvider(Protocol):
     async def close(self) -> None: ...
 ```
 
-`local` ships with statecraft; object storage and an MCP-backed workspace ship as separate
+`local` ships with entelia; object storage and an MCP-backed workspace ship as separate
 packages. Agents see the same `ctx.files`, `ctx.read`, `ctx.write` on all of them.
 
 Three ways a root gets a workspace:
@@ -507,7 +507,7 @@ only register (agents, tools, providers, extension settings), never start runs o
 |---|---|
 | **Python API**: `registrar.agents.register("research", ResearchAgent, version=...)` | tests, embedded use |
 | **Manifest**: `agents:` in the configuration, with an entry and an optional contract file | a standalone server |
-| **Package discovery**: the entry-point group `statecraft.plugins`, each exposing `register(registrar)` | distributing agents, tools and skills as a package |
+| **Package discovery**: the entry-point group `entelia.plugins`, each exposing `register(registrar)` | distributing agents, tools and skills as a package |
 
 ```
 def register(registrar):
@@ -598,7 +598,7 @@ start, and running instances keep their pins.
 ### 11.1 One API, embedded or served
 
 ```
-async with Runtime.from_config("statecraft.yaml") as runtime:     # or Runtime.local("./statecraft")
+async with Runtime.from_config("entelia.yaml") as runtime:     # or Runtime.local("./entelia")
     root = await runtime.spawn("research", input={...})
     await runtime.signal(root, "STOP"); await runtime.signal(root, "CONT")
     await runtime.answer(question_id, value)
@@ -606,8 +606,8 @@ async with Runtime.from_config("statecraft.yaml") as runtime:     # or Runtime.l
 ```
 
 ```
-statecraft serve --config statecraft.yaml          # the runtime as a server (HTTP + events)
-StatecraftClient("http://...").spawn(...)          # the same API and semantics, remotely
+entelia serve --config entelia.yaml          # the runtime as a server (HTTP + events)
+EnteliaClient("http://...").spawn(...)          # the same API and semantics, remotely
 
 POST /agents                      spawn
 GET  /agents/{id}                 the record (tree with ?tree=1)
@@ -620,7 +620,7 @@ GET  /faults | /metrics | /health | /maintenance (POST: admin)
 GET  /registry/agents | /registry/tools | /registry/providers
 ```
 
-The CLI uses the same API: `statecraft agents list`, `tools list`, `run`, `ps`, `inspect`,
+The CLI uses the same API: `entelia agents list`, `tools list`, `run`, `ps`, `inspect`,
 `signal`, `answer`, `events`.
 
 ### 11.2 Lifecycle
@@ -645,7 +645,7 @@ Register agents, tools and providers through the registrar; read its own configu
 (`extensions.<name>` in the configuration and in definitions) and validate it; add observation
 hooks. It never patches the kernel.
 
-### 12.2 statecraft-agentic
+### 12.2 entelia-agentic
 
 - **AgenticAgent**: the model loop as a native state machine (`prepare ▸ think ▸ act ▸
   wait_result ▸ finish`, design §9). `think` calls a model effect; `act` calls the chosen tool.
@@ -681,20 +681,20 @@ hooks. It never patches the kernel.
   what its definition and the grants say, never what a parent or a skill asks for. The loop runs
   only tools offered to the model in that turn.
 
-### 12.3 statecraft-mcp
+### 12.3 entelia-mcp
 
 The MCP effect provider (HTTP, stdio, in-memory transports; discovery from `tools/list`; the
 session named by the root; annotations proposed as policies) and an MCP-backed workspace provider.
 
 `deduplicated` needs both sides: the provider sends the call's idempotency key on every attempt
-in `_meta["io.statecraft/idempotencyKey"]`, and the server promises to apply a key once, either
-by declaring it on the tool (`_meta["io.statecraft/deduplicates"]: true`) or by the operator
+in `_meta["io.entelia/idempotencyKey"]`, and the server promises to apply a key once, either
+by declaring it on the tool (`_meta["io.entelia/deduplicates"]: true`) or by the operator
 listing the tool (`deduplicating: [...]`). A `deduplicated` policy for a tool without that
-promise is refused at start. A repeated call is then applied once by the server; statecraft does
+promise is refused at start. A repeated call is then applied once by the server; entelia does
 not claim more than that (an exactly-once commit of the step does not make the outside effect
 exactly once).
 
-### 12.4 statecraft-opensandbox
+### 12.4 entelia-opensandbox
 
 Shell commands in OpenSandbox sandboxes as a `deduplicated` effect (`<provider>.exec`):
 per-agent sandboxes created with the runtime's mount plan, provider-owned receipts outside every
@@ -704,23 +704,23 @@ stopped (`destroy_on_cancel` destroys the sandbox and declares `tree_termination
 and runtime know nothing of it: it is a plugin and an effect provider. A `fake` backend runs the
 same provider logic on this machine for tests.
 
-### 12.5 statecraft-postgres
+### 12.5 entelia-postgres
 
 The state store on PostgreSQL, for executors on several hosts against one database
 (`store: {provider: postgres, dsn, schema}`; store kinds come from packages through the
-`statecraft.stores` entry points). Writes run `SERIALIZABLE` and are run again from the start on
+`entelia.stores` entry points). Writes run `SERIALIZABLE` and are run again from the start on
 a serialization conflict; reads are snapshots. It passes the core's store contract suite
 unchanged and the chaos harness with several worker processes against one database.
 
-### 12.6 statecraft-coding
+### 12.6 entelia-coding
 
 A coding agent on the agentic harness: project discovery (files, tooling markers, `AGENTS.md`),
 project-relative file tools that are safe to repeat (`list_dir`, `read_file`, `write_file`,
 `edit_file`), commands through the granted shell effect (`sh`), output shaping, and sessions
-(the agent waits for the next instruction after each answer); `python -m statecraft_coding` is
+(the agent waits for the next instruction after each answer); `python -m entelia_coding` is
 a durable terminal session over it. It manages no shell process of its own.
 
-### 12.7 statecraft-console
+### 12.7 entelia-console
 
 The visualizer, over the runtime API only: registry (agents with their states, tools with schemas
 and policies, providers with health), runs (the live tree, each agent's walked path, data,
@@ -731,10 +731,10 @@ files, events. It shows uniform lists for display; it does not impose a resource
 
 ```yaml
 runtime: {concurrency: 16, drain: 30s}
-store: {provider: sqlite, path: ./statecraft.db}
+store: {provider: sqlite, path: ./entelia.db}
 workspace: {provider: local, root: ./workspaces}
 
-plugins: [statecraft-agentic, research-agents]       # enabled; installed ones not listed stay off
+plugins: [entelia-agentic, research-agents]       # enabled; installed ones not listed stay off
 
 effect_providers:
   search: {provider: mcp, url: http://localhost:8001/mcp, concurrency: 8,
@@ -751,7 +751,7 @@ extensions:
 
 agents:
   researcher:
-    entry: statecraft_agentic:AgenticAgent
+    entry: entelia_agentic:AgenticAgent
     tools: [model.default, search.query, analysis.summarize]
     extensions:
       agentic: {model: default, skills: [literature-review],
@@ -781,8 +781,8 @@ fencing, a step cancelled by KILL or lease loss (its calls come from the running
 step that ran again because messages arrived as it ended. Payloads are
 referenced, not copied. Extensions add observation hooks without the kernel understanding them.
 
-Tracing uses the OpenTelemetry API only (`statecraft[otel]`): a `statecraft.step` span per step
-(agent, root, state, step, outcome, error) and a `statecraft.effect` span per call inside it,
+Tracing uses the OpenTelemetry API only (`entelia[otel]`): a `entelia.step` span per step
+(agent, root, state, step, outcome, error) and a `entelia.effect` span per call inside it,
 timed from its crossing; without an SDK configured by the application they cost nothing.
 Arguments, results and credentials are never span attributes. `runtime.metrics()` and
 `GET /metrics` (Prometheus text) count agents by view, unknown outcomes, undelivered messages
@@ -790,10 +790,10 @@ and maintenance mode across the store, and this process's running steps, executo
 effect calls, failures, retries, capacity waits and capacity held. `GET /health` answers without
 a token and says nothing about runs. Executor log records carry `agent` and `root`.
 
-Recovery tooling: `runtime.faults()` (`GET /faults`, `statecraft faults`) lists every agent
+Recovery tooling: `runtime.faults()` (`GET /faults`, `entelia faults`) lists every agent
 suspended by a fault with its error, the failing state and step and the calls of the failing
-attempt; `statecraft repin ID`, `calls ID` and `resolve KEY completed|failed|replay` act on one;
-maintenance mode (`runtime.maintenance(True)`, `statecraft maintenance on`, admin over HTTP) is
+attempt; `entelia repin ID`, `calls ID` and `resolve KEY completed|failed|replay` act on one;
+maintenance mode (`runtime.maintenance(True)`, `entelia maintenance on`, admin over HTTP) is
 store-wide: running steps finish, no new step starts, signals, answers and intents are still
 applied. The console shows faults, unknown outcomes, undelivered messages, maintenance and
 capacity on its overview, and an agent's pending intents (`init` included), undelivered messages,
@@ -820,10 +820,10 @@ The HTTP API and the console are operator interfaces. A guard in front of both r
 a browser makes for another site (a foreign or opaque `Origin`, `Sec-Fetch-Site: cross-site`),
 changes that are not JSON (`text/plain` and form posts), and, without a token, any `Host` other
 than loopback or the names the operator allows (DNS rebinding). With a token (`--token` or
-`STATECRAFT_TOKEN`), every request carries `Authorization: Bearer <token>`; serving on a
+`ENTELIA_TOKEN`), every request carries `Authorization: Bearer <token>`; serving on a
 non-loopback address without one is refused.
 
-Named tokens (`--tokens FILE`, made with `statecraft token add NAME --scope ... [--root PREFIX]`)
+Named tokens (`--tokens FILE`, made with `entelia token add NAME --scope ... [--root PREFIX]`)
 are kept as salted PBKDF2 hashes; a token is shown once. Each names a principal with scopes
 (`read` looks, `control` spawns, signals, answers and repins, `admin` also settles calls of unknown
 outcome through `POST /calls/{key}/resolve`) and, optionally, run id prefixes: a restricted
@@ -837,16 +837,16 @@ operator-issued credentials for a team, not user accounts or tenants: multi-tena
 ## 16. Package layout
 
 ```
-statecraft/
+entelia/
   kernel/      process, transitions, executor, store contract, signals, effect policy
   sdk/         agent, context, effect and tool, contracts
   runtime/     runtime and lifecycle, registries and registrar, plugins, configuration,
                effect manager, workspace service
   providers/   memory and sqlite stores, local workspace, python effects
   server/  client/  cli/  testing/
-statecraft-mcp/        provider, discovery, transports, MCP-backed workspace
-statecraft-agentic/    agentic loop, model effects, decider, skill agent, skill catalog, patterns
-statecraft-console/    the visualizer
+entelia-mcp/        provider, discovery, transports, MCP-backed workspace
+entelia-agentic/    agentic loop, model effects, decider, skill agent, skill catalog, patterns
+entelia-console/    the visualizer
 ```
 
 The directories need not all exist from day one; the responsibilities and the dependency
@@ -889,7 +889,7 @@ Beyond the kernel's recovery checklist (design §13), the product is accepted wh
     leases to expire.
 21. A provider failure is handled by class and policy.
 22. The same API behaves the same embedded and served.
-23. **A new package, unrelated to the first application, installs statecraft, registers its own
+23. **A new package, unrelated to the first application, installs entelia, registers its own
     agent, a Python tool, an MCP tool and a skill, and runs a job that recovers from a killed
     process.**
 
@@ -906,10 +906,10 @@ Beyond the kernel's recovery checklist (design §13), the product is accepted wh
 | `workspace.py` | rules in `runtime`; `LocalFiles` in `providers` |
 | `artifacts.py` | `sdk` contracts (applications may extend the envelope) |
 | `views.py` | an extension (views are derived files) |
-| `agentic.py` | `statecraft-agentic`; model clients become model effects |
+| `agentic.py` | `entelia-agentic`; model clients become model effects |
 | `testing.py` | `testing` |
-| `console/` | `statecraft-console`, over the runtime API |
-| the first application's MCP transport and file adapters | `statecraft-mcp` |
+| `console/` | `entelia-console`, over the runtime API |
+| the first application's MCP transport and file adapters | `entelia-mcp` |
 | the first application's envelope, session view, cumulative state and model filter | stay in that application |
 
 ### 18.2 Gaps in today's code the contracts close
@@ -934,8 +934,8 @@ Each step keeps the kernel's recovery tests green:
 | 2. Concurrency contract | slots, thread and process execution, cancellation on KILL and lease loss, structured in-state effects | checklist 6 to 12 |
 | 3. Public SDK | `ExecutableAgent`, `Context`, `@tool`, `EffectDefinition`, policies with `deterministic` and `cost` | an agent and a Python tool are written against the SDK only |
 | 4. Registries and runtime lifecycle | registrar, plugins, startup phases, pinning of definitions and bindings, `start`/`stop`/`close` | checklist 1, 2, 4, 5, 20 |
-| 5. Providers and workspace | sqlite and memory stores, local workspace, Python tools; `statecraft-mcp`; read-only attach | checklist 3, 14, 18, 21 |
-| 6. Agentic extension | `statecraft-agentic`: loop, model effects, decider, skill catalog with pinning, skill agent | checklist 13, 15, 16, 17; the first application's agentic agents behave as before |
+| 5. Providers and workspace | sqlite and memory stores, local workspace, Python tools; `entelia-mcp`; read-only attach | checklist 3, 14, 18, 21 |
+| 6. Agentic extension | `entelia-agentic`: loop, model effects, decider, skill catalog with pinning, skill agent | checklist 13, 15, 16, 17; the first application's agentic agents behave as before |
 | 7. Standalone product | configuration, CLI, HTTP server, client, console | checklist 19, 22, 23 |
 | 8. Production | remote workers, a distributed store, worker isolation, retention, hot reload | several workers recover each other's runs |
 
@@ -977,7 +977,7 @@ Where the implementation settles details this design left open:
 | keyed Python tools | a `deduplicated` Python tool that declares an `idempotency_key` parameter receives the call's key; the parameter is not part of its input schema |
 | tool policies | `@tool` requires a policy (no default); MCP tools of an untrusted server, and unannotated ones, are `non_repeatable` until the operator sets a policy |
 | repin | `runtime.repin(agent)` records the current definition and bindings for an instance suspended by a pin change; then CONT |
-| `resume` | `statecraft resume ROOT --config` runs an existing root until quiet (after a crash) |
+| `resume` | `entelia resume ROOT --config` runs an existing root until quiet (after a crash) |
 | samples | `examples/` (orders, research, assistant, recovery, a plugin package) cover the acceptance checklist; the assistant also runs on a real model when one is configured |
 | finishing and messages | an agent may not finish while a child is live unless it ends it (the step faults); a parent that is terminated still terminates its children. Signals and answers to an ended agent are refused (`Ended`, checked in the store's transaction); a step that would end an agent with unread inbox messages is not committed (`Unread`) and runs again with them; messages left unread at a TERM/KILL are kept in the record's `undelivered` |
 | failures | `classify(exc)` and `classify_status(status, body)` (`kernel/effects.py`): refused connections `unavailable` (not sent), timeouts `timeout`, transport errors and 429/5xx `transient`, 401/403 `refused` (code `auth`), a 400 about the context window `invalid` (code `context_overflow`), other exceptions `failed` (never retried). Python tools keep their explicit classification; they call `classify` for network errors. The agentic loop compacts and tries again on `context_overflow` (twice at most) and gives tools' failures to the model as `{class, code, message, may_work_later}` |
@@ -987,6 +987,6 @@ Where the implementation settles details this design left open:
 | message accounting | every message accepted into an inbox ends in exactly one place: applied (a USR message in the mailbox until a step commits past it), or `undelivered` with a reason (arrived as it ended, was killed, could not be applied). "Refused" means not accepted: the caller is told and nothing is stored |
 | root creation | `spawn` reserves the id (create-only), creates the record with an `init` intent, prepares the workspace and writes the input (both idempotent), then marks the intent done; a crash in between is finished by the next executor, and a spawn whose root an executor activated first still succeeds. A workspace that cannot be prepared faults the root; CONT tries again. Root ids are one path segment and may not be the workspace's top-level folder names (`home`, `shared`, `run`, ...) |
 | store | every operation is one transaction (`transaction(write=)`); values are normalized to JSON before they are stored, so the memory and SQLite stores keep the same data (`NotJSON` otherwise). SQLite: one thread owns each connection (never the event loop), `BEGIN IMMEDIATE` for writes, WAL, `busy_timeout`; a lock held past it is `Unavailable` (transient), and several processes may share one file. PostgreSQL is a separate provider, later |
-| storage growth | history keeps a full record every 32 revisions and a structural delta in between (a growing list costs its new items), so a run's history is linear in what it did; measured: a 300-turn conversation keeps 0.79 MB of history instead of about 19 MB of snapshots. `runtime.compact(root)` keeps only the bodies of unapplied messages and, once the run has ended, each agent's final record, its last event and every audit event; `runtime.forget(root, files=True)` deletes an ended run nobody reads. `runtime.collect()` (dry by default) removes staging of committed steps and of ended agents, and objects no committed reference names (record and retained history) once older than a grace period, each agent swept while collection holds its lease; CLI `statecraft store collect\|compact\|forget` |
-| store format | the SQLite store records its data format (`meta.format`; 1 is statecraft 0.2, 2 adds the call journal, 3 history deltas and compacted inbox messages). A store with an older format is refused until it is migrated (`statecraft store migrate --config ...`, which backs the file up first); a newer one is refused (upgrade statecraft); `statecraft store check` says which. The record, history entry and event shapes are part of the format: changing them is a new format with a migration and a test from every released format |
+| storage growth | history keeps a full record every 32 revisions and a structural delta in between (a growing list costs its new items), so a run's history is linear in what it did; measured: a 300-turn conversation keeps 0.79 MB of history instead of about 19 MB of snapshots. `runtime.compact(root)` keeps only the bodies of unapplied messages and, once the run has ended, each agent's final record, its last event and every audit event; `runtime.forget(root, files=True)` deletes an ended run nobody reads. `runtime.collect()` (dry by default) removes staging of committed steps and of ended agents, and objects no committed reference names (record and retained history) once older than a grace period, each agent swept while collection holds its lease; CLI `entelia store collect\|compact\|forget` |
+| store format | the SQLite store records its data format (`meta.format`; 1 is entelia 0.2, 2 adds the call journal, 3 history deltas and compacted inbox messages). A store with an older format is refused until it is migrated (`entelia store migrate --config ...`, which backs the file up first); a newer one is refused (upgrade entelia); `entelia store check` says which. The record, history entry and event shapes are part of the format: changing them is a new format with a migration and a test from every released format |
 | children as processes | `ctx.children_view()` gives each child's phase (running, waiting, faulted, stopped, ended), state, step, publications, error and open question; the agentic loop offers it to models as `list_agents`/`inspect_agent`, with `join_agents` and `signal_agent` |

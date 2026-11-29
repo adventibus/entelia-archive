@@ -5,7 +5,7 @@
     assistant   (agentic) its instruction is the pinned `arithmetic-review` skill; it calls the
                 MCP calculator through `calc.add` / `calc.multiply`
 
-The model is scripted unless `STATECRAFT_REAL_MODEL` names an OpenRouter model (for example
+The model is scripted unless `ENTELIA_REAL_MODEL` names an OpenRouter model (for example
 `openai/gpt-oss-20b`, with OPENROUTER_API_KEY set): the same agents then run on a real model.
 """
 
@@ -15,9 +15,9 @@ import json
 import os
 from typing import Any
 
-from statecraft_agentic import AgenticAgent, ScriptedModel, add_model, call, openrouter, say
+from entelia_agentic import AgenticAgent, ScriptedModel, add_model, call, openrouter, say
 
-from statecraft import Agent, Done, Spawn, Wait, state
+from entelia import Agent, Done, Spawn, Wait, state
 
 
 class Assistant(AgenticAgent):
@@ -83,5 +83,5 @@ def scripted(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dic
 
 def register(registrar: Any) -> None:
     """The sample's plugin: its model (scripted, or a real one) for the agentic extension."""
-    real = os.environ.get("STATECRAFT_REAL_MODEL")
+    real = os.environ.get("ENTELIA_REAL_MODEL")
     add_model(registrar, "default", openrouter(real) if real else ScriptedModel(step_fn=scripted))

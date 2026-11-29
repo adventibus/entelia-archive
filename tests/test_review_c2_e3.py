@@ -10,8 +10,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from test_budgets import Meter, runtime
 
-from statecraft import Agent, Done, state
-from statecraft.testing import memory_runtime
+from entelia import Agent, Done, state
+from entelia.testing import memory_runtime
 
 
 class BadCharge(Meter):

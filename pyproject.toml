@@ -1,6 +1,6 @@
 [project]
-name = "statecraft"
-version = "0.3.1"
+name = "entelia"
+version = "0.0.1"
 description = "A durable execution runtime for composable agents: state machines, effects, recovery"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -12,7 +12,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# the runtime served over HTTP (`statecraft serve`)
+# the runtime served over HTTP (`entelia serve`)
 server = ["starlette>=0.37", "uvicorn>=0.29"]
 # spans per step and effect call through the OpenTelemetry API (the application configures an SDK)
 otel = ["opentelemetry-api>=1.20"]
@@ -26,19 +26,19 @@ dev = [
 ]
 
 [project.scripts]
-statecraft = "statecraft.cli.main:main"
+entelia = "entelia.cli.main:main"
 
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-include = ["statecraft*"]
+include = ["entelia*"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "packages/statecraft-agentic/tests", "packages/statecraft-mcp/tests",
-             "packages/statecraft-console/tests", "packages/statecraft-opensandbox/tests",
-             "packages/statecraft-postgres/tests", "packages/statecraft-coding/tests",
+testpaths = ["tests", "packages/entelia-agentic/tests", "packages/entelia-mcp/tests",
+             "packages/entelia-console/tests", "packages/entelia-opensandbox/tests",
+             "packages/entelia-postgres/tests", "packages/entelia-coding/tests",
              "examples"]
 addopts = "--import-mode=importlib"
 asyncio_mode = "auto"

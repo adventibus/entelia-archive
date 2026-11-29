@@ -28,8 +28,8 @@ from hypothesis import settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, rule
 
-from statecraft.kernel.process import ENDED, ChildView, Fault, Record, Transition
-from statecraft.kernel.transitions import (
+from entelia.kernel.process import ENDED, ChildView, Fault, Record, Transition
+from entelia.kernel.transitions import (
     InvalidAnswer,
     InvalidTransition,
     apply_answer,

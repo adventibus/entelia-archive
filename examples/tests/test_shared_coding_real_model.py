@@ -1,6 +1,6 @@
 """A real model coding through the sandbox shell (roadmap A5.5), after the deterministic tests.
 
-Runs only with `STATECRAFT_REAL_MODEL=1` and an OpenRouter key (`STATECRAFT_MODEL` picks the
+Runs only with `ENTELIA_REAL_MODEL=1` and an OpenRouter key (`ENTELIA_MODEL` picks the
 model, default openai/gpt-oss-20b). What must hold: the agent writes and runs a small program in
 its sandbox through `sh.exec` only, succeeds, answers with the program's output; every shell
 call it made has its own identity and was submitted to the sandbox exactly once.
@@ -12,21 +12,21 @@ import os
 from pathlib import Path
 
 import pytest
-from statecraft_agentic import AgenticAgent, add_model, openrouter
-from statecraft_agentic import register as agentic
-from statecraft_agentic.models import OPENROUTER_KEY_ENVS
-from statecraft_opensandbox import FakeBackend, OpenSandboxProvider
+from entelia_agentic import AgenticAgent, add_model, openrouter
+from entelia_agentic import register as agentic
+from entelia_agentic.models import OPENROUTER_KEY_ENVS
+from entelia_opensandbox import FakeBackend, OpenSandboxProvider
 
-from statecraft import Runtime
-from statecraft.providers.stores import SqliteStore
-from statecraft.providers.workspaces import LocalWorkspace
+from entelia import Runtime
+from entelia.providers.stores import SqliteStore
+from entelia.providers.workspaces import LocalWorkspace
 
 pytestmark = pytest.mark.skipif(
-    os.environ.get("STATECRAFT_REAL_MODEL") != "1"
+    os.environ.get("ENTELIA_REAL_MODEL") != "1"
     or not any(os.environ.get(k) for k in OPENROUTER_KEY_ENVS),
-    reason="a real-model run: set STATECRAFT_REAL_MODEL=1 and an OpenRouter key",
+    reason="a real-model run: set ENTELIA_REAL_MODEL=1 and an OpenRouter key",
 )
-MODEL = os.environ.get("STATECRAFT_MODEL", "openai/gpt-oss-20b")
+MODEL = os.environ.get("ENTELIA_MODEL", "openai/gpt-oss-20b")
 TASK = (
     "Create a file hello.py that prints the sum of 2 and 3. Run it with python3. "
     "Answer with exactly what it printed."

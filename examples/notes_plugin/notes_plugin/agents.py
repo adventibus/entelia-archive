@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 
-from statecraft import Agent, ChildFailed, Done, Spawn, Wait, state
+from entelia import Agent, ChildFailed, Done, Spawn, Wait, state
 
 
 class Digest(Agent):

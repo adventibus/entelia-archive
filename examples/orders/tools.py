@@ -3,7 +3,7 @@ printer that fails once, and a notifier. Module-level state stands for the outsi
 
 from __future__ import annotations
 
-from statecraft import EffectError, tool
+from entelia import EffectError, tool
 
 STOCK = {"book": 5, "lamp": 1}
 #: the payment service's ledger: idempotency key -> charge (what a real service would keep)

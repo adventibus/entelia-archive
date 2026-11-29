@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from statecraft import tool
+from entelia import tool
 
 
 @tool(name="notes.normalize", policy="idempotent")
