@@ -138,6 +138,9 @@ class Server:
         os.environ.setdefault("AWS_SECRET_ACCESS_KEY", "entelia")
         self.dsn = self.stack.enter_context(postgres())
         self.s3 = self.stack.enter_context(seaweedfs())
+        # one bucket: SeaweedFS gives each bucket its own volumes, so a bucket per engine would
+        # run a small disk out of space; each engine gets a prefix of its own instead
+        self.bucket = make_bucket(self.s3)
 
     def config(self) -> dict:
         return {
@@ -146,7 +149,12 @@ class Server:
                 "dsn": self.dsn,
                 "schema": f"t_{uuid.uuid4().hex[:10]}",
             },
-            "workspace": {"provider": "s3", "endpoint": self.s3, "bucket": make_bucket(self.s3)},
+            "workspace": {
+                "provider": "s3",
+                "endpoint": self.s3,
+                "bucket": self.bucket,
+                "prefix": f"e-{uuid.uuid4().hex[:10]}",
+            },
         }
 
     def close(self) -> None:
