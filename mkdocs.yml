@@ -3,6 +3,7 @@ docs_dir: docs
 nav:
   - Home: index.md
   - Guarantees: guarantees.md
+  - Execution protocol (draft): protocol.md
   - Writing a provider: providers.md
   - Stability and versions: stability.md
   - Design: design.md
