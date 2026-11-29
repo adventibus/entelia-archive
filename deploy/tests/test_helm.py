@@ -4,10 +4,9 @@ What must hold: the chart lints and refuses to render without a token; it render
 (Recreate, the console and API on one Service), workers that reach it with the token and
 advertise their pod's address, and bundled or external storage; installed on a kind cluster, the
 quickstart runs to the end and the console is served.
-The install needs Docker, kind, kubectl, helm, the images `entelia-engine:local`, `entelia:local`,
-`postgres:16-alpine`, `chrislusf/seaweedfs:4.55`, and enough inotify instances for kind
-(`sudo sysctl fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288`); it is
-skipped without. The cluster is made for the test, with its own kubeconfig, and deleted after.
+The install needs Docker, kind, kubectl, helm and the images `entelia-engine:local`,
+`entelia:local`, `postgres:16-alpine`, `chrislusf/seaweedfs:4.55`; it is skipped without. On a
+host with few inotify instances, kube-proxy runs without its config-file watcher. The cluster is made for the test, with its own kubeconfig, and deleted after.
 """
 
 from __future__ import annotations
@@ -26,8 +25,17 @@ from .quickstart_checks import ROOT, free_port, run_the_quickstart, until
 
 CHART = ROOT / "deploy" / "helm" / "entelia"
 IMAGES = ["entelia-engine:local", "entelia:local", "postgres:16-alpine", "chrislusf/seaweedfs:4.55"]
-LOCAL = ["--set", "engine.image.repository=entelia-engine", "--set", "engine.image.tag=local",
-         "--set", "workers[0].image.repository=entelia", "--set", "workers[0].image.tag=local"]  # fmt: skip
+# the locally built images; a values file, since `--set workers[0]...` would replace the whole entry
+LOCAL_VALUES = """
+engine: {image: {repository: entelia-engine, tag: local, pullPolicy: Never}}
+tools: {image: {repository: entelia, tag: local, pullPolicy: Never}}
+workers:
+  - name: quickstart
+    image: {repository: entelia, tag: local, pullPolicy: Never}
+    dataPlanePort: 9000
+    args: [worker, --path, /opt/entelia/examples, --agents, quickstart, --effects, quickstart,
+           --listen, "0.0.0.0:9000", --advertise, "http://$(POD_IP):9000"]
+"""
 pytestmark = pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not available")
 
 
@@ -53,11 +61,17 @@ def test_the_chart_renders_an_engine_and_workers():
     kinds = {(d["kind"], d["metadata"]["name"]) for d in docs}
     assert ("Deployment", "t-entelia-engine") in kinds and ("Service", "t-entelia-engine") in kinds
     assert ("Deployment", "t-entelia-worker-quickstart") in kinds
-    assert ("StatefulSet", "t-entelia-postgres") in kinds and ("Job", "t-entelia-bucket") in kinds
+    assert ("StatefulSet", "t-entelia-postgres") in kinds and (
+        "StatefulSet",
+        "t-entelia-seaweedfs",
+    ) in kinds
     engine = next(
         d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "t-entelia-engine"
     )
     assert engine["spec"]["replicas"] == 1 and engine["spec"]["strategy"]["type"] == "Recreate"
+    prepare = engine["spec"]["template"]["spec"]["initContainers"][0]
+    assert prepare["name"] == "prepare-storage"
+    assert "http://t-entelia-seaweedfs:8333/entelia" in prepare["args"][0]
     container = engine["spec"]["template"]["spec"]["containers"][0]
     assert container["image"] == "ghcr.io/kimgreg/entelia-engine:0.0.3"
     assert container["args"][:3] == ["serve", "--config", "/etc/entelia/engine.yaml"]
@@ -91,6 +105,10 @@ def test_external_storage_renders_without_bundled_pods():
         "s3.createBucket=false",
     )
     assert not any(d["kind"] in ("StatefulSet", "Job") for d in docs)
+    engine = next(
+        d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "t-entelia-engine"
+    )
+    assert "initContainers" not in engine["spec"]["template"]["spec"]
     config = yaml.safe_load(
         next(d for d in docs if d["kind"] == "ConfigMap")["data"]["engine.yaml"]
     )
@@ -98,6 +116,47 @@ def test_external_storage_renders_without_bundled_pods():
     missing = subprocess.run(["helm", "template", "t", str(CHART), "--set", "token.value=x", "--set", "postgres.bundled=false"],
                              capture_output=True, text=True)  # fmt: skip
     assert missing.returncode != 0 and "postgres.dsn" in missing.stderr
+
+
+def kubectl(kubeconfig: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["kubectl", "--kubeconfig", str(kubeconfig), *args], capture_output=True, text=True
+    )
+
+
+def without_watcher(kubeconfig: Path) -> None:
+    """On a host with few inotify instances, kube-proxy fails watching its config file ("too many
+    open files") and Services do not route. Give it the same settings as flags (no file to watch),
+    then restart what could not reach the API meanwhile."""
+    patch = ('[{"op":"replace","path":"/spec/template/spec/containers/0/command","value":'
+             '["/usr/local/bin/kube-proxy","--kubeconfig=/var/lib/kube-proxy/kubeconfig.conf",'
+             '"--hostname-override=$(NODE_NAME)","--cluster-cidr=10.244.0.0/16","--proxy-mode=iptables",'
+             '"--conntrack-max-per-core=0"]}]')  # fmt: skip
+    patched = kubectl(
+        kubeconfig, "-n", "kube-system", "patch", "ds", "kube-proxy", "--type=json", f"-p={patch}"
+    )
+    assert patched.returncode == 0, patched.stderr
+    assert (
+        kubectl(
+            kubeconfig, "-n", "kube-system", "rollout", "status", "ds/kube-proxy", "--timeout=120s"
+        ).returncode
+        == 0
+    )
+    for namespace, deployment in (
+        ("kube-system", "coredns"),
+        ("local-path-storage", "local-path-provisioner"),
+    ):
+        kubectl(kubeconfig, "-n", namespace, "rollout", "restart", f"deploy/{deployment}")
+        done = kubectl(
+            kubeconfig,
+            "-n",
+            namespace,
+            "rollout",
+            "status",
+            f"deploy/{deployment}",
+            "--timeout=180s",
+        )
+        assert done.returncode == 0, done.stderr
 
 
 @pytest.fixture
@@ -109,17 +168,15 @@ def cluster(tmp_path):
         if subprocess.run(["docker", "image", "inspect", image], capture_output=True).returncode:
             pytest.skip(f"{image} is not available locally")
     instances = Path("/proc/sys/fs/inotify/max_user_instances")
-    if instances.exists() and int(instances.read_text()) < 512:
-        pytest.skip(
-            "kind needs more inotify instances than this host allows: "
-            "sudo sysctl fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288"
-        )
+    few_inotify = instances.exists() and int(instances.read_text()) < 512
     name = f"entelia-test-{uuid.uuid4().hex[:6]}"
     kubeconfig = tmp_path / "kubeconfig"
     made = subprocess.run(["kind", "create", "cluster", "--name", name, "--kubeconfig", str(kubeconfig), "--wait", "180s"],
                           capture_output=True, text=True)  # fmt: skip
     try:
         assert made.returncode == 0, made.stderr[-2000:]
+        if few_inotify:
+            without_watcher(kubeconfig)
         for image in IMAGES:
             archive = tmp_path / "image.tar"
             saved = subprocess.run(["docker", "save", "--platform", "linux/amd64", image, "-o", str(archive)],
@@ -138,11 +195,13 @@ def cluster(tmp_path):
 
 
 @pytest.mark.timeout(1200)
-def test_the_quickstart_runs_on_the_chart(cluster):
+def test_the_quickstart_runs_on_the_chart(cluster, tmp_path):
     token = uuid.uuid4().hex
+    values = tmp_path / "local-values.yaml"
+    values.write_text(LOCAL_VALUES)
     installed = subprocess.run(
-        ["helm", "--kubeconfig", str(cluster), "install", "t", str(CHART), *LOCAL, "--set", f"token.value={token}",
-         "--set", "engine.image.pullPolicy=Never", "--wait", "--timeout", "8m"], capture_output=True, text=True,
+        ["helm", "--kubeconfig", str(cluster), "install", "t", str(CHART), "-f", str(values), "--set", f"token.value={token}",
+         "--wait", "--timeout", "8m"], capture_output=True, text=True,
     )  # fmt: skip
     assert installed.returncode == 0, installed.stderr[-3000:]
     port = free_port()

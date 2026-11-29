@@ -83,23 +83,4 @@ metadata:
 spec:
   selector: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: seaweedfs}
   ports: [{port: 8333}]
----
-{{- if .Values.s3.createBucket }}
-apiVersion: batch/v1
-kind: Job
-metadata:
-  name: {{ include "entelia.fullname" . }}-bucket
-  labels: {{- include "entelia.labels" . | nindent 4 }}
-spec:
-  backoffLimit: 60
-  template:
-    spec:
-      restartPolicy: OnFailure
-      containers:
-        - name: bucket
-          image: {{ (index .Values.workers 0).image.repository | default "ghcr.io/kimgreg/entelia" }}:{{ (index .Values.workers 0).image.tag | default .Chart.AppVersion }}
-          command: ["python", "-c"]
-          args:
-            - "import urllib.request as u; u.urlopen(u.Request('{{ include "entelia.s3Endpoint" . }}/{{ .Values.s3.bucket }}', method='PUT'), timeout=10)"
-{{- end }}
 {{- end }}

@@ -44,17 +44,34 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 10001}
       {{- if or .Values.postgres.bundled .Values.s3.bundled }}
       initContainers:
-        - name: wait-for-storage
-          image: {{ include "entelia.engineImage" . }}
-          imagePullPolicy: {{ .Values.engine.image.pullPolicy }}
-          command: ["bash", "-c"]
+        # the bundled storage: wait until PostgreSQL and S3 answer, and make the bucket
+        - name: prepare-storage
+          image: {{ .Values.tools.image.repository }}:{{ .Values.tools.image.tag | default .Chart.AppVersion }}
+          imagePullPolicy: {{ .Values.tools.image.pullPolicy }}
+          command: ["python", "-c"]
           args:
             - |
+              import socket, time, urllib.request, urllib.error
+              def wait(host, port):
+                  while True:
+                      try:
+                          socket.create_connection((host, port), 2).close(); return
+                      except OSError:
+                          time.sleep(1)
               {{- if .Values.postgres.bundled }}
-              until (echo > /dev/tcp/{{ include "entelia.fullname" . }}-postgres/5432) 2>/dev/null; do sleep 1; done
+              wait("{{ include "entelia.fullname" . }}-postgres", 5432)
               {{- end }}
-              {{- if .Values.s3.bundled }}
-              until (echo > /dev/tcp/{{ include "entelia.fullname" . }}-seaweedfs/8333) 2>/dev/null; do sleep 1; done
+              {{- if and .Values.s3.bundled .Values.s3.createBucket }}
+              wait("{{ include "entelia.fullname" . }}-seaweedfs", 8333)
+              while True:
+                  try:
+                      urllib.request.urlopen(urllib.request.Request("{{ include "entelia.s3Endpoint" . }}/{{ .Values.s3.bucket }}", method="PUT"), timeout=10)
+                      break
+                  except urllib.error.HTTPError as e:
+                      if e.code == 409: break
+                      time.sleep(1)
+                  except OSError:
+                      time.sleep(1)
               {{- end }}
       {{- end }}
       containers:

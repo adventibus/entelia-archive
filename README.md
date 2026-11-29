@@ -137,5 +137,5 @@ cargo test --workspace                            # kernel, stores, engine, Rust
 ```
 
 The server tests need Docker with `postgres:16-alpine` and `chrislusf/seaweedfs:4.55`. The
-console test needs Playwright and Chrome. The Helm install test needs kind. Each is skipped
+console test needs Playwright and Chrome. The Helm install test needs kind and the locally built images. Each is skipped
 without its requirements.

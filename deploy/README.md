@@ -9,7 +9,7 @@ workspace provider, and **workers** anywhere that can reach it.
 | one machine | `entelia runtime --config runtime.yaml`: the Runtime Manager supervises the engine and workers; the console shows them | `tests/sdk`, `tests/console` |
 | [docker](docker) | `entelia-engine` (engine and console, server build) and `entelia` (Python workers with the standard extensions) | built for the others |
 | [compose](compose) | engine, PostgreSQL, SeaweedFS and a Python worker | `deploy/tests/test_compose.py` |
-| [helm](helm/entelia) | one engine, workers from values, bundled or external PostgreSQL and S3 | `deploy/tests/test_helm.py` (rendering; install on kind) |
+| [helm](helm/entelia) | one engine, workers from values, bundled or external PostgreSQL and S3 | `deploy/tests/test_helm.py` (rendering, and an install on kind) |
 
 ## The engine
 
@@ -55,8 +55,9 @@ kubectl port-forward svc/e-entelia-engine 8080:8080      # the console at http:/
 Workers are a list in values. Each entry is any image (any language), with its arguments,
 replicas and environment.
 
-The install test needs kind. kind needs more inotify instances than most hosts allow by
-default: `sudo sysctl fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288`.
+The install test (`deploy/tests/test_helm.py`) makes a kind cluster, installs the chart with the
+local images and runs the quickstart through it. On a host with few inotify instances it runs
+kube-proxy without its config-file watcher, so it needs no `sysctl`.
 
 ## Delivery
 

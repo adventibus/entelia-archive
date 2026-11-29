@@ -43,6 +43,14 @@ s3:
   accessKey: entelia
   secretKey: entelia
 
+# The image of the init step that waits for the bundled storage and makes the bucket (any image
+# with Python 3; the worker image by default).
+tools:
+  image:
+    repository: ghcr.io/kimgreg/entelia
+    tag: ""
+    pullPolicy: IfNotPresent
+
 # Workers: each entry is a Deployment of a worker image (any language) that connects to the
 # engine. ENTELIA_URL and ENTELIA_TOKEN are set; POD_IP is set for the data plane, and a worker
 # that serves effects listens on `dataPlanePort` and advertises http://$(POD_IP):port.
