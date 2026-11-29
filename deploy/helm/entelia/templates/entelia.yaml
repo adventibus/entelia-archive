@@ -18,6 +18,9 @@ metadata:
   labels: {{- include "entelia.labels" . | nindent 4 }}
 spec:
   type: {{ .Values.api.service.type }}
+  {{- if .Values.agentWorkers.enabled }}
+  sessionAffinity: ClientIP  # a worker's session lives in one API process
+  {{- end }}
   selector: {{- include "entelia.selector" . | nindent 4 }}
     app.kubernetes.io/component: api
   ports: [{name: http, port: {{ .Values.api.service.port }}, targetPort: 8080}]

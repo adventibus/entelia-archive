@@ -6,7 +6,9 @@ What must hold
     become ready (the init step waits for the store and makes the bucket);
   * the survey's crashing child kills the pod's process; Kubernetes restarts it and the job
     completes, the person answering in the console;
-  * the console shows the tree, the S3 files and the events.
+  * the console shows the tree, the S3 files and the events;
+  * with `agentWorkers` (survey-workers-values.yaml) the chart renders protocol worker pods that
+    need only the API's address and the token, and no in-engine executors.
 Needs Docker, kind, kubectl and helm, and the images `entelia-survey:local`
 (examples/survey/Dockerfile), `postgres:16-alpine`, `chrislusf/seaweedfs:4.55`; skipped without.
 The cluster is made for the test, with its own kubeconfig, and deleted after.
@@ -40,6 +42,27 @@ def test_the_chart_lints_and_needs_a_token() -> None:
     assert lint.returncode == 0, lint.stdout
     bare = subprocess.run(["helm", "template", "t", str(CHART)], capture_output=True, text=True)
     assert bare.returncode != 0 and "require a token" in bare.stderr
+
+
+def test_agent_workers_render_only_when_enabled() -> None:
+    if shutil.which("helm") is None:
+        pytest.skip("helm is not available")
+    plain = subprocess.run(["helm", "template", "t", str(CHART), "--set", "token.value=x"],
+                           capture_output=True, text=True)  # fmt: skip
+    assert plain.returncode == 0 and "agent-workers" not in plain.stdout
+    assert "sessionAffinity" not in plain.stdout
+    workers = subprocess.run(
+        ["helm", "template", "t", str(CHART), "--set", "token.value=x", "-f",
+         str(VALUES.with_name("survey-workers-values.yaml"))], capture_output=True, text=True,
+    )  # fmt: skip
+    assert workers.returncode == 0, workers.stderr
+    docs = [d for d in workers.stdout.split("\n---") if "kind: Deployment" in d]
+    agent = next(d for d in docs if "name: t-entelia-agent-workers" in d)
+    assert '"http://t-entelia-api:8080"' in agent and "worker.yaml" in agent
+    assert "ENTELIA_TOKEN" in agent and "ENTELIA_PG_DSN" not in agent  # only the API and token
+    assert "replicas: 2" in agent
+    assert not any("name: t-entelia-workers" in d for d in docs)  # no in-engine executors
+    assert "sessionAffinity: ClientIP" in workers.stdout
 
 
 @pytest.fixture
@@ -95,10 +118,13 @@ def port_forward(kubeconfig: Path, service: str, port: int) -> tuple[subprocess.
 
 
 @pytest.mark.timeout(1200)
-def test_the_survey_runs_on_the_chart(cluster) -> None:
+@pytest.mark.parametrize("layout", ["engine", "workers"])
+def test_the_survey_runs_on_the_chart(cluster, layout) -> None:
+    values = VALUES if layout == "engine" else VALUES.with_name("survey-workers-values.yaml")
+    crashing = ("api", "workers") if layout == "engine" else ("agent-workers",)
     token = uuid.uuid4().hex
     installed = subprocess.run(
-        ["helm", "--kubeconfig", str(cluster), "install", "t", str(CHART), "-f", str(VALUES),
+        ["helm", "--kubeconfig", str(cluster), "install", "t", str(CHART), "-f", str(values),
          "--set", f"token.value={token}", "--wait", "--timeout", "6m"],
         capture_output=True, text=True,
     )  # fmt: skip
@@ -125,7 +151,7 @@ def test_the_survey_runs_on_the_chart(cluster) -> None:
     restarts = sorted(
         status["restartCount"]
         for pod in pods
-        if pod["metadata"]["labels"].get("app.kubernetes.io/component") in ("api", "workers")
+        if pod["metadata"]["labels"].get("app.kubernetes.io/component") in crashing
         for status in pod["status"]["containerStatuses"]
     )
     assert restarts == [0, 1]  # the crash took one pod's process down, once

@@ -1,0 +1,24 @@
+# The survey with its agents in protocol workers (image built from examples/survey/Dockerfile):
+# the API and console run no agent code; two agent workers serve the survey.
+image: {repository: entelia-survey, tag: local}
+config: |
+  runtime: {lease_ttl: 5, beat: 1}
+workers: {replicas: 0}
+agentWorkers:
+  enabled: true
+  replicas: 2
+  config: |
+    agents:
+      survey:
+        entry: examples.survey.agents:Survey
+        version: 1.0.0
+        input: {type: object, required: [sites]}
+        spawns: [inspect]
+        reads: [finding]
+        writes: [survey_report]
+      inspect:
+        entry: examples.survey.agents:Inspect
+        version: 1.0.0
+        tools: [survey.measure]
+        writes: [finding]
+    tools: [examples.survey.tools]

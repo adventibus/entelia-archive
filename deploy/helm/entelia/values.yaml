@@ -22,6 +22,16 @@ api:
 workers:
   replicas: 1
   resources: {}
+# Agents outside the engine: workers that speak the execution protocol to the API and run the
+# agent types and tools `config` (a worker.yaml) names. The image must hold that code (default:
+# the chart's image). Each worker keeps its session on one API pod (the API Service uses
+# ClientIP affinity while this is on); steps are leased by the pods whose workers serve them.
+agentWorkers:
+  enabled: false
+  replicas: 2
+  image: {}        # {repository, tag}: default the chart's image
+  config: ""
+  resources: {}
 console:
   enabled: true
   service: {type: ClusterIP, port: 8790}
