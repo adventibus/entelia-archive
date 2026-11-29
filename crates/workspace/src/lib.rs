@@ -1,5 +1,5 @@
 //! The workspace port: files under a workspace id. The engine reads and writes workspaces only
-//! through it; a provider crate (`entelia-workspace-local`, `entelia-workspace-s3`, ...)
+//! through it; a provider crate (`entelia-workspace-fs`, `entelia-workspace-s3`, ...)
 //! implements it and offers a factory the distribution registers under a name
 //! (`workspace: {provider: <name>, ...}`).
 

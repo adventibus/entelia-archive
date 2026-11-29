@@ -1,6 +1,6 @@
 [package]
-name = "entelia-workspace-local"
-description = "entelia's workspaces in a local folder (the engine's workspace-local feature)"
+name = "entelia-workspace-fs"
+description = "entelia's workspaces on a filesystem path: a local disk, a shared volume, NFS or CSI (the engine's workspace-fs feature)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

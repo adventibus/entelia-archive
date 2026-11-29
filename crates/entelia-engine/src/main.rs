@@ -12,9 +12,12 @@ fn main() {
     {
         providers = providers.store("postgres", entelia_store_postgres::factory);
     }
-    #[cfg(feature = "workspace-local")]
+    #[cfg(feature = "workspace-fs")]
     {
-        providers = providers.workspace("local", entelia_workspace_local::factory);
+        // `local` is the name 0.0.2 configurations use; removed at 0.1.0
+        providers = providers
+            .workspace("fs", entelia_workspace_fs::factory)
+            .workspace("local", entelia_workspace_fs::factory);
     }
     #[cfg(feature = "effect-mcp")]
     {
@@ -26,11 +29,11 @@ fn main() {
     }
     // standalone: one binary, no services; a configuration's store and workspace sections
     // choose others (postgres, s3) as a chart chooses external services over bundled ones
-    #[cfg(all(feature = "store-sqlite", feature = "workspace-local"))]
+    #[cfg(all(feature = "store-sqlite", feature = "workspace-fs"))]
     {
         providers = providers
             .default_section("store", serde_json::json!({"provider": "sqlite", "path": "engine.db"}))
-            .default_section("workspace", serde_json::json!({"provider": "local", "root": "workspaces"}));
+            .default_section("workspace", serde_json::json!({"provider": "fs", "root": "workspaces"}));
     }
     entelia_engine::main_with(providers);
 }

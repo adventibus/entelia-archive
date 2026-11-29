@@ -33,7 +33,7 @@ def test_the_built_in_providers_are_entry_points() -> None:
     stores = {e.name for e in entry_points(group="entelia.stores")}
     workspaces = {e.name for e in entry_points(group="entelia.workspaces")}
     assert {"sqlite", "memory", "postgres"} <= stores
-    assert {"local", "memory", "s3"} <= workspaces
+    assert {"fs", "local", "memory", "s3"} <= workspaces
 
 
 def test_the_rust_engine_library_names_no_provider() -> None:

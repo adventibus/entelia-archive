@@ -1,7 +1,7 @@
 # The orders sample, standalone: `entelia run order --config examples/orders/entelia.yaml
 #   --input '{"order_id": "o1", "item": "lamp", "qty": 2, "amount": 30, "address": "1 Main St"}'`
 store: {provider: sqlite, path: .entelia/orders.db}
-workspace: {provider: local, root: .entelia/orders}
+workspace: {provider: fs, root: .entelia/orders}
 runtime: {concurrency: 8}
 effect_providers:
   python: {provider: python, module: examples.orders.tools}

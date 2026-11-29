@@ -99,7 +99,7 @@ class Stack:
         self.config = tmp_path / "engine.yaml"
         self.config.write_text(json.dumps({
             "store": store or {"provider": "sqlite", "path": str(tmp_path / "engine.db")},
-            "workspace": workspace or {"provider": "local", "root": str(tmp_path / "workspaces")},
+            "workspace": workspace or {"provider": "fs", "root": str(tmp_path / "workspaces")},
             "runtime": {"lease_ttl": 2, "beat": 0.2, "scan_every": 0.05},
             **({"plugins": plugins} if plugins else {}),
         }))  # fmt: skip

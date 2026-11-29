@@ -1,4 +1,5 @@
-//! Workspaces in a local folder (`workspace: {provider: local, root}`): `<root>/<workspace id>/<path>`, the same layout as the Python
+//! Workspaces on a filesystem path (`workspace: {provider: fs, root}`; `local` is an alias):
+//! `<root>/<workspace id>/<path>`, the same layout as the Python
 //! engine's `LocalWorkspace`, so either engine reads the files the other wrote. Paths are
 //! relative and clean; a path that would leave the workspace is refused.
 
@@ -124,7 +125,8 @@ impl Workspace for Workspaces {
     }
 }
 
-/// `workspace: {provider: local, root?}`: `root` relative to the configuration's folder.
+/// `workspace: {provider: fs, root?}`: `root` relative to the configuration's folder. The path
+/// may be a local disk, a shared volume, NFS or a CSI mount: the deployment decides.
 pub fn factory(settings: &Map<String, Value>, base: &Path) -> Result<Box<dyn Workspace>, String> {
     if let Some(unknown) = settings.keys().find(|k| *k != "root") {
         return Err(format!("unknown setting {unknown:?}; known: [\"root\"]"));

@@ -108,7 +108,7 @@ it again on the same folder: it continues from the last committed step.
 ```yaml
 # entelia.yaml
 store: {provider: sqlite, path: ./entelia.db}
-workspace: {provider: local, root: ./workspaces}
+workspace: {provider: fs, root: ./workspaces}
 runtime: {concurrency: 16, executors: 1}
 plugins: [agent-llm, effect-mcp, my-package]          # installed plugins are enabled by name
 effect_providers:
@@ -163,7 +163,6 @@ pip install "entelia[all]"
 | `effect-mcp` | `entelia.providers.effect.mcp` | MCP servers (HTTP, stdio, in memory) as tool providers |
 | `effect-opensandbox` | `entelia.providers.effect.opensandbox` | shell commands in OpenSandbox sandboxes as a durable effect |
 | `agent-llm` | `entelia.agents.llm` | model-driven agents: `AgenticAgent`, models as tools, skills, decider, sequence and fan-out |
-| `agent-coding` | `entelia.agents.coding` | a coding agent and a durable terminal session |
 | `trace-otel` | (hook) | spans per step and effect call through the OpenTelemetry API |
 | `server` | `entelia.server` | `entelia serve`: the runtime over HTTP |
 | `console` | `entelia.console` | the web console over the runtime API (`python -m entelia.console`) |

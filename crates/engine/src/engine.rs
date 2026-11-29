@@ -419,6 +419,26 @@ impl Engine {
         self.hub.lock().unwrap().types.get(name).cloned()
     }
 
+    pub(crate) fn agent_type_named(&self, name: &str) -> Option<AgentType> {
+        self.agent_type(name)
+    }
+
+    pub(crate) fn agent_types(&self) -> Vec<AgentType> {
+        self.hub.lock().unwrap().types.values().cloned().collect()
+    }
+
+    pub(crate) fn tool_defs(&self) -> Vec<ToolDef> {
+        self.hub.lock().unwrap().tools.values().cloned().collect()
+    }
+
+    pub(crate) fn running_steps(&self) -> usize {
+        self.running.lock().unwrap().len()
+    }
+
+    pub(crate) fn workspace_for(&self, agent_id: &str) -> String {
+        self.workspace_of(agent_id)
+    }
+
     pub fn registry(&self) -> Value {
         let lifecycles = self.lifecycles();
         let hub = self.hub.lock().unwrap();
@@ -794,17 +814,61 @@ impl Engine {
             return finish(&mut crossing, error_value("invalid", &why));
         }
         let keyed = kind == "deduplicated";
+        let scope = self.task(a)["workspace"].clone();
+        // the journal (the Python engine's): a keyed call is recorded before it is sent
+        let mut key = key;
         if keyed {
-            let key = key.clone().unwrap();
-            if let Ok(Some(entry)) = self.store.call_get(&key) {
-                if entry.get("status") == Some(&json!("completed")) && entry.get("result").is_some() {
-                    crossing["recorded"] = json!(true);
-                    return finish(&mut crossing, json!({"result": entry["result"]}));
+            let journal_key = key.clone().unwrap();
+            let mut request = Map::new();
+            for (k, v) in binding.as_object().cloned().unwrap_or_default() {
+                if k != "policy_digest" {
+                    request.insert(k, v);
                 }
             }
-            let _ = self.store.call_put(&key, &a.record.id, &json!({"status": "started", "effect": effect, "step": a.record.step}));
+            let digest = digest_of(&json!({
+                "binding": request, "operation": tool.operation, "arguments": arguments,
+                "workspace": a.workspace, "scope": scope,
+            }));
+            let (entry, created) = match self.store.begin_call(&a.record.id, &journal_key, &effect, &digest, now()) {
+                Ok(found) => found,
+                Err(e) => {
+                    a.state.lock().unwrap().blocked = Some(format!("{effect}: {e}"));
+                    return finish(&mut crossing, error_value("refused", &e.to_string()));
+                }
+            };
+            let generation = entry.get("generation").and_then(Value::as_i64).unwrap_or(0);
+            if !created {
+                let status = entry["status"].as_str().unwrap_or("").to_string();
+                crossing["earlier"] = json!(status);
+                if status == "completed" && entry.get("result").is_some() {
+                    return finish(&mut crossing, json!({"result": entry["result"]}));
+                }
+                if status == "replay" || status == "failed" {
+                    let mut detail = Map::new();
+                    detail.insert("generation".into(), json!(generation));
+                    let _ = self.store.end_call(&journal_key, "sent", None, &detail);
+                }
+                if status == "indeterminate" && entry.get("clear_by") == Some(&json!("operator")) {
+                    let reason = format!("{effect}: the outcome of call {journal_key} is unknown; an operator must resolve it");
+                    a.state.lock().unwrap().blocked = Some(reason.clone());
+                    return finish(&mut crossing, error_value("indeterminate", &reason));
+                }
+                // otherwise sent again: a deduplicated provider applies a key once
+            }
+            // an operator's replay is a new request to the provider: a new generation of the key
+            if generation > 0 {
+                key = Some(format!("{journal_key}~g{generation}"));
+            }
+            key = key.or(Some(journal_key));
         }
-        let scope = self.task(a)["workspace"].clone();
+        let journal_key = body.get("idempotency_key").and_then(Value::as_str).map(String::from).or_else(|| call_name.map(|n| a.record.key(&["call", n])));
+        let settle = |status: &str, detail: Value| {
+            if keyed {
+                if let Some(k) = &journal_key {
+                    let _ = self.store.end_call(k, status, None, detail.as_object().unwrap_or(&Map::new()));
+                }
+            }
+        };
         let timeout = tool.policy.get("timeout").and_then(Value::as_f64).unwrap_or(30.0);
         for n in 1..=tool.max_attempts() {
             crossing["attempts"] = json!(n);
@@ -842,9 +906,7 @@ impl Engine {
                 Ok(Some(report)) => report,
                 _ => {
                     // the worker went away or never answered: the outcome is unknown
-                    if keyed {
-                        let _ = self.store.call_put(key.as_ref().unwrap(), &a.record.id, &json!({"status": "indeterminate", "effect": effect, "clear_by": "operator"}));
-                    }
+                    settle("indeterminate", json!({"clear_by": "operator"}));
                     a.state.lock().unwrap().blocked = Some(format!("{effect}: no report from the worker"));
                     return finish(&mut crossing, error_value("indeterminate", "no report from the worker"));
                 }
@@ -857,15 +919,11 @@ impl Engine {
                             return finish(&mut crossing, error_value("failed", &format!("result breaks its schema: {why}")));
                         }
                     }
-                    if keyed {
-                        let _ = self.store.call_put(key.as_ref().unwrap(), &a.record.id, &json!({"status": "completed", "effect": effect, "result": result}));
-                    }
+                    settle("completed", json!({}));
                     return finish(&mut crossing, json!({"result": result}));
                 }
                 Some("unknown") => {
-                    if keyed {
-                        let _ = self.store.call_put(key.as_ref().unwrap(), &a.record.id, &json!({"status": "indeterminate", "effect": effect, "clear_by": "operator"}));
-                    }
+                    settle("indeterminate", json!({"clear_by": "operator"}));
                     let message = report.pointer("/error/message").and_then(Value::as_str).unwrap_or("outcome unknown").to_string();
                     a.state.lock().unwrap().blocked = Some(format!("{effect}: {message}"));
                     return finish(&mut crossing, error_value("indeterminate", &message));
@@ -877,9 +935,7 @@ impl Engine {
                     if retryable && n < tool.max_attempts() {
                         continue;
                     }
-                    if keyed {
-                        let _ = self.store.call_put(key.as_ref().unwrap(), &a.record.id, &json!({"status": "failed", "effect": effect, "error": message}));
-                    }
+                    settle("failed", json!({"error": message.chars().take(300).collect::<String>()}));
                     return finish(&mut crossing, error_value(&class, &message));
                 }
             }
@@ -1417,6 +1473,9 @@ impl Engine {
     }
 
     fn tick(self: &Arc<Self>) {
+        // maintenance mode (store-wide): messages, signals and intents are still applied,
+        // running steps finish, no new step starts
+        let held = self.maintenance();
         let work = match self.store.scan_work() {
             Ok(work) => work,
             Err(e) => {
@@ -1428,7 +1487,7 @@ impl Engine {
             if self.running.lock().unwrap().contains(&record.id) {
                 continue;
             }
-            if let Err(e) = self.process(record.clone()) {
+            if let Err(e) = self.process(record.clone(), held) {
                 match e {
                     StoreError::Busy(_) | StoreError::Conflict(_) => {}
                     other => eprintln!("{}: {other}", record.id),
@@ -1437,7 +1496,7 @@ impl Engine {
         }
     }
 
-    fn process(self: &Arc<Self>, record: Record) -> Result<(), StoreError> {
+    fn process(self: &Arc<Self>, record: Record, held: bool) -> Result<(), StoreError> {
         let now_ = now();
         if self.store.lease(&record.id)?.is_some_and(|l| l.valid(now_)) {
             return Ok(());
@@ -1445,7 +1504,7 @@ impl Engine {
         let record = self.apply_inbox(record)?;
         let record = self.resolve(record)?;
         let record = self.carry_out(record)?;
-        if is_runnable(&record, None, now()) && self.serving(&record.agent) && self.pinned_lifecycle(&record) != "retired" {
+        if !held && is_runnable(&record, None, now()) && self.serving(&record.agent) && self.pinned_lifecycle(&record) != "retired" {
             self.start(record);
         }
         Ok(())

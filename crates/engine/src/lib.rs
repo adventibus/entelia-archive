@@ -11,6 +11,7 @@
 
 pub mod engine;
 pub mod http;
+mod operate;
 mod servers;
 mod schema;
 mod versions;

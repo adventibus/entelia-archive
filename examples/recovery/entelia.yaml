@@ -3,7 +3,7 @@
 #     --input '{"slow": true}'      # Ctrl-C or kill -9 during transform
 #   entelia resume p1 --config examples/recovery/entelia.yaml
 store: {provider: sqlite, path: .entelia/recovery.db}
-workspace: {provider: local, root: .entelia/recovery}
+workspace: {provider: fs, root: .entelia/recovery}
 runtime: {lease_ttl: 1, beat: 0.2, scan_every: 0.05}
 agents:
   pipeline:

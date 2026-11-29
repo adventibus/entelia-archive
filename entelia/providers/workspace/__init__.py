@@ -495,8 +495,9 @@ class MemoryWorkspace:
         return None
 
 
-def local_from_config(settings: dict[str, Any], base: Path | None = None) -> LocalWorkspace:
-    """`workspace: {provider: local, root?}` (the `local` workspace provider)."""
+def fs_from_config(settings: dict[str, Any], base: Path | None = None) -> LocalWorkspace:
+    """`workspace: {provider: fs, root?}`: workspaces on a filesystem path (a local disk, a shared
+    volume, NFS or a CSI mount: the deployment decides). `local` is the 0.0.2 name for it."""
     from ...ports.settings import known, path
 
     known(settings, ("root",))
@@ -518,6 +519,6 @@ __all__ = [
     "MemoryFiles",
     "MemoryWorkspace",
     "ScopedFiles",
-    "local_from_config",
+    "fs_from_config",
     "memory_from_config",
 ]

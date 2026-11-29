@@ -63,6 +63,14 @@ pub fn router(app: App) -> Router {
         .route("/agents", get(runs).post(spawn))
         .route("/agents/{*rest}", any(agent_route))
         .route("/questions", get(questions))
+        .route("/faults", get(faults))
+        .route("/metrics", get(metrics))
+        .route("/maintenance", get(maintenance).post(set_maintenance))
+        .route("/openapi.json", get(openapi))
+        .route("/registry/agents", get(registry_agents))
+        .route("/registry/tools", get(registry_tools))
+        .route("/registry/providers", get(registry_providers))
+        .route("/calls/{*rest}", post(resolve))
         .route("/questions/{*rest}", post(answer))
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)
@@ -243,10 +251,51 @@ async fn agent_route(
         };
         let signal = body.get("signal").cloned().unwrap_or(Value::Null);
         let signal = if signal == json!("USR") { json!(["USR", body.get("message").cloned().unwrap_or(Value::Null)]) } else { signal };
-        return engine.signal(id, &signal).map(|_| ok(json!({"ok": true}))).unwrap_or_else(fail);
+        return engine.signal(id, &signal).map(|_| StatusCode::NO_CONTENT.into_response()).unwrap_or_else(fail);
+    }
+    if let Some(id) = rest.strip_suffix("/repin") {
+        if method != Method::POST {
+            return fail(refused(405, "POST to repin"));
+        }
+        return engine.repin(id).map(ok).unwrap_or_else(fail);
+    }
+    if let Some(root) = rest.strip_suffix("/budget") {
+        if method == Method::POST {
+            let body = match body_of(&bytes) {
+                Ok(b) => b,
+                Err(e) => return fail(e),
+            };
+            return engine.set_budget(root, body.get("limit")).map(ok).unwrap_or_else(fail);
+        }
+        return ok(engine.budget(root));
     }
     if method != Method::GET {
         return fail(refused(405, "not allowed"));
+    }
+    if let Some(id) = rest.strip_suffix("/history") {
+        return engine.history(id).map(ok).unwrap_or_else(fail);
+    }
+    if let Some(id) = rest.strip_suffix("/calls") {
+        return engine.calls_of(id).map(ok).unwrap_or_else(fail);
+    }
+    if let Some(id) = rest.strip_suffix("/attempts") {
+        return engine.attempts(id).map(ok).unwrap_or_else(fail);
+    }
+    if let Some(root) = rest.strip_suffix("/files") {
+        let prefix = query.get("prefix").map(String::as_str).unwrap_or("");
+        return engine.root_files(root, prefix).map(ok).unwrap_or_else(fail);
+    }
+    if let Some(root) = rest.strip_suffix("/file") {
+        let Some(path) = query.get("path").filter(|p| !p.is_empty()) else { return fail(refused(400, "give ?path=")) };
+        return match engine.root_file(root, path) {
+            Ok(bytes) => ([("content-type", "application/octet-stream")], bytes).into_response(),
+            Err(e) => fail(e),
+        };
+    }
+    if let Some(root) = rest.strip_suffix("/events") {
+        let since = query.get("since").and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+        let follow = query.get("follow").map(String::as_str) != Some("0");
+        return events(app.engine.clone(), root.to_string(), since, follow);
     }
     if query.get("tree").is_some_and(|t| !t.is_empty() && t != "0") {
         return engine.tree(&rest).map(ok).unwrap_or_else(fail);
@@ -269,4 +318,100 @@ async fn answer(State(app): State<App>, Path(rest): Path<String>, bytes: Bytes) 
     let Some(answer) = body.get("answer") else { return fail(refused(400, "'answer' is required")) };
     let by = body.get("by").and_then(Value::as_str).unwrap_or("person");
     app.engine.answer(question, answer, by).map(|_| StatusCode::NO_CONTENT.into_response()).unwrap_or_else(fail)
+}
+
+/// Server-sent events from the durable log: every event after `since` (`id` is its sequence),
+/// then, when following, new ones as they are written, with a keep-alive comment while quiet.
+fn events(engine: Arc<Engine>, root: String, since: i64, follow: bool) -> Response {
+    if engine.tree(&root).is_err() {
+        return fail(refused(404, "no such root"));
+    }
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<String, std::io::Error>>(64);
+    tokio::spawn(async move {
+        let mut last = since;
+        let mut quiet = 0u32;
+        loop {
+            let found = engine.events(&root, last).unwrap_or_default();
+            for event in &found {
+                last = event["seq"].as_i64().unwrap_or(last);
+                let line = format!("id: {last}\ndata: {}\n\n", entelia_store::pyjson::dumps(event));
+                if tx.send(Ok(line)).await.is_err() {
+                    return;
+                }
+            }
+            if !follow {
+                return;
+            }
+            quiet = if found.is_empty() { quiet + 1 } else { 0 };
+            if quiet >= 30 {
+                quiet = 0;
+                if tx.send(Ok(": keep-alive\n\n".into())).await.is_err() {
+                    return;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        }
+    });
+    let stream = futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|item| (item, rx)) });
+    (
+        [("content-type", "text/event-stream"), ("cache-control", "no-cache")],
+        axum::body::Body::from_stream(stream),
+    )
+        .into_response()
+}
+
+async fn faults(State(app): State<App>) -> Response {
+    ok(app.engine.faults())
+}
+
+async fn metrics(State(app): State<App>, Query(query): Query<HashMap<String, String>>) -> Response {
+    let found = app.engine.metrics();
+    if query.get("format").map(String::as_str) == Some("json") {
+        return ok(found);
+    }
+    ([("content-type", "text/plain; version=0.0.4")], crate::operate::prometheus(&found)).into_response()
+}
+
+async fn maintenance(State(app): State<App>) -> Response {
+    ok(json!({"on": app.engine.maintenance()}))
+}
+
+async fn set_maintenance(State(app): State<App>, bytes: Bytes) -> Response {
+    let body = match body_of(&bytes) {
+        Ok(b) => b,
+        Err(e) => return fail(e),
+    };
+    let Some(on) = body.get("on").and_then(Value::as_bool) else { return fail(refused(400, "'on' must be true or false")) };
+    app.engine.set_maintenance(on).map(|on| ok(json!({"on": on}))).unwrap_or_else(fail)
+}
+
+/// The API as an OpenAPI 3.1 document: the one document both engines serve
+/// (docs/openapi.json, generated from the Python engine's route table and checked by a test).
+async fn openapi() -> Response {
+    ([("content-type", "application/json")], include_str!("../../../docs/openapi.json")).into_response()
+}
+
+async fn registry_agents(State(app): State<App>) -> Response {
+    ok(app.engine.registry_agents())
+}
+
+async fn registry_tools(State(app): State<App>) -> Response {
+    ok(app.engine.registry_tools())
+}
+
+async fn registry_providers(State(app): State<App>) -> Response {
+    ok(app.engine.registry_providers())
+}
+
+/// `POST /calls/<key>/resolve`: keys hold slashes.
+async fn resolve(State(app): State<App>, Path(rest): Path<String>, bytes: Bytes) -> Response {
+    let Some(key) = rest.strip_suffix("/resolve") else { return fail(refused(404, "POST /calls/<key>/resolve")) };
+    let body = match body_of(&bytes) {
+        Ok(b) => b,
+        Err(e) => return fail(e),
+    };
+    let Some(outcome) = body.get("outcome").and_then(Value::as_str) else {
+        return fail(refused(400, "'outcome' must be completed, failed or replay"));
+    };
+    app.engine.resolve_call(key, outcome, body.get("result"), "operator").map(ok).unwrap_or_else(fail)
 }

@@ -1,4 +1,4 @@
 # An engine with no agents of its own: workers bring them (examples/survey/worker.yaml).
 store: {provider: sqlite, path: .entelia/engine.db}
-workspace: {provider: local, root: .entelia/engine}
+workspace: {provider: fs, root: .entelia/engine}
 runtime: {lease_ttl: 2, beat: 0.2, scan_every: 0.05}

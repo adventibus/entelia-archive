@@ -134,3 +134,13 @@ def test_the_store_contract_and_configuration_are_the_listed_ones() -> None:
     assert methods == TABLES
     assert set(SECTIONS) >= {"runtime", "store", "workspace", "plugins", "agents"}
     assert "limits" in RUNTIME_KEYS
+
+
+def test_the_shared_openapi_document_is_current() -> None:
+    """docs/openapi.json is what both engines serve at `/openapi.json` (the Rust engine includes
+    the file): regenerate it from the route table when a route changes."""
+    import json
+    from pathlib import Path
+
+    written = json.loads((Path(__file__).parents[1] / "docs" / "openapi.json").read_text())
+    assert written == document()

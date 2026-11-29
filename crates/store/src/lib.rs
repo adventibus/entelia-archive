@@ -100,6 +100,37 @@ pub trait Tx {
     fn call_get(&mut self, key: &str) -> Result<Option<String>>;
     fn call_put(&mut self, key: &str, agent: &str, body: &str) -> Result<()>;
     fn ids(&mut self, which: Ids) -> Result<Vec<String>>;
+    /// The agent's history rows: (revision, body), in revision order.
+    fn history_read(&mut self, agent: &str) -> Result<Vec<(i64, String)>>;
+    /// The root's event bodies after `after`, in sequence order.
+    fn events_read(&mut self, root: &str, after: i64) -> Result<Vec<String>>;
+    /// The agent's journaled call bodies, in the order they were first written.
+    fn calls_of(&mut self, agent: &str) -> Result<Vec<String>>;
+}
+
+/// A history delta applied to the record before it (the Python engine writes deltas between
+/// checkpoints: `{"=": value}`, `{"+": items}`, `{"-": keys, "{": {key: delta}}`).
+pub fn patch(old: &Value, delta: &Value) -> Value {
+    if delta.is_null() {
+        return old.clone();
+    }
+    if let Some(v) = delta.get("=") {
+        return v.clone();
+    }
+    if let Some(Value::Array(more)) = delta.get("+") {
+        let mut items = old.as_array().cloned().unwrap_or_default();
+        items.extend(more.iter().cloned());
+        return Value::Array(items);
+    }
+    let base = old.as_object().cloned().unwrap_or_default();
+    let removed: Vec<&str> = delta.get("-").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    let mut result: serde_json::Map<String, Value> = base.iter().filter(|(k, _)| !removed.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
+    if let Some(Value::Object(inner)) = delta.get("{") {
+        for (k, d) in inner {
+            result.insert(k.clone(), patch(base.get(k).unwrap_or(&Value::Null), d));
+        }
+    }
+    Value::Object(result)
 }
 
 pub fn parse_record(text: &str) -> Result<Record> {
@@ -457,6 +488,97 @@ impl Store {
                 check(&record).map_err(StoreError::Refused)?;
             }
             tx.inbox_append(agent, message_id, &body)
+        })
+    }
+
+    /// Each history entry with its full record (from checkpoints and deltas), and `revision`.
+    pub fn history(&self, agent: &str) -> Result<Vec<Value>> {
+        let rows = self.read(|tx| tx.history_read(agent))?;
+        let mut record = Value::Null;
+        let mut out = vec![];
+        for (revision, body) in rows {
+            let mut entry: Value = serde_json::from_str(&body).map_err(|e| StoreError::Db(e.to_string()))?;
+            if let Some(full) = entry.get("record") {
+                record = full.clone();
+            } else {
+                let delta = entry.as_object_mut().and_then(|e| e.remove("delta")).unwrap_or(Value::Null);
+                record = patch(&record, &delta);
+                entry["record"] = record.clone();
+            }
+            let mut ordered = serde_json::Map::new();
+            ordered.insert("revision".into(), json!(revision));
+            if let Value::Object(fields) = entry {
+                ordered.extend(fields);
+            }
+            out.push(Value::Object(ordered));
+        }
+        Ok(out)
+    }
+
+    pub fn read_events(&self, root: &str, after: i64) -> Result<Vec<Value>> {
+        let rows = self.read(|tx| tx.events_read(root, after))?;
+        Ok(rows.iter().filter_map(|b| serde_json::from_str(b).ok()).collect())
+    }
+
+    pub fn calls(&self, agent: &str) -> Result<Vec<Value>> {
+        let rows = self.read(|tx| tx.calls_of(agent))?;
+        Ok(rows.iter().filter_map(|b| serde_json::from_str(b).ok()).collect())
+    }
+
+    /// Journal a keyed call before it is sent, or return its existing entry; and whether it was
+    /// created now. Refused when the key names another request or agent, or when the agent has
+    /// a call to the same effect with an unknown outcome under another key (the Python engine's
+    /// `begin_call`: the same entries, either engine reads them).
+    pub fn begin_call(&self, agent: &str, key: &str, effect: &str, digest: &str, now: f64) -> Result<(Value, bool)> {
+        self.write(|tx| {
+            let existing: Option<Value> = tx.call_get(key)?.and_then(|b| serde_json::from_str(&b).ok());
+            if let Some(found) = &existing {
+                if found["agent"] != json!(agent) {
+                    return Err(StoreError::Refused(format!("call {key} belongs to {}", found["agent"])));
+                }
+                if found["digest"] != json!(digest) {
+                    return Err(StoreError::Refused(format!("call {key} was made with a different request; an identity names one request (effect, operation, arguments, workspace and scope)")));
+                }
+            }
+            for other in tx.calls_of(agent)? {
+                let other: Value = serde_json::from_str(&other).unwrap_or(Value::Null);
+                if other["key"] != json!(key) && other["effect"] == json!(effect) && other["status"] == json!("indeterminate") {
+                    return Err(StoreError::Refused(format!("an earlier call to {effect} ({}) has an unknown outcome; it must be settled first (CONT reconciles it, or an operator resolves it)", other["key"].as_str().unwrap_or(""))));
+                }
+            }
+            if let Some(found) = existing {
+                return Ok((found, false));
+            }
+            let entry = json!({"key": key, "agent": agent, "effect": effect, "digest": digest, "status": "sent", "since": now});
+            tx.call_put(key, agent, &dumps(&entry))?;
+            Ok((entry, true))
+        })
+    }
+
+    /// Settle or mark a journaled call (`completed`, `failed`, `indeterminate`, `sent`, or
+    /// `replay`); with `expected`, only when the call is in that state now.
+    pub fn end_call(&self, key: &str, status: &str, expected: Option<&str>, detail: &serde_json::Map<String, Value>) -> Result<Value> {
+        self.write(|tx| {
+            let mut entry: serde_json::Map<String, Value> = tx
+                .call_get(key)?
+                .and_then(|b| serde_json::from_str(&b).ok())
+                .ok_or_else(|| StoreError::NotFound(format!("no call {key}")))?;
+            if let Some(expected) = expected {
+                if entry.get("status") != Some(&json!(expected)) {
+                    return Err(StoreError::Refused(format!("call {key} is {}, not {expected}", entry.get("status").cloned().unwrap_or(Value::Null))));
+                }
+            }
+            for k in ["clear_by", "error", "result"] {
+                entry.remove(k);
+            }
+            for (k, v) in detail {
+                entry.insert(k.clone(), v.clone());
+            }
+            entry.insert("status".into(), json!(status));
+            let agent = entry.get("agent").and_then(Value::as_str).unwrap_or("").to_string();
+            let body = Value::Object(entry);
+            tx.call_put(key, &agent, &dumps(&body))?;
+            Ok(body)
         })
     }
 

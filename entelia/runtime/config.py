@@ -4,7 +4,7 @@
               limits: {max_depth: 3, max_total_agents: 32, max_live_agents: 8}}
     store: {provider: sqlite, path: ./entelia.db}            # or memory; a package's kind as a
                                                                 # mapping: {provider: postgres, dsn}
-    workspace: {provider: local, root: ./workspaces}            # or memory
+    workspace: {provider: fs, root: ./workspaces}               # or memory, s3
     plugins: [agent-llm, research]                                # enabled entry points
     application: {entry: my_app.entelia:Application, settings: {...}}   # or an installed name
     effect_providers:

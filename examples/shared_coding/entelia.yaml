@@ -3,7 +3,7 @@
 # OpenSandbox server: backend: opensandbox, endpoint: http://127.0.0.1:8080,
 # api_key: ${OSB_KEY}, image: python:3.12-slim (its allowed_host_paths must cover the workspace).
 store: {provider: sqlite, path: .entelia/shared_coding.db}
-workspace: {provider: local, root: .entelia/shared_coding}
+workspace: {provider: fs, root: .entelia/shared_coding}
 runtime: {concurrency: 4}
 plugins: [effect-opensandbox]
 effect_providers:

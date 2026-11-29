@@ -46,7 +46,6 @@ entelia is one package; each part beyond the core is an extra with its own requi
 | effect-mcp | mcp 2.3+ |
 | effect-opensandbox | an OpenSandbox server (tested with 1.2.1) |
 | agent-llm | (the core) |
-| agent-coding | agent-llm (in the same package) |
 | trace-otel | opentelemetry-api 1.20+ |
 
 Extras are named after the interface they plug into (`store-`, `workspace-`, `effect-`,

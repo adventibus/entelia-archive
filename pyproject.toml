@@ -22,9 +22,8 @@ workspace-s3 = ["boto3>=1.35"]                           # entelia.providers.wor
 effect-mcp = ["mcp>=2.3", "httpx2>=2.10"]                # entelia.providers.effect.mcp
 effect-opensandbox = []                                  # entelia.providers.effect.opensandbox
 agent-llm = []                                           # entelia.agents.llm
-agent-coding = []                                        # entelia.agents.coding (uses agent-llm)
 trace-otel = ["opentelemetry-api>=1.20"]                 # spans per step and effect call
-all = ["entelia[server,console,store-postgres,workspace-s3,effect-mcp,effect-opensandbox,agent-llm,agent-coding,trace-otel]"]
+all = ["entelia[server,console,store-postgres,workspace-s3,effect-mcp,effect-opensandbox,agent-llm,trace-otel]"]
 dev = [
   "entelia[all]",
   "pytest>=8",
@@ -48,7 +47,8 @@ postgres = "entelia.providers.store.postgres.store:from_config"
 sqlite = "entelia.providers.store.sqlite:from_config"
 
 [project.entry-points."entelia.workspaces"]
-local = "entelia.providers.workspace:local_from_config"
+fs = "entelia.providers.workspace:fs_from_config"
+local = "entelia.providers.workspace:fs_from_config"
 memory = "entelia.providers.workspace:memory_from_config"
 s3 = "entelia.providers.workspace.s3.workspace:from_config"
 

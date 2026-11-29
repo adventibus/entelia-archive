@@ -140,6 +140,21 @@ impl Tx for SqliteTx<'_> {
         ).db()?;
         Ok(())
     }
+    fn history_read(&mut self, agent: &str) -> Result<Vec<(i64, String)>> {
+        let mut statement = self.0.prepare("SELECT revision, body FROM history WHERE agent = ? ORDER BY revision").db()?;
+        let rows = statement.query_map([agent], |r| Ok((r.get(0)?, r.get(1)?))).db()?;
+        rows.collect::<std::result::Result<Vec<_>, _>>().db()
+    }
+    fn events_read(&mut self, root: &str, after: i64) -> Result<Vec<String>> {
+        let mut statement = self.0.prepare("SELECT body FROM events WHERE root = ? AND seq > ? ORDER BY seq").db()?;
+        let rows = statement.query_map(params![root, after], |r| r.get(0)).db()?;
+        rows.collect::<std::result::Result<Vec<String>, _>>().db()
+    }
+    fn calls_of(&mut self, agent: &str) -> Result<Vec<String>> {
+        let mut statement = self.0.prepare("SELECT body FROM calls WHERE agent = ? ORDER BY n").db()?;
+        let rows = statement.query_map([agent], |r| r.get(0)).db()?;
+        rows.collect::<std::result::Result<Vec<String>, _>>().db()
+    }
     fn ids(&mut self, which: Ids) -> Result<Vec<String>> {
         let collect = |mut statement: rusqlite::Statement, args: &[&dyn rusqlite::ToSql]| -> Result<Vec<String>> {
             let rows = statement.query_map(args, |r| r.get::<_, String>(0)).db()?;

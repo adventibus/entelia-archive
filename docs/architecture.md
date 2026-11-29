@@ -712,14 +712,6 @@ The state store on PostgreSQL, for executors on several hosts against one databa
 a serialization conflict; reads are snapshots. It passes the core's store contract suite
 unchanged and the chaos harness with several worker processes against one database.
 
-### 12.6 entelia.agents.coding
-
-A coding agent on the agentic harness: project discovery (files, tooling markers, `AGENTS.md`),
-project-relative file tools that are safe to repeat (`list_dir`, `read_file`, `write_file`,
-`edit_file`), commands through the granted shell effect (`sh`), output shaping, and sessions
-(the agent waits for the next instruction after each answer); `python -m entelia.agents.coding` is
-a durable terminal session over it. It manages no shell process of its own.
-
 ### 12.7 entelia.console
 
 The visualizer, over the runtime API only: registry (agents with their states, tools with schemas
@@ -732,7 +724,7 @@ files, events. It shows uniform lists for display; it does not impose a resource
 ```yaml
 runtime: {concurrency: 16, drain: 30s}
 store: {provider: sqlite, path: ./entelia.db}
-workspace: {provider: local, root: ./workspaces}
+workspace: {provider: fs, root: ./workspaces}
 
 plugins: [entelia.agents.llm, research-agents]       # enabled; installed ones not listed stay off
 

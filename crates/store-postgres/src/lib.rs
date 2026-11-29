@@ -129,6 +129,18 @@ impl Tx for PgTx<'_, '_> {
         self.0.execute("INSERT INTO calls (key, agent, n, body) VALUES ($1, $2, $3, $4)", &[&key, &agent, &n, &body]).map_err(pg)?;
         Ok(())
     }
+    fn history_read(&mut self, agent: &str) -> Result<Vec<(i64, String)>> {
+        let rows = self.0.query("SELECT revision, body FROM history WHERE agent = $1 ORDER BY revision", &[&agent]).map_err(pg)?;
+        Ok(rows.iter().map(|r| (r.get(0), r.get(1))).collect())
+    }
+    fn events_read(&mut self, root: &str, after: i64) -> Result<Vec<String>> {
+        let rows = self.0.query("SELECT body FROM events WHERE root = $1 AND seq > $2 ORDER BY seq", &[&root, &after]).map_err(pg)?;
+        Ok(rows.iter().map(|r| r.get(0)).collect())
+    }
+    fn calls_of(&mut self, agent: &str) -> Result<Vec<String>> {
+        let rows = self.0.query("SELECT body FROM calls WHERE agent = $1 ORDER BY n", &[&agent]).map_err(pg)?;
+        Ok(rows.iter().map(|r| r.get(0)).collect())
+    }
     fn ids(&mut self, which: Ids) -> Result<Vec<String>> {
         let rows = match which {
             Ids::Work => self.0.query("SELECT id FROM agents WHERE work ORDER BY id", &[]).map_err(pg)?,

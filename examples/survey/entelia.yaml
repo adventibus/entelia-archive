@@ -5,7 +5,7 @@
 #   entelia answer QUESTION_ID approve --config examples/survey/entelia.yaml
 #   entelia resume s1 --config examples/survey/entelia.yaml
 store: {provider: sqlite, path: .entelia/survey.db}
-workspace: {provider: local, root: .entelia/survey}
+workspace: {provider: fs, root: .entelia/survey}
 runtime: {lease_ttl: 2, beat: 0.2, scan_every: 0.05}
 effect_providers:
   python: {provider: python, module: examples.survey.tools}

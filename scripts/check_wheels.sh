@@ -23,4 +23,3 @@ check console "import entelia.console; from entelia.testing import memory_runtim
 check effect-opensandbox "from entelia.runtime.plugins import load; from entelia.testing import memory_runtime as m; load('effect-opensandbox')(m().registrar)"
 check store-postgres "from entelia.runtime.plugins import store_factory; store_factory('postgres')"
 check workspace-s3 "from entelia.runtime.plugins import workspace_factory; workspace_factory('s3')"
-check agent-coding "import entelia.agents.coding"

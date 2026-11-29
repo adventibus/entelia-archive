@@ -3,9 +3,9 @@
 What must hold
   * kernel imports only kernel; sdk imports kernel and sdk; providers import kernel, sdk and
     providers; runtime adds itself; server, client, cli and testing may use all of them;
-  * the core never imports an extension (`entelia/<extra>/`: agentic, mcp, console, coding,
+  * the core never imports an extension (`entelia/<extra>/`: agentic, mcp, console,
     opensandbox, postgres, s3, each behind its extra) and never names a model; an extension uses
-    the core, and another extension only where it says so (coding builds on agentic);
+    the core, and another extension only where it says so;
   * the kernel and the sdk use only the standard library and pydantic;
   * every third-party import is a declared dependency (required or an extra).
 """
@@ -41,11 +41,10 @@ EXTRAS: dict[str, str] = {
     "providers/effect/mcp": "effect-mcp",
     "providers/effect/opensandbox": "effect-opensandbox",
     "agents/llm": "agent-llm",
-    "agents/coding": "agent-coding",
     "console": "console",
 }
 #: An extra other than these may use only the core; these may also use the extras named.
-USES_EXTRAS = {"agents/coding": {"agents/llm"}}
+USES_EXTRAS: dict[str, set[str]] = {}
 #: The interfaces an extra may plug into (its name's prefix), and the front-ends.
 INTERFACES = {"store", "workspace", "effect", "agent", "trace"}
 FRONT_ENDS = {"server", "console"}

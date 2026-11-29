@@ -1,5 +1,5 @@
 store: {provider: sqlite, path: .entelia/research.db}
-workspace: {provider: local, root: .entelia/research}
+workspace: {provider: fs, root: .entelia/research}
 runtime: {concurrency: 4}
 effect_providers:
   python: {provider: python, module: examples.research.tools}

@@ -47,28 +47,50 @@ three.
 
 ## 2. What entelia guarantees
 
+**The guarantee is the agent's state, and only that.** entelia makes an agent's execution
+durable: its states, transitions, data, children, waits and published artifacts. What a tool does
+in the outside world is the tool's: the engine controls *whether and how often it asks*, never
+what happens on the other side. Most tool servers (plain MCP servers among them) are not safe to
+retry or recover; entelia does not make them so, it only refuses to pretend they are.
+
 These hold on every engine, every store and every SDK; the conformance suite (section 16) tests
 each one.
+
+Guaranteed, about the agent:
 
 1. **One owner per step.** At any time at most one lease epoch may commit an agent's step; a
    commit under an older epoch is refused (fencing).
 2. **A committed step is final.** It is never run again; its transition, data, published
    artifacts and events become visible together or not at all.
 3. **At-least-once states.** A state whose step did not commit runs again, with the same input,
-   data and wake reason.
-4. **Effects follow their policy.** A repeated state repeats an effect only where the policy
-   says a repeat is safe (section 8.2); a recorded outcome is answered from the journal instead
-   of being requested again.
-5. **Unknown is never guessed.** An effect whose outcome cannot be established is recorded as
-   `indeterminate`, blocks its agent, and is repeated only when the provider reconciles it or an
-   operator decides.
-6. **Control operations are durable.** Spawn, wait, join, signal and answer are applied once,
+   data and wake reason. Agent code must therefore treat a state as something that may run more
+   than once.
+4. **Control operations are durable.** Spawn, wait, join, signal and answer are applied once,
    in order per agent, whatever the retries of the requests that carry them.
-7. **Runs keep their versions.** An agent runs the agent type version and effect bindings it
+5. **Runs keep their versions.** An agent runs the agent type version and effect bindings it
    started with until it ends.
 
-The protocol does **not** guarantee exactly-once side effects in the outside world: only
-`deduplicated` effects with a key, against a service that honours the key, are applied once.
+Guaranteed, about how the engine asks tools (not about what they do):
+
+6. **A call is repeated only where its policy declares it safe** (section 8.2): a `read_only` or
+   `idempotent` call may be sent again, a `deduplicated` one only with the same key, a
+   `non_repeatable` one never from a state that may run again. The policy is a declaration by the
+   operator or the tool; the engine enforces it, it cannot verify it.
+7. **Unknown is never guessed.** A call whose outcome cannot be established is recorded as
+   `indeterminate`, blocks its agent, and is sent again only when the tool reconciles it
+   (section 8.3) or an operator decides.
+
+Not guaranteed:
+
+- **Exactly-once effects in the outside world.** A call is applied once only when it is
+  `deduplicated` with a key *and* the tool really applies each key once. A plain MCP server makes
+  no such promise, so by default its tools are `non_repeatable` (refused from states that may run
+  again) until the operator, who knows the server, sets a policy.
+- **Undoing effects.** A step that does not commit does not roll back what its calls did: files a
+  sandbox wrote into the working tree, messages a tool sent, money it moved. Only the agent's own
+  state and its staged artifacts are discarded.
+- **The behaviour of a tool on retries, timeouts or crashes** beyond what it declares (section
+  8.3).
 
 ## 3. Data model
 
@@ -224,6 +246,42 @@ report  → {session_id, operation_id, call_id, outcome: completed | failed | un
   without reconciliation or an operator's decision (`resolve key completed | failed | replay`).
 - A provider that can find out what happened (capability `reconcile`) is asked first; its answer
   (`completed`, `failed`, `absent`, `running`) settles the entry.
+
+### 8.3 Tool servers: plain MCP and the entelia profile
+
+The engine's guarantees for a call (section 8.2) need more from a tool server than MCP
+gives. A **plain MCP server** is usable, under the strictest rules; a server that follows the
+**entelia profile** (MCP plus the `_meta` keys and the method below) earns the rest.
+
+| What the engine needs | Plain MCP | The entelia profile |
+|---|---|---|
+| a policy it can rely on | annotations are hints: honoured only from a `trusted` server; otherwise `non_repeatable` (refused) until the operator sets one | the tool's `_meta` `io.entelia/policy` (`read_only`, `idempotent`, `deduplicated`, `non_repeatable`), still overridable by the operator |
+| one application per call | none: a `deduplicated` policy is refused | every attempt carries `_meta` `io.entelia/idempotencyKey` (the same on retries and reruns); the tool declares `io.entelia/deduplicates: true` and applies a key once, answering the first result again |
+| what became of a call whose outcome is unknown | nothing to ask: the step blocks until an operator resolves it | `entelia/reconcile` `{key}` → `{status: completed, result} \| {status: failed, error} \| {status: absent} \| {status: running}`; the engine settles the journal from it |
+| the run's files | none | the call's `_meta` `io.entelia/workspace` (`{id, mode, mounts}`): the workspace id and the mount plan the engine granted (shared with its mode, the agent's private folder, the step's staging); the server reaches nothing else |
+| a stable contract | the tool list, read at registration | the server's version and a digest of its tool list; the same version with another list is refused (409) |
+| cost | none | the result's `_meta` `io.entelia/usage` (`{unit: amount}`), counted against the run's budget |
+| cancellation | the request is abandoned | `notifications/cancelled` for the request; a server that cannot stop work it started says `running` to reconcile until it ended |
+
+**Workspace-bound effects** (a sandbox running commands, a filesystem tool) are where this
+matters most: they act on the files the engine guards. Such a server:
+
+- runs a call only inside the mount plan of that call (`io.entelia/workspace`), never on a
+  workspace it was not granted, and never on another agent's private folder;
+- keeps **receipts** of its own, outside every workspace and every sandbox: the key, the request
+  digest, its own execution id and state, written before the work is submitted, so a retry, a
+  rerun or a second engine process never starts the same call twice, and `entelia/reconcile`
+  answers from them (the `effect-opensandbox` provider does this today, in process);
+- makes writes that must commit with the step go through the step's staging folder or the
+  engine's artifacts; files written straight into `shared/` are the working tree (section 9.2),
+  visible at once and not rolled back with a step;
+- declares `workspace: {required: true, access: read-only | read-write}` at registration, which
+  `check` probes (section 14).
+
+The engine treats every server by the profile it shows: a plain MCP server is never assumed to
+deduplicate, reconcile or stay inside a workspace. Even the profile is the server's promise, not
+the engine's: the engine asks according to it, and the guarantee of section 2 stays with the
+agent's state.
 
 ## 9. Workspaces
 

@@ -13,7 +13,7 @@ effect_providers:
 - One sandbox per agent by default (`scope: run` or `call`), created with the runtime's mount
   plan: the workspace's `shared` folder at `/workspace` (read-only for an agent attached without
   a write grant) and the agent's private folder at `/home/agent`. The workspace must be
-  mountable (`workspace: {provider: local}`); OpenSandbox's `allowed_host_paths` must cover it.
+  mountable (`workspace: {provider: fs}`); OpenSandbox's `allowed_host_paths` must cover it.
 - Receipts (`receipts`) are a SQLite file the provider owns, outside every workspace and
   sandbox: one call identity runs one command, even across retries, CONT and several executors.
 - Recovery: a command whose submit answer was lost, whose record the sandbox lost, or that was
