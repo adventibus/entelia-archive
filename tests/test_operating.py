@@ -187,7 +187,11 @@ async def test_operator_routes_over_http(tmp_path) -> None:
 
         async with client() as anyone:
             health = await anyone.get("/health")
-            assert health.status_code == 200 and health.json() == {"ok": True, "started": True}
+            assert health.status_code == 200 and health.json() == {
+                "ok": True,
+                "started": True,
+                "engine": "python",
+            }
             assert (await anyone.get("/metrics")).status_code == 401
         async with client(reader) as c:
             assert [f["agent"] for f in (await c.get("/faults")).json()] == ["mine-1"]

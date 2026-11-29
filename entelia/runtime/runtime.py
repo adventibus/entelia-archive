@@ -46,6 +46,7 @@ from . import operate, telemetry, upkeep
 from .context import StepContext, dumps
 from .effects import EffectManager
 from .registry import AgentDefinition, Registrar, Registry, RegistryError
+from .remote import RemoteHub
 from .views import agents_state
 from .workspace import HOME_FOLDERS, WorkspaceProvider, WorkspaceService, input_path
 
@@ -112,6 +113,8 @@ class Runtime:
         self.tracer = None if tracer is False else tracer or telemetry.default_tracer()
         self.effects.tracer = self.tracer
         self.workspaces = WorkspaceService(workspace, store)
+        #: agent types served by workers over the execution protocol (`remote.py`)
+        self.remote = RemoteHub(self)
         if lease_ttl <= 0 or beat <= 0 or beat >= lease_ttl:
             raise ValueError(
                 f"leases need 0 < beat < lease_ttl (beat {beat}, lease_ttl {lease_ttl}): a lease "
@@ -191,6 +194,7 @@ class Runtime:
             if errors:
                 await self._close_providers()  # a failed start leaves nothing running
                 raise RegistryError(errors)
+            await self.remote.restore()
         if self._tasks:
             return self
         self._stop.clear()
@@ -220,6 +224,7 @@ class Runtime:
 
     async def close(self) -> None:
         await self.stop()
+        await self.remote.close()
         await self._close_providers()
         await self.workspaces.close()
         closer = getattr(self.store, "close", None)
@@ -279,6 +284,10 @@ class Runtime:
     async def prepare(self, agent_id: str) -> None:
         await self.workspaces.prepare(agent_id)
 
+    def can_run(self, record: Record) -> bool:
+        """Whether a step of the record can start now (a remote type needs a live worker)."""
+        return self.remote.can_run(record)
+
     def definition_of(self, record: Record) -> AgentDefinition:
         return self.registry.agent(record.definition.get("name") or record.agent)
 
@@ -321,6 +330,21 @@ class Runtime:
                 + "; ".join(changed)
                 + " (repin the agent to accept the current ones, then CONT)"
             )
+        if definition.meta.get("remote"):  # its code runs in a worker (`remote.py`)
+            await self.refresh_views(record.id)
+            files = await self.workspaces.files_of(record.id)
+            ctx = StepContext(
+                self,
+                record,
+                lease,
+                definition,
+                root_input,
+                files,
+                self.workspaces.session_of(record.id),
+            )
+            self._attempts[(record.id, lease.epoch)] = ctx.effects.crossings
+            outcome = await self.remote.run(ctx, record, lease, root_input, definition)
+            return await self._checked(record, definition, ctx, outcome)
         cls = definition.cls
         if cls is None:
             return Fault(f"agent {definition.name} is not loaded")
@@ -347,6 +371,12 @@ class Runtime:
         ctx.effects.schema_version = schema_version
         self._attempts[(record.id, lease.epoch)] = ctx.effects.crossings  # filled as it calls
         outcome = await run_state(cls, record, ctx)
+        return await self._checked(record, definition, ctx, outcome)
+
+    async def _checked(
+        self, record: Record, definition: AgentDefinition, ctx: StepContext, outcome: Any
+    ) -> Transition | Fault:
+        """The engine's checks of a state's outcome, wherever the state ran."""
         problem = await self.effects.settle(ctx)
         if problem is not None:
             if isinstance(outcome, Fault):  # the state's own error comes first
@@ -445,6 +475,9 @@ class Runtime:
             child = self.registry.resolve_spawn(parent, target)
             if child is None:
                 return f"cannot spawn {target}: not registered"
+            closed = self.remote.closed(child)
+            if closed is not None:
+                return f"cannot spawn {target}: {closed}"
             if child.input_schema is not None:
                 try:
                     jsonschema.validate(child_input, child.input_schema)
@@ -464,10 +497,12 @@ class Runtime:
         workspace_mode: str = "ro",
     ) -> Record:
         cls = definition.cls
+        # a remote type's first state is the one its worker declared
+        start = definition.meta["start"] if definition.meta.get("remote") else cls.start
         return Record(
             id=record_id,
             agent=definition.name,
-            state=cls.start,
+            state=start,
             parent=parent,
             name=name,
             input=dict(data_input or {}),
@@ -518,6 +553,9 @@ class Runtime:
         for the agents it keeps; `budget`: limits per unit for the tree's metered calls."""
         self._require_started()
         definition = self.registry.agent(name)
+        closed = self.remote.closed(definition)
+        if closed is not None:
+            raise ValueError(closed)
         given = dict(input or {})
         if definition.input_schema is not None:
             try:

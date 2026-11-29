@@ -56,6 +56,7 @@ from ..runtime import operate
 from ..runtime.runtime import Runtime, agent_of_question
 from . import openapi
 from .guard import Guard
+from .protocol import protocol_routes
 from .tokens import OPERATOR, Principal, TokenBook
 
 KEEPALIVE_SECONDS = 15
@@ -435,7 +436,7 @@ def server_app(
         return _json(openapi.document())
 
     async def health(request: Request) -> Response:
-        return _json({"ok": True, "started": runtime.started})
+        return _json({"ok": True, "started": runtime.started, "engine": "python"})
 
     async def agents(request: Request) -> Response:
         return _json(runtime.agents())
@@ -458,6 +459,7 @@ def server_app(
 
     return Starlette(
         routes=[
+            *protocol_routes(runtime),
             Route("/agents", runs),
             Route("/agents", spawn, methods=["POST"]),
             Route("/agents/{id:path}/history", history),

@@ -28,7 +28,8 @@ ALLOWED = {
     "runtime": {"kernel", "ports", "sdk", "providers", "runtime"},
     "server": {"kernel", "ports", "sdk", "providers", "runtime", "server"},
     "client": {"client"},
-    "cli": {"kernel", "ports", "sdk", "providers", "runtime", "server", "client", "cli"},
+    "cli": {"kernel", "ports", "sdk", "providers", "runtime", "server", "client", "cli", "worker"},
+    "worker": {"kernel", "ports", "sdk", "providers", "worker"},
     "testing": {"kernel", "ports", "sdk", "providers", "runtime", "testing"},
 }
 LEAN: dict[str, set[str]] = {"kernel": set(), "ports": set(), "sdk": {"pydantic"}}

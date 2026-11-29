@@ -7,3 +7,5 @@ __pycache__/
 build/
 desktop/node_modules/
 desktop/dist/
+target/
+sdk/typescript/node_modules/

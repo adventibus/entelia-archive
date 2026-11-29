@@ -205,6 +205,17 @@ class Registry:
         self.agents[definition.name] = definition
         return definition
 
+    def register_remote(
+        self, definition: AgentDefinition, effects: Iterable[EffectDefinition] = ()
+    ) -> AgentDefinition:
+        """An agent type a worker serves, with the tools it executes (`runtime.remote`). Allowed
+        while the runtime runs: the newest declaration of a type replaces the one before, and
+        instances keep the definition and bindings they pinned."""
+        for effect in effects:
+            self.effects[effect.name] = effect
+        self.agents[definition.name] = definition
+        return definition
+
     def add_effect(self, definition: EffectDefinition) -> EffectDefinition:
         self._check_open()
         if definition.name in self.effects:
@@ -256,6 +267,8 @@ class Registry:
     def freeze(self) -> None:
         self._apply_policy_overrides()
         for name, definition in list(self.agents.items()):
+            if definition.meta.get("remote"):  # its code runs in workers
+                continue
             try:
                 cls = definition.load()
             except Exception as exc:

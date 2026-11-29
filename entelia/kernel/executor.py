@@ -236,8 +236,10 @@ class Executor:
         record = await self._carry_out(record)
         moved = record.revision != before
         if not self.stopping and not self.held and is_runnable(record, None, self.now()):
-            self._start(record)
-            moved = True
+            can_run = getattr(self.env, "can_run", None)  # the environment may decline it now
+            if can_run is None or can_run(record):
+                self._start(record)
+                moved = True
         return moved
 
     async def _control(

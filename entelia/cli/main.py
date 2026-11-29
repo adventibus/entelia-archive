@@ -1,6 +1,9 @@
 """The `entelia` command: the same API embedded (`--config`) or against a server (`--url`).
 
     entelia serve --config entelia.yaml [--host 127.0.0.1] [--port 8080]
+    entelia worker --config worker.yaml [--url http://127.0.0.1:8080]   agent code for an engine
+    entelia check MANIFEST [--url URL]   an application's needs against an engine (exit 1: not ok)
+    entelia lifecycle TYPE active|deprecated|draining|retired [--version V] [--url URL]
     entelia run NAME --config entelia.yaml [--input '{"k": 1}' | --input file.json]
     entelia resume ROOT --config entelia.yaml      run an existing root until quiet
     entelia agents|tools|providers (--config FILE | --url URL)
@@ -30,6 +33,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -243,6 +247,80 @@ def _serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _protocol_client(args: argparse.Namespace) -> Any:
+    import httpx
+
+    token = args.token or os.environ.get("ENTELIA_TOKEN")
+    headers = {"authorization": f"Bearer {token}"} if token else {}
+    return httpx.Client(base_url=args.url, headers=headers, timeout=30)
+
+
+def _check(args: argparse.Namespace) -> int:
+    """Print each manifest entry with its problems; exit 1 when one is an error."""
+    import yaml
+
+    manifest = yaml.safe_load(Path(args.manifest).read_text()) or {}
+    with _protocol_client(args) as client:
+        answer = client.post("/v1/check", json=manifest)
+    if answer.status_code >= 300:
+        print(f"check refused ({answer.status_code}): {answer.text}", file=sys.stderr)
+        return 2
+    report = answer.json()
+    for entry in report["entries"]:
+        found = entry.get("version") or "-"
+        mark = (
+            "ok"
+            if not entry["problems"]
+            else ", ".join(
+                f"{p['kind']}{'' if p['severity'] == 'error' else ' (' + p['severity'] + ')'}"
+                for p in entry["problems"]
+            )
+        )
+        print(f"{entry['kind']:<8} {entry['name']:<32} want {entry['want'] or '*':<14} "
+              f"found {found:<14} {mark}")  # fmt: skip
+        for p in entry["problems"]:
+            print(f"         {p['detail']}")
+    print("ok" if report["ok"] else "not ok")
+    return 0 if report["ok"] else 1
+
+
+def _lifecycle(args: argparse.Namespace) -> int:
+    body = {"state": args.state, **({"version": args.version} if args.version else {})}
+    with _protocol_client(args) as client:
+        answer = client.post(f"/v1/registry/agents/{args.type}/lifecycle", json=body)
+    if answer.status_code >= 300:
+        print(f"refused ({answer.status_code}): {answer.text}", file=sys.stderr)
+        return 1
+    found = answer.json()
+    print(f"{found['type']} {found['version']}: {found['lifecycle']}")
+    return 0
+
+
+async def _worker(args: argparse.Namespace) -> int:
+    from ..worker import Worker, load_config
+
+    agents, tools = load_config(args.config)
+    worker = Worker(
+        args.url,
+        agents=agents,
+        tools=tools,
+        token=args.token,
+        worker_id=args.worker_id,
+        concurrency=args.concurrency,
+    )
+
+    def ready(answer: dict[str, Any]) -> None:
+        print(
+            f"entelia worker {worker.worker_id} serving "
+            f"{', '.join(answer['serves']) or 'nothing'} for {args.url}",
+            file=sys.stderr,
+            flush=True,
+        )
+
+    await worker.run(ready=ready)
+    return 0
+
+
 def _serving(runtime: Any, host: str, port: int, token: str | None, tokens: Any) -> str:
     """The one line a server prints when it starts (uvicorn itself only reports warnings): what
     it serves and on what, never the token itself."""
@@ -276,6 +354,21 @@ def main(argv: list[str] | None = None) -> int:
     store.add_argument("--apply", action="store_true", help="do it (upkeep is dry by default)")
     store.add_argument("--grace", type=float, default=3600.0, help="collect: minimum object age")
     store.add_argument("--files", action="store_true", help="forget: the run's files too")
+    worker = sub.add_parser("worker", help="run agent code for an engine (the protocol)")
+    worker.add_argument("--url", default="http://127.0.0.1:8080", help="the engine's API")
+    worker.add_argument("--config", required=True, help="worker.yaml: agents and tool modules")
+    worker.add_argument("--token", help="the engine's token (default: $ENTELIA_TOKEN)")
+    worker.add_argument("--worker-id", help="a stable name for this worker")
+    worker.add_argument("--concurrency", type=int, default=4, help="steps at once")
+    check = sub.add_parser("check", help="an application's manifest against an engine")
+    check.add_argument("manifest", help="entelia-app.yaml: protocol, agents and mcp versions")
+    lifecycle = sub.add_parser("lifecycle", help="set a registered version's lifecycle")
+    lifecycle.add_argument("type")
+    lifecycle.add_argument("state", choices=["active", "deprecated", "draining", "retired"])
+    lifecycle.add_argument("--version", help="default: the registered version")
+    for command in (check, lifecycle):
+        command.add_argument("--url", default="http://127.0.0.1:8080", help="the engine's API")
+        command.add_argument("--token", help="the engine's token (default: $ENTELIA_TOKEN)")
     serve = sub.add_parser("serve")
     serve.add_argument("--config", required=True)
     serve.add_argument("--host", default="127.0.0.1")
@@ -328,6 +421,12 @@ def main(argv: list[str] | None = None) -> int:
     events.add_argument("--follow", action="store_true")
     sub.add_parser("plugins")
     args = parser.parse_args(argv)
+    if args.command == "worker":
+        return asyncio.run(_worker(args))
+    if args.command == "check":
+        return _check(args)
+    if args.command == "lifecycle":
+        return _lifecycle(args)
     if args.command == "serve":
         return _serve(args)
     if args.command == "store":
