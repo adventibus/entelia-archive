@@ -25,7 +25,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 
 fn usage() -> ! {
-    eprintln!("usage: entelia-engine serve [--config FILE] [--data-dir DIR] [--host HOST] [--port PORT] [--token TOKEN]\n       entelia-engine providers");
+    eprintln!("usage: entelia-engine serve [--config FILE] [--data-dir DIR] [--host HOST] [--port PORT] [--token TOKEN]\n       entelia-engine providers | probe [--port PORT]");
     std::process::exit(2)
 }
 
@@ -63,6 +63,19 @@ impl Providers {
             self.workspaces.keys().cloned().collect::<Vec<_>>().join(", ")
         )
     }
+}
+
+/// `GET /health` on this host: what a container health check runs (the image has no curl).
+fn probe(port: &str) -> bool {
+    use std::io::{Read, Write};
+    let Ok(mut stream) = std::net::TcpStream::connect(format!("127.0.0.1:{port}")) else { return false };
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+    if stream.write_all(b"GET /health HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n").is_err() {
+        return false;
+    }
+    let mut answer = String::new();
+    let _ = stream.read_to_string(&mut answer);
+    answer.starts_with("HTTP/1.0 200") || answer.starts_with("HTTP/1.1 200")
 }
 
 /// A configuration section split into the provider's name and its own settings.
@@ -120,6 +133,10 @@ pub fn main_with(providers: Providers) {
     if args.first().map(String::as_str) == Some("providers") {
         println!("{}", providers.listing());
         return;
+    }
+    if args.first().map(String::as_str) == Some("probe") {
+        let port = args.iter().position(|a| a == "--port").and_then(|i| args.get(i + 1)).cloned().unwrap_or_else(|| "8080".into());
+        std::process::exit(if probe(&port) { 0 } else { 1 });
     }
     if args.first().map(String::as_str) != Some("serve") {
         if args.first().map(String::as_str) == Some("--version") {

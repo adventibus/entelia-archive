@@ -1,0 +1,26 @@
+# The Rust engine (server build: SQLite, PostgreSQL, local folders and S3) as an image. It runs
+# no agent code: workers connect to it over the protocol. The console stays the Python image.
+#
+#   docker build -f deploy/docker/Dockerfile.engine -t entelia-engine:local .
+#   docker run -p 8080:8080 -e ENTELIA_TOKEN=... entelia-engine:local            # standalone
+#   docker run ... -v $PWD/engine.yaml:/etc/entelia/engine.yaml entelia-engine:local \
+#     serve --config /etc/entelia/engine.yaml --host 0.0.0.0 --port 8080       # postgres, s3
+FROM rust:1.93.1-slim-bookworm AS build
+WORKDIR /src
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY crates ./crates
+COPY sdk/rust ./sdk/rust
+COPY examples/survey/rust ./examples/survey/rust
+COPY tests/protocol/cases ./tests/protocol/cases
+RUN cargo build --release --locked -p entelia-engine --features server
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+ && rm -rf /var/lib/apt/lists/* && useradd --uid 10001 --create-home entelia \
+ && mkdir -p /data && chown entelia /data
+COPY --from=build /src/target/release/entelia-engine /usr/local/bin/entelia-engine
+USER entelia
+ENV ENTELIA_DATA_DIR=/data
+EXPOSE 8080
+ENTRYPOINT ["entelia-engine"]
+CMD ["serve", "--host", "0.0.0.0", "--port", "8080"]

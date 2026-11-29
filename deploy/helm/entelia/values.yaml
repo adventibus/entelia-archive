@@ -16,6 +16,13 @@ config: |
   agents: {}
 
 api:
+  # `python`: `entelia serve` from the chart's image (agents in it or in agentWorkers);
+  # `rust`: the Rust engine (server build) from `rustImage`, which runs no agent code: use it
+  # with agentWorkers. The console and the init step keep the chart's image.
+  engine: python
+  rustImage:
+    repository: ghcr.io/kimgreg/entelia-engine
+    tag: ""        # default: the chart's appVersion
   replicas: 1
   service: {type: ClusterIP, port: 8080}
   resources: {}

@@ -8,7 +8,9 @@ What must hold
     (`restart: unless-stopped`) and the job completes, the person answering in the console;
   * the console shows the tree, the S3 files and the events; `down -v` leaves nothing behind;
   * the same holds with `compose.workers.yaml` over it: the engine runs no agent code, protocol
-    workers serve the survey, and the crash takes down (and Docker restarts) a worker.
+    workers serve the survey, and the crash takes down (and Docker restarts) a worker;
+  * and with `compose.rust.yaml` over both: the Rust engine (image `entelia-engine:local`) is the
+    API on the same PostgreSQL and S3, and the Python console reads the same store.
 Needs Docker and the images `entelia:local` (`docker build -f deploy/docker/Dockerfile -t
 entelia:local .`), `postgres:16-alpine` and `chrislusf/seaweedfs:4.55`; skipped without.
 """
@@ -32,7 +34,7 @@ COMPOSE = ROOT / "deploy" / "compose" / "compose.yaml"
 IMAGES = ["entelia:local", "postgres:16-alpine", "chrislusf/seaweedfs:4.55"]
 
 
-@pytest.fixture(params=["engine", "workers"])
+@pytest.fixture(params=["engine", "workers", "rust"])
 def stack(request):
     if shutil.which("docker") is None:
         pytest.skip("docker is not available")
@@ -41,10 +43,16 @@ def stack(request):
             pytest.skip(f"{image} is not available locally")
     token = uuid.uuid4().hex
     ports = {"ENTELIA_PORT": str(free_port()), "ENTELIA_CONSOLE_PORT": str(free_port())}
-    env = {**os.environ, "ENTELIA_TOKEN": token, "ENTELIA_IMAGE": "entelia:local", **ports}
+    env = {**os.environ, "ENTELIA_TOKEN": token, "ENTELIA_IMAGE": "entelia:local",
+           "ENTELIA_ENGINE_IMAGE": "entelia-engine:local", **ports}  # fmt: skip
     files = ["-f", str(COMPOSE)]
-    if request.param == "workers":  # agent code in protocol workers, outside the engine
+    if request.param in ("workers", "rust"):  # agent code in protocol workers, outside the engine
         files += ["-f", str(COMPOSE.with_name("compose.workers.yaml"))]
+    if request.param == "rust":  # the Rust engine as the API
+        if subprocess.run(["docker", "image", "inspect", "entelia-engine:local"],
+                          capture_output=True).returncode:  # fmt: skip
+            pytest.skip("entelia-engine:local is not built (deploy/docker/Dockerfile.engine)")
+        files += ["-f", str(COMPOSE.with_name("compose.rust.yaml"))]
     compose = ["docker", "compose", *files, "-p", f"entelia-test-{token[:8]}"]
     up = subprocess.run([*compose, "up", "-d", "--wait"], env=env, capture_output=True, text=True)
     try:
@@ -73,7 +81,7 @@ def test_the_survey_runs_on_the_compose_stack(stack) -> None:
             "ps",
             "--all",
             "-q",
-            *(["agent-worker"] if layout == "workers" else ["api", "workers"]),
+            *(["agent-worker"] if layout in ("workers", "rust") else ["api", "workers"]),
         ],
         env=env,
         capture_output=True,

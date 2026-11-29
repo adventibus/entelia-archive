@@ -63,6 +63,17 @@ def test_agent_workers_render_only_when_enabled() -> None:
     assert "replicas: 2" in agent
     assert not any("name: t-entelia-workers" in d for d in docs)  # no in-engine executors
     assert "sessionAffinity: ClientIP" in workers.stdout
+    rust = subprocess.run(
+        ["helm", "template", "t", str(CHART), "--set", "token.value=x", "--set", "api.engine=rust",
+         "-f", str(VALUES.with_name("survey-workers-values.yaml"))], capture_output=True, text=True,
+    )  # fmt: skip
+    assert rust.returncode == 0, rust.stderr
+    api = next(d for d in rust.stdout.split("\n---") if "name: t-entelia-api" in d
+               and "kind: Deployment" in d)  # fmt: skip
+    assert "entelia-engine:" in api and '"serve","--config"' in api
+    console = next(d for d in rust.stdout.split("\n---") if "name: t-entelia-console" in d
+                   and "kind: Deployment" in d)  # fmt: skip
+    assert "entelia-engine:" not in console  # the console keeps the chart's image
 
 
 @pytest.fixture

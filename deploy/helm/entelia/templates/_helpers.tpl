@@ -51,6 +51,8 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 
 {{- define "entelia.pod" -}}
 {{- $root := index . 0 -}}{{- $role := index . 1 -}}{{- $args := index . 2 -}}{{- $res := index . 3 -}}
+{{- $image := printf "%s:%s" $root.Values.image.repository ($root.Values.image.tag | default $root.Chart.AppVersion) -}}
+{{- if gt (len .) 4 }}{{ $image = index . 4 }}{{ end -}}
 metadata:
   labels:
     {{- include "entelia.selector" $root | nindent 4 }}
@@ -64,7 +66,7 @@ spec:
     {{- include "entelia.prepare" $root | nindent 4 }}
   containers:
     - name: {{ $role }}
-      image: "{{ $root.Values.image.repository }}:{{ $root.Values.image.tag | default $root.Chart.AppVersion }}"
+      image: {{ $image | quote }}
       imagePullPolicy: {{ $root.Values.image.pullPolicy }}
       args: {{ toJson $args }}
       env:

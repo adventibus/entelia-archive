@@ -26,6 +26,15 @@ jobs:
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - run: cargo clippy -p entelia-engine -- -D warnings  # the standalone profile alone
       - run: cargo test --workspace --all-features
+  engine-build:  # the release builds both profiles on every platform: catch a break here first
+    strategy:
+      fail-fast: false
+      matrix: {os: [macos-latest, windows-latest]}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - run: cargo build -p entelia-engine --features server
+      - run: cargo build -p entelia-engine
   sdk-typescript:
     runs-on: ubuntu-latest
     defaults: {run: {working-directory: sdk/typescript}}

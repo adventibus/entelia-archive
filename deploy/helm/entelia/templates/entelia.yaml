@@ -9,7 +9,12 @@ spec:
     matchLabels: {{- include "entelia.selector" . | nindent 6 }}
       app.kubernetes.io/component: api
   template:
+    {{- if eq .Values.api.engine "rust" }}
+    {{- $rust := printf "%s:%s" .Values.api.rustImage.repository (.Values.api.rustImage.tag | default .Chart.AppVersion) }}
+    {{- include "entelia.pod" (list . "api" (list "serve" "--config" "/etc/entelia/entelia.yaml" "--host" "0.0.0.0" "--port" "8080") .Values.api.resources $rust) | nindent 4 }}
+    {{- else }}
     {{- include "entelia.pod" (list . "api" (list "server") .Values.api.resources) | nindent 4 }}
+    {{- end }}
 ---
 apiVersion: v1
 kind: Service

@@ -1,0 +1,16 @@
+# The Rust engine as the API (server build), over compose.yaml and compose.workers.yaml: agents
+# in protocol workers, the same PostgreSQL and S3, the Python console reading the same store.
+#
+#   docker build -f deploy/docker/Dockerfile.engine -t entelia-engine:local .
+#   ENTELIA_TOKEN=... ENTELIA_ENGINE_IMAGE=entelia-engine:local docker compose \
+#     -f deploy/compose/compose.yaml -f deploy/compose/compose.workers.yaml \
+#     -f deploy/compose/compose.rust.yaml up -d --wait
+services:
+  api:
+    image: ${ENTELIA_ENGINE_IMAGE:-ghcr.io/kimgreg/entelia-engine:latest}
+    entrypoint: ["entelia-engine"]
+    command: ["serve", "--config", "/etc/entelia/entelia.yaml", "--host", "0.0.0.0", "--port", "8080"]
+    healthcheck:
+      test: ["CMD", "entelia-engine", "probe", "--port", "8080"]
+      interval: 2s
+      retries: 30
