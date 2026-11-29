@@ -1,0 +1,13 @@
+[package]
+name = "survey-inspect"
+description = "The survey's inspect agent and survey.measure tool in Rust (the same results as the Python and TypeScript ones)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+entelia-sdk = { path = "../../../sdk/rust" }
+serde_json.workspace = true
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
