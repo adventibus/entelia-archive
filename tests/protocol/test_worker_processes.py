@@ -7,13 +7,15 @@ What must hold
     the step again; nothing is lost and nothing commits twice;
   * the engine killed and started again on the same store: the workers open new sessions and
     the run finishes;
-  * a person answers through the API.
+  * a person answers through the API;
+  * the same on a PostgreSQL store (when PostgreSQL is available).
 """
 
 from __future__ import annotations
 
 import signal
 import sys
+import uuid
 from pathlib import Path
 
 import httpx
@@ -23,9 +25,24 @@ sys.path.insert(0, str(Path(__file__).parent))
 from engine_stack import ENGINES, Stack, answer_and_finish, engine_kind, until
 
 
-@pytest.fixture(params=ENGINES)
+@pytest.fixture(scope="module")
+def pg_dsn():
+    from entelia.providers.store.postgres.testing import postgres
+
+    with postgres() as dsn:
+        yield dsn
+
+
+@pytest.fixture(params=[(e, b) for b in ("sqlite", "postgres") for e in ENGINES],
+                ids=lambda p: f"{p[0]}-{p[1]}")  # fmt: skip
 def stack(tmp_path, request):
-    made = Stack(tmp_path, engine_kind(request))
+    engine, backend = request.param
+    store = None
+    if backend == "postgres":
+        dsn = request.getfixturevalue("pg_dsn")
+        store = {"provider": "postgres", "dsn": dsn, "schema": f"w_{uuid.uuid4().hex[:8]}"}
+    request.param = engine  # engine_kind reads it
+    made = Stack(tmp_path, engine_kind(request), store=store)
     try:
         yield made
     finally:

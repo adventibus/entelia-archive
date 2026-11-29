@@ -1,33 +1,15 @@
-//! Workspaces in a local folder: `<root>/<workspace id>/<path>`, the same layout as the Python
+//! Workspaces in a local folder (`workspace: {provider: local, root}`): `<root>/<workspace id>/<path>`, the same layout as the Python
 //! engine's `LocalWorkspace`, so either engine reads the files the other wrote. Paths are
 //! relative and clean; a path that would leave the workspace is refused.
 
+use entelia_workspace::{clean, Workspace};
+use serde_json::{Map, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone)]
 pub struct Workspaces {
     root: PathBuf,
-}
-
-/// A relative path with `.` removed; `..` that would leave the workspace is refused.
-pub fn clean(path: &str) -> Result<String, String> {
-    let mut parts: Vec<&str> = vec![];
-    for part in path.trim_start_matches('/').split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                if parts.pop().is_none() {
-                    return Err(format!("{path:?} is not a path inside the workspace"));
-                }
-            }
-            p => parts.push(p),
-        }
-    }
-    if parts.is_empty() {
-        return Err(format!("{path:?} is not a path inside the workspace"));
-    }
-    Ok(parts.join("/"))
 }
 
 impl Workspaces {
@@ -119,4 +101,36 @@ impl Workspaces {
         found.sort();
         found
     }
+}
+
+impl Workspace for Workspaces {
+    fn get(&self, workspace: &str, path: &str) -> std::io::Result<Vec<u8>> {
+        Workspaces::get(self, workspace, path)
+    }
+    fn put(&self, workspace: &str, path: &str, data: &[u8]) -> std::io::Result<()> {
+        Workspaces::put(self, workspace, path, data)
+    }
+    fn create(&self, workspace: &str, path: &str, data: &[u8]) -> std::io::Result<bool> {
+        Workspaces::create(self, workspace, path, data)
+    }
+    fn exists(&self, workspace: &str, path: &str) -> bool {
+        Workspaces::exists(self, workspace, path)
+    }
+    fn list(&self, workspace: &str, prefix: &str) -> Vec<String> {
+        Workspaces::list(self, workspace, prefix)
+    }
+    fn describe(&self) -> String {
+        format!("local {}", self.root.display())
+    }
+}
+
+/// `workspace: {provider: local, root?}`: `root` relative to the configuration's folder.
+pub fn factory(settings: &Map<String, Value>, base: &Path) -> Result<Box<dyn Workspace>, String> {
+    if let Some(unknown) = settings.keys().find(|k| *k != "root") {
+        return Err(format!("unknown setting {unknown:?}; known: [\"root\"]"));
+    }
+    let root = settings.get("root").and_then(Value::as_str).unwrap_or("workspaces");
+    let root = if Path::new(root).is_absolute() { PathBuf::from(root) } else { base.join(root) };
+    std::fs::create_dir_all(&root).map_err(|e| format!("cannot make {}: {e}", root.display()))?;
+    Ok(Box::new(Workspaces::new(&root)))
 }

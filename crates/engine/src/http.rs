@@ -26,7 +26,7 @@ pub struct App {
 
 fn reply(status: u16, value: Value) -> Response {
     let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-    (status, [("content-type", "application/json")], crate::pyjson::dumps(&value)).into_response()
+    (status, [("content-type", "application/json")], entelia_store::pyjson::dumps(&value)).into_response()
 }
 
 fn ok(value: Value) -> Response {

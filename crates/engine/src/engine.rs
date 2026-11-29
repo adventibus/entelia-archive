@@ -6,10 +6,10 @@
 //! checked and committed under the lease. Effects follow their policy here: the worker executes
 //! a call only when told to, and reports what happened, which is journaled.
 
-use crate::pyjson::{digest_of, dumps};
+use entelia_store::pyjson::{digest_of, dumps};
 use crate::schema;
-use crate::store::{root_of, Store, StoreError};
-use crate::workspace::{clean, Workspaces};
+use entelia_store::{root_of, Store, StoreError};
+use entelia_workspace::{clean, Workspace};
 use entelia_kernel::*;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -225,7 +225,7 @@ struct Hub {
 pub struct Engine {
     pub cfg: Config,
     pub store: Store,
-    pub files: Workspaces,
+    pub files: Box<dyn Workspace>,
     hub: Mutex<Hub>,
     changed: Notify,
     wake: Notify,
@@ -261,7 +261,7 @@ fn error_value(class: &str, message: &str) -> Value {
 }
 
 impl Engine {
-    pub fn new(cfg: Config, store: Store, files: Workspaces) -> Arc<Engine> {
+    pub fn new(cfg: Config, store: Store, files: Box<dyn Workspace>) -> Arc<Engine> {
         let engine = Arc::new(Engine {
             cfg,
             store,
@@ -1407,7 +1407,7 @@ impl Engine {
         Ok(())
     }
 
-    fn control(&self, record: &Record, change: impl FnOnce(&Record) -> Result<Record, KernelError>, kind: &str, detail: Value) -> Result<Record, StoreError> {
+    fn control(&self, record: &Record, change: impl Fn(&Record) -> Result<Record, KernelError> + Send + Sync, kind: &str, detail: Value) -> Result<Record, StoreError> {
         let detail = detail.as_object().cloned().unwrap_or_default();
         let saved = self.store.commit_control(&record.id, record.revision, change, now(), kind, detail)?;
         if saved.revision != record.revision {
@@ -1434,7 +1434,7 @@ impl Engine {
             }
             if let Some(problem) = problem {
                 let payload = message.get("signal").or(message.get("answer")).cloned().unwrap_or(message.clone());
-                record = self.control(&record, |r| Ok(undeliver(r, payload, &problem, Some(n))), "undelivered", json!({"message_id": item["id"], "reason": problem}))?;
+                record = self.control(&record, |r| Ok(undeliver(r, payload.clone(), &problem, Some(n))), "undelivered", json!({"message_id": item["id"], "reason": problem}))?;
                 continue;
             }
             let m = message.clone();

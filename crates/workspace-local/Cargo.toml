@@ -1,0 +1,12 @@
+[package]
+name = "entelia-workspace-local"
+description = "entelia's workspaces in a local folder (the engine's workspace-local feature)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+entelia-workspace = { path = "../workspace" }
+serde_json.workspace = true
+uuid = { version = "1", features = ["v4"] }

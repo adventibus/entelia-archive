@@ -23,7 +23,9 @@ questions; signals stop, continue and end agents; a parent decides what a child'
 - **Workers in any language.** Agent code can run outside the engine, in a worker that speaks
   the open [execution protocol](docs/protocol.md) (`entelia worker` for Python, `sdk/typescript`
   for TypeScript, `sdk/rust` for Rust); the engine keeps every rule. Two engines serve it with the same store format:
-  the Python one (`entelia serve`) and a Rust one (`crates/engine`, `entelia-engine serve`).
+  the Python one (`entelia serve`) and a Rust one (`entelia-engine serve`), a single binary in two
+  builds: `standalone` (SQLite and a local folder, no configuration needed) and `server` (also
+  PostgreSQL and S3). Neither engine names a provider: stores and workspaces are found by name.
 - **One package, optional extras.** `pip install "entelia[agent-llm,effect-mcp,console]"`: model-driven
   agents, MCP servers as tool providers, the console, PostgreSQL and S3, sandboxes; the core
   installs and runs without any of them.
@@ -184,7 +186,7 @@ The Rust engine and kernel (`crates/`) build with cargo; the protocol tests also
 the Rust engine when it is built, and the TypeScript SDK has its own tests:
 
 ```bash
-cargo build -p entelia-engine -p survey-inspect && cargo test
+cargo build -p entelia-engine -p survey-inspect --features entelia-engine/server && cargo test
 python -m pytest -q tests/protocol      # both engines; Python, TypeScript and Rust workers
 (cd sdk/typescript && node --test)
 ```

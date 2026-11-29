@@ -1,23 +1,23 @@
 [package]
-name = "entelia-engine"
-description = "entelia's engine: the store, the executor, the workspace rules, effect policies and the execution protocol over HTTP"
+name = "entelia-engine-core"
+description = "entelia's engine as a library: the executor, the protocol hub, effect policies and the HTTP API over the store and workspace ports; it names no provider"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
-[[bin]]
-name = "entelia-engine"
-path = "src/main.rs"
+[lib]
+name = "entelia_engine"
 
 [dependencies]
 entelia-kernel = { path = "../kernel" }
+entelia-store = { path = "../store" }
+entelia-workspace = { path = "../workspace" }
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml = "0.9"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
-rusqlite = { version = "0.32", features = ["bundled"] }
 sha2 = "0.10"
 hex = "0.4"
 base64 = "0.22"

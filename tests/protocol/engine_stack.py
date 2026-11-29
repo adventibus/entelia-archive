@@ -31,6 +31,15 @@ def rust_engine() -> Path | None:
     return None
 
 
+def rust_providers() -> str:
+    """What the built Rust engine links (`entelia-engine providers`)."""
+    found = rust_engine()
+    if found is None:
+        return ""
+    listed = subprocess.run([str(found), "providers"], capture_output=True, text=True)
+    return listed.stdout
+
+
 def engine_kind(request) -> str:
     """The engine a test runs against; the Rust one is skipped when it is not built."""
     kind = str(request.param)
@@ -67,15 +76,31 @@ def until(check, timeout: float = 60, every: float = 0.1):
 
 
 class Stack:
-    def __init__(self, tmp_path: Path, engine: str = "python", token: str | None = None) -> None:
+    def __init__(
+        self,
+        tmp_path: Path,
+        engine: str = "python",
+        token: str | None = None,
+        store: dict | None = None,
+        workspace: dict | None = None,
+    ) -> None:
         self.kind = engine
         self.token = token
+        if (
+            engine == "rust"
+        ):  # a standalone build has no postgres or s3: build with --features server
+            linked = rust_providers()
+            for section in (store, workspace):
+                if section and section["provider"] not in linked:
+                    import pytest
+
+                    pytest.skip(f"this Rust engine has no {section['provider']} ({linked.strip()})")
         self.port = free_port()
         self.url = f"http://127.0.0.1:{self.port}"
         self.config = tmp_path / "engine.yaml"
         self.config.write_text(json.dumps({
-            "store": {"provider": "sqlite", "path": str(tmp_path / "engine.db")},
-            "workspace": {"provider": "local", "root": str(tmp_path / "workspaces")},
+            "store": store or {"provider": "sqlite", "path": str(tmp_path / "engine.db")},
+            "workspace": workspace or {"provider": "local", "root": str(tmp_path / "workspaces")},
             "runtime": {"lease_ttl": 2, "beat": 0.2, "scan_every": 0.05},
         }))  # fmt: skip
         self.engine: subprocess.Popen | None = None

@@ -17,14 +17,15 @@ jobs:
       - run: uvx ruff@0.17.6 check . && uvx ruff@0.17.6 format --check .
       - uses: actions/setup-node@v5
         with: {node-version: 24}
-      - run: cargo build -p entelia-engine -p survey-inspect
+      - run: cargo build -p entelia-engine -p survey-inspect --features entelia-engine/server
       - run: .venv/bin/python -m pytest -q
   rust:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
+      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - run: cargo clippy -p entelia-engine -- -D warnings  # the standalone profile alone
+      - run: cargo test --workspace --all-features
   sdk-typescript:
     runs-on: ubuntu-latest
     defaults: {run: {working-directory: sdk/typescript}}

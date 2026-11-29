@@ -1,0 +1,10 @@
+[package]
+name = "entelia-workspace"
+description = "entelia's workspace port: files under a workspace id, whatever holds them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
