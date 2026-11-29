@@ -1,5 +1,7 @@
-# Tests on every push to main and every pull request: the Python suite and lint, and the desktop
-# app's tests on Linux, macOS and Windows (its real-Docker tests skip where Docker is missing).
+# Tests on every push to main and every pull request: the Python suite and lint (the protocol
+# tests against the Python and the Rust engine, with Python and TypeScript workers), the Rust
+# crates and the TypeScript SDK, and the desktop app's tests on Linux, macOS and Windows (its
+# real-Docker tests skip where Docker is missing).
 name: ci
 on:
   push: {branches: [main]}
@@ -13,7 +15,24 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv venv --python 3.12 && uv pip install -e ".[dev]" -e examples/notes_plugin
       - run: uvx ruff@0.17.6 check . && uvx ruff@0.17.6 format --check .
+      - uses: actions/setup-node@v5
+        with: {node-version: 24}
+      - run: cargo build -p entelia-engine
       - run: .venv/bin/python -m pytest -q
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+  sdk-typescript:
+    runs-on: ubuntu-latest
+    defaults: {run: {working-directory: sdk/typescript}}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: {node-version: 24}
+      - run: node --test
   desktop:
     strategy:
       fail-fast: false
