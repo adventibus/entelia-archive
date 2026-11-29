@@ -1,4 +1,9 @@
-# entelia design: a durable state machine executor for agents
+# Kernel semantics: a durable state machine executor for agents
+
+> This document describes the kernel's model (`crates/kernel`): records, transitions, waits,
+> signals and answers. It predates protocol 2: its Python examples use an earlier API
+> (`ctx.call` is now `ctx.effect`, `ctx.write` is now `ctx.publish`), and the parts about
+> effects are superseded by [architecture.md](architecture.md) and [guarantees.md](guarantees.md).
 
 > Agents are checkpointed state machines; models are optional reasoning components.
 
@@ -162,7 +167,7 @@ class ClaimCheck(Agent):
 
     @state
     async def gather(self, ctx, data):
-        data["facts"] = await ctx.call("search.facts", claim=ctx.input["claim"])
+        data["facts"] = await ctx.effect("search:facts", claim=ctx.input["claim"])
         return Spawn(
             {
                 "verdict": (
@@ -186,7 +191,7 @@ class ClaimCheck(Agent):
         answer = None
         if ctx.woke["children"].get("verdict") == "succeeded":
             answer = (await ctx.read("decision", by="verdict")).payload["answer"]
-        await ctx.write("claim_report", {"facts": data["facts"], "verdict": answer or "unknown"})
+        await ctx.publish("claim_report", {"facts": data["facts"], "verdict": answer or "unknown"})
         return Done
 ```
 

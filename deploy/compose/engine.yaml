@@ -1,5 +1,12 @@
-# The engine's configuration when agents run in workers (compose.workers.yaml): the same store
-# and bucket as entelia.yaml, and no agents or tools of its own; workers register theirs.
-store: {provider: postgres, dsn: "${ENTELIA_PG_DSN}", schema: entelia}
-workspace: {provider: s3, bucket: "${S3_BUCKET}", prefix: workspaces, endpoint: "${S3_ENDPOINT}"}
-runtime: {lease_ttl: 5, beat: 1}
+# The engine's configuration in the Compose stack: PostgreSQL and S3 (SeaweedFS), from the
+# environment. `${NAME}` is the variable, `${NAME:-default}` with a default.
+store:
+  provider: postgres
+  dsn: ${ENTELIA_PG_DSN}
+  schema: ${ENTELIA_PG_SCHEMA:-entelia}
+workspace:
+  provider: s3
+  endpoint: ${ENTELIA_S3_ENDPOINT}
+  bucket: ${ENTELIA_S3_BUCKET:-entelia}
+runtime:
+  heartbeat: 2

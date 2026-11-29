@@ -123,8 +123,13 @@ serve effects.
  "run_id": "run-7", "agent_id": "run-7/research", "type": "research", "version": "1.0.0",
  "state": "search", "step": 2, "input": {}, "data": {}, "wake": {}, "mailbox": [],
  "children": {}, "effects": {"llm:generate": "1.2.0"},
+ "specs": {"llm:generate": {"version": "1.2.0", "description": "…", "input_schema": {},
+                            "policy": {"kind": "idempotent", "timeout": 300}}},
  "workspace": {"id": "ws-run-7", "access": "write"}}
 ```
+
+`specs` describes each pinned effect (description, input schema, policy) so a model-driven agent
+can offer its effects as tools.
 
 ### 6.2 Outcome
 
@@ -166,6 +171,9 @@ children at `finish`) and commits it under the lease.
 - **Unreachable**: the agent reports it; the engine authorizes another live implementation of the
   same version (a new invocation), or answers `unavailable`.
 - **No report** before `exp` plus a grace period: the invocation becomes `indeterminate`.
+- **The effect worker's session ends** (heartbeat expiry or close) with invocations it was sent
+  and did not report: they become `indeterminate` at once. An SDK waiting on one asks again, and
+  the journal decides by policy (send again, or block).
 
 ## 8. Data plane
 
@@ -252,11 +260,13 @@ sandboxes with only the granted mount). The effect-only rule is a contract, not 
 | `POST /api/runs/{id}/signals` | `{agent?, signal, message?}` |
 | `GET /api/runs/{id}/invocations`, `/history`, `/events` | calls; changes; server-sent events |
 | `GET /api/questions`, `POST /api/questions/{id}/answer` | people's answers |
-| `POST /api/invocations/{id}/resolve` | settle an unknown outcome |
+| `GET /api/invocations?status=&run=&limit=` | invocations across runs (`indeterminate`: to settle) |
+| `POST /api/invocations/{id}/resolve`, `GET /api/invocations/{id}/result` | settle an unknown outcome; a committed result |
 | `/api/workspaces`, `/{id}/grants`, `/{id}/files`, `/{id}/file` | create, share, browse |
-| `GET /api/artifacts?run=` | published artifacts |
+| `GET /api/artifacts?run=`, `GET /api/artifacts/{sha256}` | published artifacts; an artifact's bytes |
 | `/api/auth/tokens`, `/api/maintenance` | tokens; maintenance mode |
 | `POST /api/runtime` | a Runtime Manager attaches (admin) |
+| `GET /api/runtime/processes`, `GET /api/runtime/processes/{name}/logs`, `POST /api/runtime/processes/{name}/{action}` (start, stop, restart) | the attached Runtime Manager's processes, through the engine (read; actions need admin) |
 
 `GET /api/capabilities`:
 
@@ -268,8 +278,9 @@ sandboxes with only the granted mount). The effect-only rule is a contract, not 
                   "workspace_management": true, "tokens": true}}
 ```
 
-`process_management` is true while a Runtime Manager is attached; `runtime` then carries its URL
-and the console calls its API (`/runtime/processes…`).
+`process_management` is true while a Runtime Manager is attached (it attaches again every 10 s;
+an attachment lapses after 30 s). `runtime` then carries its URL, and the engine forwards
+`/api/runtime/processes…` to it, so the console talks to one origin under the engine's tokens.
 
 ## 14. Conformance
 

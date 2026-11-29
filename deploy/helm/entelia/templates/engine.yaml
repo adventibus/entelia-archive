@@ -1,0 +1,104 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "entelia.fullname" . }}-engine
+  labels: {{- include "entelia.labels" . | nindent 4 }}
+data:
+  engine.yaml: |
+    store:
+      provider: postgres
+      dsn: ${ENTELIA_PG_DSN}
+      schema: {{ .Values.postgres.schema | quote }}
+    workspace:
+      provider: s3
+      {{- with (include "entelia.s3Endpoint" .) }}
+      endpoint: {{ . | quote }}
+      {{- end }}
+      bucket: {{ .Values.s3.bucket | quote }}
+      region: {{ .Values.s3.region | quote }}
+      {{- with .Values.s3.prefix }}
+      prefix: {{ . | quote }}
+      {{- end }}
+    runtime: {{- toYaml .Values.engine.runtime | nindent 6 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "entelia.fullname" . }}-engine
+  labels: {{- include "entelia.labels" . | nindent 4 }}
+    app.kubernetes.io/component: engine
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: engine}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: engine
+        {{- with .Values.podLabels }}{{ toYaml . | nindent 8 }}{{ end }}
+      annotations:
+        checksum/config: {{ .Values.engine.runtime | toJson | sha256sum | trunc 16 }}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 10001}
+      {{- if or .Values.postgres.bundled .Values.s3.bundled }}
+      initContainers:
+        - name: wait-for-storage
+          image: {{ include "entelia.engineImage" . }}
+          imagePullPolicy: {{ .Values.engine.image.pullPolicy }}
+          command: ["bash", "-c"]
+          args:
+            - |
+              {{- if .Values.postgres.bundled }}
+              until (echo > /dev/tcp/{{ include "entelia.fullname" . }}-postgres/5432) 2>/dev/null; do sleep 1; done
+              {{- end }}
+              {{- if .Values.s3.bundled }}
+              until (echo > /dev/tcp/{{ include "entelia.fullname" . }}-seaweedfs/8333) 2>/dev/null; do sleep 1; done
+              {{- end }}
+      {{- end }}
+      containers:
+        - name: engine
+          image: {{ include "entelia.engineImage" . }}
+          imagePullPolicy: {{ .Values.engine.image.pullPolicy }}
+          args: ["serve", "--config", "/etc/entelia/engine.yaml", "--host", "0.0.0.0", "--port", "8080"]
+          env:
+            - name: ENTELIA_TOKEN
+              valueFrom: {secretKeyRef: {name: {{ include "entelia.tokenSecret" . }}, key: token}}
+            - name: ENTELIA_PG_DSN
+              valueFrom: {secretKeyRef: {name: {{ include "entelia.pgSecret" . }}, key: dsn}}
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom: {secretKeyRef: {name: {{ include "entelia.s3Secret" . }}, key: AWS_ACCESS_KEY_ID}}
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom: {secretKeyRef: {name: {{ include "entelia.s3Secret" . }}, key: AWS_SECRET_ACCESS_KEY}}
+            - name: AWS_REGION
+              value: {{ .Values.s3.region | quote }}
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe:
+            httpGet: {path: /api/health, port: http}
+            periodSeconds: 2
+          livenessProbe:
+            httpGet: {path: /api/health, port: http}
+            periodSeconds: 10
+            failureThreshold: 6
+          volumeMounts: [{name: config, mountPath: /etc/entelia}]
+          resources: {{- toYaml .Values.engine.resources | nindent 12 }}
+      volumes:
+        - name: config
+          configMap: {name: {{ include "entelia.fullname" . }}-engine}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "entelia.fullname" . }}-engine
+  labels: {{- include "entelia.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.engine.service.type }}
+  selector: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: engine}
+  ports: [{name: http, port: {{ .Values.engine.service.port }}, targetPort: http}]

@@ -1,12 +1,6 @@
-entelia {{ .Chart.AppVersion }} is starting: {{ .Values.api.replicas }} API server(s), {{ .Values.workers.replicas }} worker(s){{ if .Values.console.enabled }}, a console{{ end }}.
+The entelia engine runs at {{ include "entelia.engineUrl" . }} (console at /, API at /api).
 
-The API:      kubectl port-forward svc/{{ include "entelia.name" . }}-api 8080:{{ .Values.api.service.port }}
-{{- if .Values.console.enabled }}
-The console:  kubectl port-forward svc/{{ include "entelia.name" . }}-console 8790:{{ .Values.console.service.port }}
-              then open http://localhost:8790/?token=<your token>
-{{- end }}
-Every request carries the token (Authorization: Bearer <token>).
-{{- if or .Values.postgres.bundled .Values.s3.bundled }}
+  kubectl port-forward svc/{{ include "entelia.fullname" . }}-engine 8080:{{ .Values.engine.service.port }}
+  open http://127.0.0.1:8080/   and paste the token (Secret {{ include "entelia.tokenSecret" . }}) in Settings
 
-The bundled {{ if .Values.postgres.bundled }}PostgreSQL{{ end }}{{ if and .Values.postgres.bundled .Values.s3.bundled }} and {{ end }}{{ if .Values.s3.bundled }}SeaweedFS{{ end }} are single pods for trying entelia out; point postgres.dsn and s3.endpoint at managed services for production.
-{{- end }}
+Workers: {{ range .Values.workers }}{{ .name }} ({{ .replicas | default 1 }}) {{ end }}

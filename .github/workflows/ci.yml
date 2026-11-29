@@ -1,7 +1,7 @@
-# Tests on every push to main and every pull request: the Python suite and lint (the protocol
-# tests against the Python and the Rust engine, with Python and TypeScript workers), the Rust
-# crates and the TypeScript SDK, and the desktop app's tests on Linux, macOS and Windows (its
-# real-Docker tests skip where Docker is missing).
+# Tests on every push to main and every pull request: the engine conformance suite, the Python
+# SDK and extensions, the console in a browser, the cross-language survey, the Rust crates, the
+# TypeScript SDK, and the Helm chart's rendering. Tests that need images (PostgreSQL, S3, the
+# entelia images) or a cluster skip where those are missing.
 name: ci
 on:
   push: {branches: [main]}
@@ -13,20 +13,23 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v6
-      - run: uv venv --python 3.12 && uv pip install -e ".[dev]" -e examples/notes_plugin
+      - run: uv venv --python 3.12 && uv pip install -e ".[dev]" playwright
       - run: uvx ruff@0.17.6 check . && uvx ruff@0.17.6 format --check .
       - uses: actions/setup-node@v5
         with: {node-version: 24}
-      - run: cargo build -p entelia-engine -p survey-inspect --features entelia-engine/server
-      - run: .venv/bin/python -m pytest -q
+      - uses: azure/setup-helm@v4
+      - run: cargo build -p entelia-engine -p survey-inspect
+      - run: cargo build -p entelia-engine --features server --target-dir target/server
+      - run: docker pull -q postgres:16-alpine && docker pull -q chrislusf/seaweedfs:4.55
+      - run: .venv/bin/python -m pytest -q tests examples deploy/tests
   rust:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
-      - run: cargo clippy -p entelia-engine -- -D warnings  # the standalone profile alone
+      - run: cargo clippy -p entelia-engine -- -D warnings  # the standalone build alone
       - run: cargo test --workspace --all-features
-  engine-build:  # the release builds both profiles on every platform: catch a break here first
+  engine-build:  # the release builds both distributions on every platform: catch a break here first
     strategy:
       fail-fast: false
       matrix: {os: [macos-latest, windows-latest]}
@@ -37,21 +40,9 @@ jobs:
       - run: cargo build -p entelia-engine
   sdk-typescript:
     runs-on: ubuntu-latest
-    defaults: {run: {working-directory: sdk/typescript}}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with: {node-version: 24}
-      - run: node --test
-  desktop:
-    strategy:
-      fail-fast: false
-      matrix: {os: [ubuntu-latest, macos-latest, windows-latest]}
-    runs-on: ${{ matrix.os }}
-    defaults: {run: {working-directory: desktop}}
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with: {node-version: 22, cache: npm, cache-dependency-path: desktop/package-lock.json}
-      - run: npm ci
-      - run: npm test
+      - run: cargo build -p entelia-engine
+      - run: cd sdk/typescript && npm install --no-audit --no-fund && npx tsc --noEmit && node --test test/*.test.ts

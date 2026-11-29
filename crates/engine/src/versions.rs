@@ -85,7 +85,7 @@ pub fn matches(version: &str, spec: &str) -> Result<bool, String> {
 mod tests {
     #[test]
     fn the_shared_cases_hold() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/protocol/cases/versions.json");
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/conformance/cases/versions.json");
         let cases: Vec<(String, String, bool)> = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         for (version, spec, expected) in cases {
             assert_eq!(super::matches(&version, &spec).unwrap(), expected, "{version} in {spec:?}");

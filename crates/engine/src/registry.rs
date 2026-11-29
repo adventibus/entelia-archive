@@ -204,6 +204,7 @@ impl Engine {
         for attempt in held {
             self.abandon(&attempt);
         }
+        self.worker_lost(session);
         self.notify();
     }
 
@@ -249,6 +250,7 @@ impl Engine {
         loop {
             tokio::time::sleep(Duration::from_secs_f64((self.cfg.heartbeat / 2.0).max(0.05))).await;
             let mut lost: Vec<String> = vec![];
+            let mut gone: Vec<String> = vec![];
             let mut ended = false;
             {
                 let mut hub = self.hub.lock().unwrap();
@@ -257,6 +259,7 @@ impl Engine {
                 for id in dead {
                     if let Some(s) = hub.sessions.remove(&id) {
                         lost.extend(s.held);
+                        gone.push(id);
                         ended = true;
                     }
                 }
@@ -277,6 +280,9 @@ impl Engine {
             }
             for id in lost {
                 self.abandon(&id);
+            }
+            for session in gone {
+                self.worker_lost(&session);
             }
             if ended {
                 self.notify();

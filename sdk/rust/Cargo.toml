@@ -1,6 +1,6 @@
 [package]
 name = "entelia-sdk"
-description = "entelia's Rust SDK: agents and tools served by a worker for an engine, over the execution protocol"
+description = "entelia's Rust SDK: agents and effects served by a worker for an engine (protocol 2)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,9 +8,10 @@ publish.workspace = true
 
 [dependencies]
 serde_json.workspace = true
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util", "fs", "signal"] }
 reqwest = { version = "0.12", default-features = false, features = ["json"] }
 sha2 = "0.10"
 hex = "0.4"
 base64 = "0.22"
+hmac = "0.12"
 uuid = { version = "1", features = ["v4"] }

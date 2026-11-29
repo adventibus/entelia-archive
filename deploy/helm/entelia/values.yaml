@@ -1,48 +1,20 @@
-# The image: entelia itself, or an image built `FROM entelia` with your agents under /app.
-image:
-  repository: ghcr.io/kimgreg/entelia
-  tag: ""          # default: the chart's appVersion
-  pullPolicy: IfNotPresent
+# The engine: one process (it keeps worker sessions in memory); PostgreSQL holds the state, so a
+# restarted engine resumes every run. It serves the console at / and the API at /api.
+engine:
+  image:
+    repository: ghcr.io/kimgreg/entelia-engine
+    tag: ""          # default: the chart's appVersion
+    pullPolicy: IfNotPresent
+  service: {type: ClusterIP, port: 8080}
+  # extra settings of the engine's `runtime:` section (lease_ttl, heartbeat, invocation_grace, ...)
+  runtime: {heartbeat: 5}
+  resources: {}
 
-# The API and console token (required). Give `value`, or the name of a Secret with key `token`.
+# The operator token (required): admin on the API, and what workers use unless they have their
+# own. Give `value`, or the name of a Secret with key `token`.
 token:
   value: ""
   existingSecret: ""
-
-# The runtime's configuration (entelia.yaml). The store and workspace below are filled in by the
-# chart from `postgres` and `s3`; give the rest (agents, effect providers, plugins) here.
-config: |
-  runtime: {lease_ttl: 10, beat: 2}
-  agents: {}
-
-api:
-  # `python`: `entelia serve` from the chart's image (agents in it or in agentWorkers);
-  # `rust`: the Rust engine (server build) from `rustImage`, which runs no agent code: use it
-  # with agentWorkers. The console and the init step keep the chart's image.
-  engine: python
-  rustImage:
-    repository: ghcr.io/kimgreg/entelia-engine
-    tag: ""        # default: the chart's appVersion
-  replicas: 1
-  service: {type: ClusterIP, port: 8080}
-  resources: {}
-workers:
-  replicas: 1
-  resources: {}
-# Agents outside the engine: workers that speak the execution protocol to the API and run the
-# agent types and tools `config` (a worker.yaml) names. The image must hold that code (default:
-# the chart's image). Each worker keeps its session on one API pod (the API Service uses
-# ClientIP affinity while this is on); steps are leased by the pods whose workers serve them.
-agentWorkers:
-  enabled: false
-  replicas: 2
-  image: {}        # {repository, tag}: default the chart's image
-  config: ""
-  resources: {}
-console:
-  enabled: true
-  service: {type: ClusterIP, port: 8790}
-  resources: {}
 
 # The state store. `bundled`: a single PostgreSQL pod (for trying it out); otherwise `dsn`, or a
 # Secret with key `dsn` (`existingSecret`).
@@ -55,20 +27,36 @@ postgres:
   existingSecret: ""
   schema: entelia
 
-# The workspaces. `bundled`: a single SeaweedFS pod; otherwise an S3 endpoint (empty for AWS),
-# bucket and credentials (a Secret with keys AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY).
+# Workspaces and result objects. `bundled`: a single SeaweedFS pod; otherwise an S3 endpoint
+# (empty for AWS), bucket and credentials (a Secret with keys AWS_ACCESS_KEY_ID and
+# AWS_SECRET_ACCESS_KEY). Workers reach the same endpoint through presigned URLs and grants.
 s3:
   bundled: true
   image: chrislusf/seaweedfs:4.55
   storage: 1Gi
   endpoint: ""
   bucket: entelia
-  prefix: workspaces
+  prefix: ""
   region: us-east-1
   createBucket: true
   existingSecret: ""
   accessKey: entelia
   secretKey: entelia
+
+# Workers: each entry is a Deployment of a worker image (any language) that connects to the
+# engine. ENTELIA_URL and ENTELIA_TOKEN are set; POD_IP is set for the data plane, and a worker
+# that serves effects listens on `dataPlanePort` and advertises http://$(POD_IP):port.
+workers:
+  - name: quickstart
+    image:
+      repository: ghcr.io/kimgreg/entelia
+      tag: ""        # default: the chart's appVersion
+    replicas: 1
+    dataPlanePort: 9000
+    args: ["worker", "--path", "/opt/entelia/examples", "--agents", "quickstart", "--effects", "quickstart",
+           "--listen", "0.0.0.0:9000", "--advertise", "http://$(POD_IP):9000"]
+    env: {}
+    resources: {}
 
 podLabels: {}
 nodeSelector: {}

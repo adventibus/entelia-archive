@@ -33,9 +33,23 @@ CREDENTIAL = "x-entelia-credential"
 SESSION = "x-entelia-session"
 
 
+def _plain(value: Any) -> Any:
+    """Integral floats as integers: `2.0` and `2` are one number in every language's JSON."""
+    if isinstance(value, float) and value.is_integer() and abs(value) < 2**53:
+        return int(value)
+    if isinstance(value, dict):
+        return {k: _plain(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_plain(v) for v in value]
+    return value
+
+
 def canonical(value: Any) -> bytes:
-    """The canonical JSON of a value: sorted keys, no whitespace, UTF-8."""
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    """The canonical JSON of a value (the same bytes in every SDK): sorted keys, no whitespace,
+    UTF-8, integral numbers without a fraction."""
+    return json.dumps(
+        _plain(value), sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ).encode()
 
 
 def digest(value: Any) -> str:

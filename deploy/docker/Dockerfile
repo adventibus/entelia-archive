@@ -1,23 +1,20 @@
-# entelia: the runtime, its server and console, PostgreSQL and S3 adapters, the agentic and MCP
-# extensions. Applications put their packages under /app (mounted, or `FROM entelia` and COPY)
-# and their configuration at /app/entelia.yaml.
+# The Python SDK and its standard extensions, for workers: `entelia worker ...`. Put your agents
+# and effects under /app (mounted, or an image `FROM` this one that copies them). The examples
+# are included for trying it out (/opt/entelia/examples).
 #
-#   docker build -f deploy/docker/Dockerfile -t entelia:0.0.2 .
-#   docker run -p 8080:8080 -v $PWD/app:/app -e ENTELIA_TOKEN=... entelia:0.0.2
-#   docker run ... entelia:0.0.2 console      # the console instead of the server
+#   docker build -f deploy/docker/Dockerfile -t entelia:local .
+#   docker run -e ENTELIA_URL=http://engine:8080 -e ENTELIA_TOKEN=... entelia:local \
+#     worker --path /opt/entelia/examples --agents quickstart --effects quickstart
 FROM python:3.12-slim
-
 WORKDIR /opt/entelia
 COPY pyproject.toml README.md ./
 COPY entelia ./entelia
-RUN pip install --no-cache-dir ".[server,console,store-postgres,workspace-s3,effect-mcp,agent-llm]" && rm -rf /root/.cache
-COPY deploy/docker/entrypoint.sh /usr/local/bin/entelia-entrypoint
-RUN chmod 0755 /usr/local/bin/entelia-entrypoint && useradd --uid 10001 --create-home entelia \
- && mkdir -p /app /data && chown entelia /app /data
-
+RUN pip install --no-cache-dir ".[all]" && rm -rf /root/.cache
+COPY examples/quickstart.py ./examples/quickstart.py
+RUN useradd --uid 10001 --create-home entelia && mkdir -p /app && chown entelia /app
 USER entelia
 WORKDIR /app
-ENV PYTHONPATH=/app ENTELIA_CONFIG=/app/entelia.yaml PYTHONUNBUFFERED=1
-EXPOSE 8080 8790
-ENTRYPOINT ["entelia-entrypoint"]
-CMD ["server"]
+ENV PYTHONPATH=/app PYTHONUNBUFFERED=1
+EXPOSE 9000
+ENTRYPOINT ["entelia"]
+CMD ["--help"]

@@ -1,8 +1,8 @@
-# A release from a tag `vX.Y.Z`: the versions must agree with the tag; then the wheel and sdist,
-# the image on GHCR (amd64 and arm64), the Rust engine image on GHCR (server build, amd64), the
-# Rust engine binaries (standalone and server builds for Linux, macOS and Windows), the Helm
-# chart on GHCR (OCI), the Compose bundle and the desktop installers for Linux, macOS and Windows; the GitHub release carries the files and the
-# notes in docs/releases/X.Y.Z.md. PyPI is not touched (0.0.x are GitHub releases only).
+# A release from a tag `vX.Y.Z`: the versions must agree with the tag; then the Python SDK's
+# wheel and sdist, the worker image on GHCR (amd64 and arm64), the engine image on GHCR (server
+# build, amd64), the engine binaries (standalone and server builds for Linux, macOS and Windows),
+# the Helm chart on GHCR (OCI) and the Compose bundle; the GitHub release carries the files and
+# the notes in docs/releases/X.Y.Z.md. PyPI is not touched (0.0.x are GitHub releases only).
 name: release
 on:
   push: {tags: ["v*"]}
@@ -21,18 +21,19 @@ jobs:
         run: |
           V="${GITHUB_REF_NAME#v}"
           P=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
-          D=$(node -p "require('./desktop/package.json').version")
+          T=$(node -p "require('./sdk/typescript/package.json').version")
           C=$(awk '/^version:/ {print $2}' deploy/helm/entelia/Chart.yaml)
           A=$(awk -F'"' '/^appVersion:/ {print $2}' deploy/helm/entelia/Chart.yaml)
           R=$(python3 -c "import tomllib; print(tomllib.load(open('Cargo.toml','rb'))['workspace']['package']['version'])")
-          if [ "$V" != "$P" ] || [ "$V" != "$D" ] || [ "$V" != "$C" ] || [ "$V" != "$A" ] || [ "$V" != "$R" ]; then
-            echo "tag $V; pyproject $P; desktop $D; chart $C (app $A); cargo $R: they must agree"; exit 1
+          if [ "$V" != "$P" ] || [ "$V" != "$T" ] || [ "$V" != "$C" ] || [ "$V" != "$A" ] || [ "$V" != "$R" ]; then
+            echo "tag $V; pyproject $P; typescript $T; chart $C (app $A); cargo $R: they must agree"; exit 1
           fi
           test -f "docs/releases/$V.md" || { echo "no docs/releases/$V.md"; exit 1; }
           echo "version=$V" >> "$GITHUB_OUTPUT"
       - uses: astral-sh/setup-uv@v6
-      - run: uv venv --python 3.12 && uv pip install -e ".[dev]" -e examples/notes_plugin
-      - run: .venv/bin/python -m pytest -q
+      - run: uv venv --python 3.12 && uv pip install -e ".[dev]"
+      - run: cargo build -p entelia-engine -p survey-inspect
+      - run: .venv/bin/python -m pytest -q tests examples
 
   python:
     needs: check
@@ -42,15 +43,12 @@ jobs:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v6
       - run: uv build -o dist
-      - name: compose bundle (the survey sample beside it, the image of this version)
+      - name: compose bundle (the stack pinned to this version's images)
         run: |
           B="bundle/entelia-compose-$V"
-          mkdir -p "$B/examples"
-          cp deploy/compose/compose.yaml deploy/compose/entelia.yaml deploy/compose/engine.yaml \
-             deploy/compose/compose.workers.yaml deploy/compose/compose.rust.yaml "$B/"
-          sed -i "s#ghcr.io/kimgreg/entelia-engine:latest#ghcr.io/kimgreg/entelia-engine:$V#" "$B/compose.rust.yaml"
-          cp examples/__init__.py "$B/examples/" && cp -r examples/survey "$B/examples/"
-          sed -i "s#\${ENTELIA_APP:-../../examples}#\${ENTELIA_APP:-./examples}#; s#ghcr.io/kimgreg/entelia:latest#ghcr.io/kimgreg/entelia:$V#" "$B/compose.yaml"
+          mkdir -p "$B"
+          cp deploy/compose/compose.yaml deploy/compose/engine.yaml "$B/"
+          sed -i "s#ghcr.io/kimgreg/entelia-engine:latest#ghcr.io/kimgreg/entelia-engine:$V#; s#ghcr.io/kimgreg/entelia:latest#ghcr.io/kimgreg/entelia:$V#" "$B/compose.yaml"
           tar -czf "dist/entelia-compose-$V.tar.gz" -C bundle "entelia-compose-$V"
       - uses: azure/setup-helm@v4
       - name: chart (pushed to GHCR as an OCI chart)
@@ -84,7 +82,7 @@ jobs:
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.version=${{ env.V }}
-            org.opencontainers.image.description=entelia: durable state machines for agents
+            org.opencontainers.image.description=entelia: the Python SDK and standard extensions, for workers
 
   engine-image:
     needs: check
@@ -107,7 +105,7 @@ jobs:
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.version=${{ env.V }}
-            org.opencontainers.image.description=entelia-engine: the Rust engine (server build)
+            org.opencontainers.image.description=entelia-engine: the engine and console (server build)
 
   engine-binaries:
     needs: check
@@ -132,32 +130,8 @@ jobs:
       - uses: actions/upload-artifact@v5
         with: {name: "engine-${{ matrix.os }}-${{ matrix.build }}", path: out/*}
 
-  desktop:
-    needs: check
-    strategy:
-      fail-fast: false
-      matrix: {os: [ubuntu-latest, macos-latest, windows-latest]}
-    runs-on: ${{ matrix.os }}
-    defaults: {run: {working-directory: desktop}}
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with: {node-version: 22, cache: npm, cache-dependency-path: desktop/package-lock.json}
-      - run: npm ci
-      - run: npm test
-      - run: npm run dist
-        env: {CSC_IDENTITY_AUTO_DISCOVERY: "false"}
-      - uses: actions/upload-artifact@v5
-        with:
-          name: desktop-${{ matrix.os }}
-          path: |
-            desktop/dist/*.AppImage
-            desktop/dist/*.dmg
-            desktop/dist/*.zip
-            desktop/dist/*.exe
-
   release:
-    needs: [check, python, image, engine-image, engine-binaries, desktop]
+    needs: [check, python, image, engine-image, engine-binaries]
     runs-on: ubuntu-latest
     env:
       V: "${{ needs.check.outputs.version }}"
@@ -167,8 +141,6 @@ jobs:
       # only the release files (buildx also stores a build record as an artifact)
       - uses: actions/download-artifact@v5
         with: {name: python, path: assets}
-      - uses: actions/download-artifact@v5
-        with: {pattern: "desktop-*", path: assets, merge-multiple: true}
       - uses: actions/download-artifact@v5
         with: {pattern: "engine-*", path: assets, merge-multiple: true}
       - run: |

@@ -288,6 +288,26 @@ impl Engine {
         }
     }
 
+    /// An effect worker's session ended: what it was sent and never reported can no longer be
+    /// reported, so its outcome is unknown now (not at the token's expiry). The journal then
+    /// decides a rerun by policy: sent again, or blocked for an operator (non-repeatable).
+    pub fn worker_lost(&self, session: &str) {
+        let ids: Vec<String> = self.hub.lock().unwrap().inflight.keys().cloned().collect();
+        for id in ids {
+            let Some(mut inv) = self.invocation(&id) else { continue };
+            if inv["status"] != "sent" || inv["worker"] != json!(session) {
+                continue;
+            }
+            inv["status"] = json!("indeterminate");
+            inv["error"] = json!({"class": "indeterminate", "message": "the effect worker's session ended before it reported"});
+            inv["updated"] = json!(now());
+            self.save_invocation(&inv);
+            self.hub.lock().unwrap().inflight.remove(&id);
+            let run = inv["run"].as_str().unwrap_or("").to_string();
+            let _ = self.store.append_event(&run, &format!("{id}/indeterminate"), &json!({"kind": "invocation", "agent": inv["agent"], "invocation": id, "effect": inv["effect"], "status": "indeterminate"}));
+        }
+    }
+
     /// `POST /api/invocations/{i}/resolve`: an operator settles an unknown outcome.
     pub fn resolve_invocation(&self, id: &str, body: &Value) -> Result<Value, Refused> {
         let mut inv = self.invocation(id).ok_or_else(|| refused(404, format!("no invocation {id}")))?;

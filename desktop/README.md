@@ -1,5 +1,8 @@
 # entelia Desktop
 
+> **Paused.** This app drives the Python engine and console of 0.0.2, which 0.0.3 removed. It is
+> not built, tested or released until it runs `entelia-engine` (and `entelia runtime`) instead.
+
 An app that installs and runs entelia on this machine, and watches it: Linux, macOS and Windows
 (the installers are on each GitHub release; the builds are not signed yet).
 

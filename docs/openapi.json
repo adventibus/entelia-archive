@@ -1,2226 +1,15 @@
 {
+  "openapi": "3.1.0",
+  "info": {
+    "title": "entelia-engine",
+    "version": "0.0.3",
+    "description": "The engine's HTTP API: /api (management, docs/protocol.md section 13) and /v2 (workers, sections 6 to 10)."
+  },
   "components": {
     "securitySchemes": {
       "bearer": {
-        "scheme": "bearer",
-        "type": "http"
-      }
-    }
-  },
-  "info": {
-    "description": "The entelia runtime API. Ids contain `/`. Authentication: `Authorization: Bearer <token>`; each operation's `x-entelia-scope` is the scope it needs (read < control < admin); `/v1` is the execution protocol: `worker` routes need a session, `credential` routes the attempt's credential (`X-Entelia-Credential`).",
-    "title": "entelia",
-    "version": "1"
-  },
-  "openapi": "3.1.0",
-  "paths": {
-    "/agents": {
-      "get": {
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "additionalProperties": true,
-                    "type": "object"
-                  },
-                  "type": "array"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "Every run (root) the caller may see, with status counts",
-        "x-entelia-scope": "read"
-      },
-      "post": {
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "properties": {
-                  "agent": {
-                    "type": "string"
-                  },
-                  "attach": {
-                    "type": "string"
-                  },
-                  "attach_mode": {
-                    "enum": [
-                      "ro",
-                      "rw"
-                    ]
-                  },
-                  "budget": {
-                    "additionalProperties": {
-                      "type": "number"
-                    },
-                    "type": "object"
-                  },
-                  "inherit": {
-                    "type": "object"
-                  },
-                  "input": {
-                    "type": "object"
-                  },
-                  "root": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "agent"
-                ],
-                "type": "object"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "root": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "spawned"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "Spawn a run",
-        "x-entelia-scope": "control"
-      }
-    },
-    "/agents/{id}": {
-      "get": {
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "tree",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "An agent's record (?tree=1: its root's tree)",
-        "x-entelia-scope": "read"
-      }
-    },
-    "/agents/{id}/artifacts/{kind}": {
-      "get": {
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "kind",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "by",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "A published artifact",
-        "x-entelia-scope": "read"
-      }
-    },
-    "/agents/{id}/attempts": {
-      "get": {
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "additionalProperties": true,
-                    "type": "object"
-                  },
-                  "type": "array"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "Attempts that did not commit, with their calls",
-        "x-entelia-scope": "read"
-      }
-    },
-    "/agents/{id}/budget": {
-      "get": {
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "The tree's budget: limit, spent, held",
-        "x-entelia-scope": "read"
-      },
-      "post": {
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "properties": {
-                  "limit": {
-                    "type": [
-                      "object",
-                      "null"
-                    ]
-                  }
-                },
-                "type": "object"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "Set the tree's budget limits",
-        "x-entelia-scope": "admin"
-      }
-    },
-    "/agents/{id}/calls": {
-      "get": {
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "additionalProperties": true,
-                    "type": "object"
-                  },
-                  "type": "array"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "The agent's journaled calls",
-        "x-entelia-scope": "read"
-      }
-    },
-    "/agents/{id}/events": {
-      "get": {
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "since",
-            "required": false,
-            "schema": {
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "follow",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "text/event-stream"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "Server-sent events from the run's durable log",
-        "x-entelia-scope": "read"
-      }
-    },
-    "/agents/{id}/file": {
-      "get": {
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "path",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "application/octet-stream"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "One workspace file",
-        "x-entelia-scope": "read"
-      }
-    },
-    "/agents/{id}/files": {
-      "get": {
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "prefix",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "Workspace files",
-        "x-entelia-scope": "read"
-      }
-    },
-    "/agents/{id}/history": {
-      "get": {
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "additionalProperties": true,
-                    "type": "object"
-                  },
-                  "type": "array"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "Committed changes with their calls",
-        "x-entelia-scope": "read"
-      }
-    },
-    "/agents/{id}/repin": {
-      "post": {
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "Accept the current definition and tools",
-        "x-entelia-scope": "control"
-      }
-    },
-    "/agents/{id}/signals": {
-      "post": {
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "properties": {
-                  "message": {},
-                  "signal": {
-                    "enum": [
-                      "STOP",
-                      "CONT",
-                      "TERM",
-                      "KILL",
-                      "USR"
-                    ]
-                  }
-                },
-                "required": [
-                  "signal"
-                ],
-                "type": "object"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "sent"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "Send a signal",
-        "x-entelia-scope": "control"
-      }
-    },
-    "/calls/{key}/resolve": {
-      "post": {
-        "parameters": [
-          {
-            "in": "path",
-            "name": "key",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "properties": {
-                  "outcome": {
-                    "enum": [
-                      "completed",
-                      "failed",
-                      "replay"
-                    ]
-                  },
-                  "result": {}
-                },
-                "required": [
-                  "outcome"
-                ],
-                "type": "object"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "Settle a call whose outcome is unknown",
-        "x-entelia-scope": "admin"
-      }
-    },
-    "/faults": {
-      "get": {
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "additionalProperties": true,
-                    "type": "object"
-                  },
-                  "type": "array"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "Agents suspended by a fault, with their calls",
-        "x-entelia-scope": "read"
-      }
-    },
-    "/health": {
-      "get": {
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "Liveness (served without a token)",
-        "x-entelia-scope": "none"
-      }
-    },
-    "/maintenance": {
-      "get": {
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "Whether maintenance mode is on",
-        "x-entelia-scope": "read"
-      },
-      "post": {
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "properties": {
-                  "on": {
-                    "type": "boolean"
-                  }
-                },
-                "required": [
-                  "on"
-                ],
-                "type": "object"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "Turn maintenance mode on or off",
-        "x-entelia-scope": "admin"
-      }
-    },
-    "/metrics": {
-      "get": {
-        "parameters": [
-          {
-            "in": "query",
-            "name": "format",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "text/plain or JSON"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "Counts (Prometheus text; ?format=json: JSON)",
-        "x-entelia-scope": "read"
-      }
-    },
-    "/openapi.json": {
-      "get": {
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "This document",
-        "x-entelia-scope": "read"
-      }
-    },
-    "/questions": {
-      "get": {
-        "parameters": [
-          {
-            "in": "query",
-            "name": "root",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "additionalProperties": true,
-                    "type": "object"
-                  },
-                  "type": "array"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "Open questions",
-        "x-entelia-scope": "read"
-      }
-    },
-    "/questions/{id}/answer": {
-      "post": {
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "properties": {
-                  "answer": {},
-                  "by": {
-                    "type": "string"
-                  }
-                },
-                "type": "object"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "answered"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "Answer a question",
-        "x-entelia-scope": "control"
-      }
-    },
-    "/registry/agents": {
-      "get": {
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "additionalProperties": true,
-                    "type": "object"
-                  },
-                  "type": "array"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "Registered agents",
-        "x-entelia-scope": "read"
-      }
-    },
-    "/registry/providers": {
-      "get": {
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "additionalProperties": true,
-                    "type": "object"
-                  },
-                  "type": "array"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "Providers and their status",
-        "x-entelia-scope": "read"
-      }
-    },
-    "/registry/tools": {
-      "get": {
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "additionalProperties": true,
-                    "type": "object"
-                  },
-                  "type": "array"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "Registered tools",
-        "x-entelia-scope": "read"
-      }
-    },
-    "/v1/attempts/{attempt}/artifacts": {
-      "post": {
-        "parameters": [
-          {
-            "in": "path",
-            "name": "attempt",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "additionalProperties": true,
-                "properties": {
-                  "operation": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "operation"
-                ],
-                "type": "object"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "Write an artifact (staged)",
-        "x-entelia-scope": "credential"
-      }
-    },
-    "/v1/attempts/{attempt}/artifacts/{kind}": {
-      "get": {
-        "parameters": [
-          {
-            "in": "path",
-            "name": "attempt",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "kind",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "by",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "has",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "Read an artifact (?has=1: whether it exists)",
-        "x-entelia-scope": "credential"
-      }
-    },
-    "/v1/attempts/{attempt}/children": {
-      "get": {
-        "parameters": [
-          {
-            "in": "path",
-            "name": "attempt",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "additionalProperties": true,
-                    "type": "object"
-                  },
-                  "type": "array"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "This agent's children",
-        "x-entelia-scope": "credential"
-      }
-    },
-    "/v1/attempts/{attempt}/complete": {
-      "post": {
-        "parameters": [
-          {
-            "in": "path",
-            "name": "attempt",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "additionalProperties": true,
-                "properties": {
-                  "operation": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "operation"
-                ],
-                "type": "object"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "The step's outcome",
-        "x-entelia-scope": "credential"
-      }
-    },
-    "/v1/attempts/{attempt}/effects": {
-      "post": {
-        "parameters": [
-          {
-            "in": "path",
-            "name": "attempt",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "additionalProperties": true,
-                "properties": {
-                  "operation": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "operation"
-                ],
-                "type": "object"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "Call a tool under its policy",
-        "x-entelia-scope": "credential"
-      }
-    },
-    "/v1/attempts/{attempt}/effects/{intent}/report": {
-      "post": {
-        "parameters": [
-          {
-            "in": "path",
-            "name": "attempt",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "intent",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "additionalProperties": true,
-                "properties": {
-                  "operation": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "operation"
-                ],
-                "type": "object"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "Report what an execution did",
-        "x-entelia-scope": "credential"
-      }
-    },
-    "/v1/attempts/{attempt}/files": {
-      "post": {
-        "parameters": [
-          {
-            "in": "path",
-            "name": "attempt",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "properties": {
-                  "data": {
-                    "contentEncoding": "base64",
-                    "type": "string"
-                  },
-                  "expected": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "op": {
-                    "enum": [
-                      "read",
-                      "exists",
-                      "create",
-                      "write",
-                      "digest",
-                      "edit",
-                      "list"
-                    ]
-                  },
-                  "path": {
-                    "type": "string"
-                  },
-                  "prefix": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "op"
-                ],
-                "type": "object"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "A file operation under the workspace rules",
-        "x-entelia-scope": "credential"
-      }
-    },
-    "/v1/attempts/{attempt}/state": {
-      "get": {
-        "parameters": [
-          {
-            "in": "path",
-            "name": "attempt",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "The tree's state as this agent sees it",
-        "x-entelia-scope": "credential"
-      }
-    },
-    "/v1/check": {
-      "post": {
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "properties": {
-                  "agents": {
-                    "additionalProperties": {
-                      "type": "string"
-                    },
-                    "type": "object"
-                  },
-                  "mcp": {
-                    "additionalProperties": {
-                      "type": "string"
-                    },
-                    "type": "object"
-                  },
-                  "protocol": {
-                    "type": "string"
-                  }
-                },
-                "type": "object"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "Check an application's manifest against this engine",
-        "x-entelia-scope": "read"
-      }
-    },
-    "/v1/mcp": {
-      "post": {
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "properties": {
-                  "name": {
-                    "type": "string"
-                  },
-                  "policies": {
-                    "type": "object"
-                  },
-                  "session_header": {
-                    "type": "string"
-                  },
-                  "timeout": {
-                    "type": "number"
-                  },
-                  "trusted": {
-                    "type": "boolean"
-                  },
-                  "url": {
-                    "type": "string"
-                  },
-                  "version": {
-                    "type": "string"
-                  },
-                  "workspace": {
-                    "type": "object"
-                  }
-                },
-                "required": [
-                  "name",
-                  "url"
-                ],
-                "type": "object"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "Register an MCP server: its tools become <name>.<tool>, executed by the engine",
-        "x-entelia-scope": "admin"
-      }
-    },
-    "/v1/registry": {
-      "get": {
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "Agent types, tools and live workers",
-        "x-entelia-scope": "read"
-      }
-    },
-    "/v1/registry/agents/{name}/lifecycle": {
-      "post": {
-        "parameters": [
-          {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "properties": {
-                  "state": {
-                    "enum": [
-                      "active",
-                      "deprecated",
-                      "draining",
-                      "retired"
-                    ]
-                  },
-                  "version": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "state"
-                ],
-                "type": "object"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "Set the lifecycle of a registered version",
-        "x-entelia-scope": "admin"
-      }
-    },
-    "/v1/sessions": {
-      "post": {
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "properties": {
-                  "language": {
-                    "type": "string"
-                  },
-                  "protocol": {
-                    "items": {
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  "sdk": {
-                    "type": "string"
-                  },
-                  "sdk_version": {
-                    "type": "string"
-                  },
-                  "serves": {
-                    "items": {
-                      "additionalProperties": true,
-                      "type": "object"
-                    },
-                    "type": "array"
-                  },
-                  "tools": {
-                    "items": {
-                      "additionalProperties": true,
-                      "type": "object"
-                    },
-                    "type": "array"
-                  },
-                  "worker_id": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "protocol",
-                  "serves"
-                ],
-                "type": "object"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "Open a session: the agent types and tools a worker serves",
-        "x-entelia-scope": "worker"
-      }
-    },
-    "/v1/sessions/{session}": {
-      "delete": {
-        "parameters": [
-          {
-            "in": "path",
-            "name": "session",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "Close the session",
-        "x-entelia-scope": "worker"
-      }
-    },
-    "/v1/sessions/{session}/beat": {
-      "post": {
-        "parameters": [
-          {
-            "in": "path",
-            "name": "session",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "Keep the session and its leases alive",
-        "x-entelia-scope": "worker"
-      }
-    },
-    "/v1/sessions/{session}/poll": {
-      "post": {
-        "parameters": [
-          {
-            "in": "path",
-            "name": "session",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "additionalProperties": true,
-                "properties": {
-                  "operation": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "operation"
-                ],
-                "type": "object"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
-                }
-              }
-            },
-            "description": "ok"
-          },
-          "204": {
-            "description": "no task"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "refused: 400 bad input, 401 no token, 403 not allowed, 404 unknown, 409 ended or closed, 415 not JSON"
-          }
-        },
-        "summary": "A task: one leased step of a type the session serves",
-        "x-entelia-scope": "worker"
+        "type": "http",
+        "scheme": "bearer"
       }
     }
   },
@@ -2228,5 +17,1033 @@
     {
       "bearer": []
     }
-  ]
+  ],
+  "paths": {
+    "/": {
+      "get": {
+        "operationId": "console_index",
+        "tags": [
+          "console"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/agents": {
+      "get": {
+        "operationId": "agents",
+        "tags": [
+          "management"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/agents/{name}": {
+      "get": {
+        "operationId": "agent",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/artifacts": {
+      "get": {
+        "operationId": "artifacts",
+        "tags": [
+          "management"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/artifacts/{sha}": {
+      "get": {
+        "operationId": "artifact_content",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "sha",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/auth/tokens": {
+      "get": {
+        "operationId": "tokens",
+        "tags": [
+          "management"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      },
+      "post": {
+        "operationId": "add_token",
+        "tags": [
+          "management"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/auth/tokens/{name}": {
+      "delete": {
+        "operationId": "revoke_token",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/capabilities": {
+      "get": {
+        "operationId": "capabilities",
+        "tags": [
+          "management"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/check": {
+      "post": {
+        "operationId": "check",
+        "tags": [
+          "management"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/definitions/{kind}/{name}/{version}/lifecycle": {
+      "post": {
+        "operationId": "lifecycle",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/effects": {
+      "get": {
+        "operationId": "effects",
+        "tags": [
+          "management"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/effects/{name}": {
+      "get": {
+        "operationId": "effect",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/health": {
+      "get": {
+        "operationId": "health",
+        "tags": [
+          "management"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/invocations": {
+      "get": {
+        "operationId": "all_invocations",
+        "tags": [
+          "management"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/invocations/{id}/resolve": {
+      "post": {
+        "operationId": "resolve_invocation",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/invocations/{id}/result": {
+      "get": {
+        "operationId": "invocation_result",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/maintenance": {
+      "get": {
+        "operationId": "maintenance",
+        "tags": [
+          "management"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      },
+      "post": {
+        "operationId": "set_maintenance",
+        "tags": [
+          "management"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/metrics": {
+      "get": {
+        "operationId": "metrics",
+        "tags": [
+          "management"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/questions": {
+      "get": {
+        "operationId": "questions",
+        "tags": [
+          "management"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/questions/{rest}": {
+      "post": {
+        "operationId": "answer",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "rest",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/runs": {
+      "get": {
+        "operationId": "runs",
+        "tags": [
+          "management"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      },
+      "post": {
+        "operationId": "start_run",
+        "tags": [
+          "management"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/runs/{id}": {
+      "get": {
+        "operationId": "run",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/runs/{id}/agents/{agent}": {
+      "get": {
+        "operationId": "agent_detail",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "agent",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/runs/{id}/events": {
+      "get": {
+        "operationId": "run_events",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/runs/{id}/history": {
+      "get": {
+        "operationId": "run_history",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/runs/{id}/invocations": {
+      "get": {
+        "operationId": "run_invocations",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/runs/{id}/signals": {
+      "post": {
+        "operationId": "signal",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/runtime": {
+      "post": {
+        "operationId": "attach_runtime",
+        "tags": [
+          "management"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/runtime/processes": {
+      "get": {
+        "operationId": "processes",
+        "tags": [
+          "management"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/runtime/processes/{rest}": {
+      "get": {
+        "operationId": "process_action_get",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "rest",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      },
+      "post": {
+        "operationId": "process_action_post",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "rest",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/workers": {
+      "get": {
+        "operationId": "workers",
+        "tags": [
+          "management"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/workers/{id}": {
+      "delete": {
+        "operationId": "disconnect",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/workspaces": {
+      "get": {
+        "operationId": "workspaces",
+        "tags": [
+          "management"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_workspace",
+        "tags": [
+          "management"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/workspaces/{id}/file": {
+      "get": {
+        "operationId": "workspace_file",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/workspaces/{id}/files": {
+      "get": {
+        "operationId": "workspace_files",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/workspaces/{id}/grants": {
+      "post": {
+        "operationId": "grant",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/workspaces/{id}/grants/{run}": {
+      "delete": {
+        "operationId": "revoke_grant",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "run",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/console/{file}": {
+      "get": {
+        "operationId": "console_file",
+        "tags": [
+          "console"
+        ],
+        "parameters": [
+          {
+            "name": "file",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v2/attempts/{rest}": {
+      "get": {
+        "operationId": "attempt_route_get",
+        "tags": [
+          "worker"
+        ],
+        "parameters": [
+          {
+            "name": "rest",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      },
+      "post": {
+        "operationId": "attempt_route_post",
+        "tags": [
+          "worker"
+        ],
+        "parameters": [
+          {
+            "name": "rest",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v2/invocations/{id}": {
+      "get": {
+        "operationId": "invocation_status",
+        "tags": [
+          "worker"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v2/invocations/{id}/{action}": {
+      "post": {
+        "operationId": "invocation_action",
+        "tags": [
+          "worker"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "action",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v2/sessions": {
+      "post": {
+        "operationId": "hello",
+        "tags": [
+          "worker"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v2/sessions/{s}": {
+      "delete": {
+        "operationId": "close",
+        "tags": [
+          "worker"
+        ],
+        "parameters": [
+          {
+            "name": "s",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v2/sessions/{s}/beat": {
+      "post": {
+        "operationId": "beat",
+        "tags": [
+          "worker"
+        ],
+        "parameters": [
+          {
+            "name": "s",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v2/sessions/{s}/definitions": {
+      "post": {
+        "operationId": "definitions",
+        "tags": [
+          "worker"
+        ],
+        "parameters": [
+          {
+            "name": "s",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v2/sessions/{s}/poll": {
+      "post": {
+        "operationId": "poll",
+        "tags": [
+          "worker"
+        ],
+        "parameters": [
+          {
+            "name": "s",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    }
+  }
 }

@@ -1,194 +1,141 @@
 # entelia
 
-A durable execution runtime for composable agents. Bring your own agents, tools, models and
-storage; entelia manages execution, concurrency, persistence, coordination and recovery.
+Durable agents on one engine. Agents are checkpointed state machines: every step commits
+atomically, so a run survives crashes, restarts and deploys. Committed steps are never lost, and
+an unfinished state runs again. Agents spawn and join children, ask people questions and receive
+signals. Everything they do to the outside world goes through **effects**: the engine journals
+each call and decides, from the effect's declared policy, whether a repeat may be sent.
 
-Agents are checkpointed state machines. Every step commits atomically to a state store, so a run
-survives crashes, restarts and deploys: committed steps are never lost, and an unfinished state
-simply runs again. Agents depend on each other only by spawning and joining; people answer
-questions; signals stop, continue and end agents; a parent decides what a child's fault means.
+**One engine, one console, one protocol.**
 
-- **Small kernel.** Pure lifecycle rules, fenced commits (a stale or dead executor can never
-  commit), durable intents carried out exactly once. No model, prompt or skill inside.
-- **Tools with a contract.** Every external call goes through one effect manager: permission,
-  schemas, deadlines, a declared retry policy (`read_only`, `idempotent`, `deduplicated`,
-  `non_repeatable`), classified failures, and a record of the call in the step's history.
-- **Concurrency.** Agents run in parallel within slots; a waiting agent holds none; tool calls run
-  in parallel inside a state; blocking and CPU-heavy tools run in threads or processes; KILL and
-  a lost lease cancel what is in flight.
-- **Registries.** Agents and tools register by Python API, configuration or installed plugins;
-  each instance pins the code and tool contracts it started with.
-- **Embedded or served.** One `Runtime` API in your process, or `entelia serve` over HTTP with
-  a client and a CLI; same semantics.
-- **Workers in any language.** Agent code can run outside the engine, in a worker that speaks
-  the open [execution protocol](docs/protocol.md) (`entelia worker` for Python, `sdk/typescript`
-  for TypeScript, `sdk/rust` for Rust); the engine keeps every rule. Two engines serve it with the same store format:
-  the Python one (`entelia serve`) and a Rust one (`entelia-engine serve`), a single binary in two
-  builds: `standalone` (SQLite and a local folder, no configuration needed) and `server` (also
-  PostgreSQL and S3). Neither engine names a provider: stores and workspaces are found by name.
-- **One package, optional extras.** `pip install "entelia[agent-llm,effect-mcp,console]"`: model-driven
-  agents, MCP servers as tool providers, the console, PostgreSQL and S3, sandboxes; the core
-  installs and runs without any of them.
+- **The engine** (`entelia-engine`, Rust) owns all state: runs, agent records, the effect
+  journal, workspaces and grants. It schedules states, signs invocation tokens and recovers after
+  crashes. It runs no agent code. There are two builds of one binary: `standalone` (SQLite and a
+  local folder, one file, no configuration) and `server` (also PostgreSQL and S3).
+- **Workers** run agent states and serve effects, in **Python, TypeScript or Rust**, through one
+  [protocol](docs/protocol.md). The control plane goes through the engine. On the data plane,
+  agent workers call effect workers directly (HTTP, or IPC on one host) with tokens the engine
+  signed. Results are objects in storage, by reference.
+- **The console** is a static page the engine serves. It uses only the management API (`/api`):
+  runs, questions, invocations to resolve, the registry, workers, workspaces, processes and
+  tokens.
 
-Design: [docs/design.md](docs/design.md) (how a step runs) and
-[docs/architecture.md](docs/architecture.md) (what surrounds it).
+The guarantee covers the agents (pure state). An effect is exactly as safe as its policy:
+`read_only`, `idempotent`, `deduplicated` or `non_repeatable`. A non-repeatable call is sent at
+most once; when its outcome is unknown, its step is blocked until an operator settles it. See
+[docs/guarantees.md](docs/guarantees.md).
 
 ## Quick start
 
+```bash
+pip install entelia          # the Python SDK and CLI
+entelia engine install       # the engine binary (or: cargo build -p entelia-engine)
+python examples/quickstart.py
+```
+
 ```python
-from entelia import Agent, Done, Runtime, Spawn, Wait, state, tool
+from entelia import Agent, Done, Runtime, Spawn, Wait, effect, state
 
 
-@tool(name="math.add", policy="read_only")
+@effect("math:add", policy="read_only", version="1.0.0")
 async def add(a: float, b: float) -> float:
     return a + b
 
 
 class Add(Agent):
+    name = "quickstart:add"
+    version = "1.0.0"
+    requires = {"math:add": "^1"}  # the effects this agent may call
     start = "add"
 
     @state
     async def add(self, ctx, data):
-        await ctx.write(
-            "sum", {"value": await ctx.call("math.add", a=ctx.input["a"], b=ctx.input["b"])}
-        )
-        return Done
+        return Done(await ctx.effect("math:add", a=ctx.input["a"], b=ctx.input["b"]))
 
 
 class Total(Agent):
+    name = "quickstart:total"
+    version = "1.0.0"
+    spawns = ["quickstart:add"]
     start = "split"
 
     @state
     async def split(self, ctx, data):
         return Spawn(
-            {"left": ("add", {"a": 1, "b": 2}), "right": ("add", {"a": 3, "b": 4})}, then="wait"
+            {
+                "left": ("quickstart:add", {"a": 1, "b": 2}),
+                "right": ("quickstart:add", {"a": 3, "b": 4}),
+            },
+            then="join",
         )
 
     @state
-    async def wait(self, ctx, data):
+    async def join(self, ctx, data):
         return Wait(join=["left", "right"], then="ask")
 
     @state
     async def ask(self, ctx, data):
-        for name in ("left", "right"):
-            data[name] = (await ctx.read("sum", by=name)).payload["value"]
+        data["sum"] = sum(c["result"] for c in await ctx.children())
         return Wait(
-            answer={
-                "name": "scale",
-                "question": "Multiply the total by?",
-                "schema": {"type": "integer"},
-            },
+            answer={"name": "scale", "question": "Multiply by?", "schema": {"type": "integer"}},
             then="finish",
         )
 
     @state
     async def finish(self, ctx, data):
-        await ctx.write("total", {"value": (data["left"] + data["right"]) * ctx.woke["answer"]})
-        return Done
+        return Done({"total": data["sum"] * ctx.woke["answer"]})
 
 
-runtime = Runtime.local("./entelia-data", executors=0)
-runtime.registrar.tools.register(add)
-runtime.registrar.agents.register("add", Add, tools=["math.add"])
-runtime.registrar.agents.register("total", Total, spawns=["add"])
-async with runtime:
-    root = await runtime.spawn("total")
-    await runtime.run(root)  # until a person must answer
-    [question] = await runtime.questions(root)
-    await runtime.answer(question["question_id"], 10)
-    await runtime.run(root)
-    (await runtime.artifact(root, "total"))["payload"]  # {"value": 100}
+async with Runtime(".entelia", agents=[Add, Total], effects=[add]) as rt:  # engine + worker
+    run = await rt.start("quickstart:total")
+    ...
 ```
 
-The full script is [examples/quickstart.py](examples/quickstart.py). Kill it at any point and run
-it again on the same folder: it continues from the last committed step.
+## Running it
 
-## Configuration, server, CLI
-
-```yaml
-# entelia.yaml
-store: {provider: sqlite, path: ./entelia.db}
-workspace: {provider: fs, root: ./workspaces}
-runtime: {concurrency: 16, executors: 1}
-plugins: [agent-llm, effect-mcp, my-package]          # installed plugins are enabled by name
-effect_providers:
-  python: {provider: python, module: my_package.tools}
-  search: {provider: mcp, url: http://localhost:8001/mcp, policies: {query: read_only}}
-agents:
-  report: {entry: my_package.agents:Report, tools: [search.query], writes: [report]}
-```
+| | How |
+|---|---|
+| one machine, one process | `Runtime(folder, agents=..., effects=...)`: starts a standalone engine and serves your agents from your process |
+| one machine, several processes | `entelia runtime --config runtime.yaml`: the Runtime Manager supervises the engine and workers and shows them in the console |
+| servers | the `server` engine on PostgreSQL and S3 with workers anywhere: [Compose](deploy/compose), [Helm](deploy/helm/entelia) |
 
 ```bash
-entelia serve --config entelia.yaml            # HTTP API with server-sent events
-entelia run report --config entelia.yaml --input '{"topic": "robots"}'
-entelia resume ROOT --config entelia.yaml      # continue a root after a crash
-entelia ps | inspect ID | signal ID STOP | answer QUESTION VALUE (--config F | --url U)
-python -m entelia.console --config entelia.yaml  # the visualizer
+entelia-engine serve --port 8080 --data-dir .entelia     # the standalone engine; console at /
+entelia worker --url http://127.0.0.1:8080 --agents mypkg.agents --effects mypkg.effects
+entelia run quickstart:total --wait
 ```
 
-Configuration is strict: an unknown key or provider is an error, durations take a unit
-(`30s`, `5m`), and an unset `${NAME}` is an error (`${NAME:-default}` for an optional one).
+## SDKs and extensions
 
-The server and the console answer loopback only, refuse cross-site browser requests and accept
-changes only as JSON. To serve beyond the machine, give a token (`--token` or
-`ENTELIA_TOKEN`); clients send it as `Authorization: Bearer <token>` (the CLI and
-`EnteliaClient` read `ENTELIA_TOKEN`). It is one shared operator secret, not user
-authentication.
+| | |
+|---|---|
+| Python | `pip install entelia`: [docs/sdk.md](docs/sdk.md) |
+| TypeScript | [`sdk/typescript`](sdk/typescript): Node 23.6+, no dependencies |
+| Rust | [`sdk/rust`](sdk/rust): the `entelia-sdk` crate |
+| standard effects | `llm:generate` (any OpenAI-compatible endpoint), MCP servers' tools, `workspace:*`, `sandbox:exec`: [docs/extensions.md](docs/extensions.md) |
+| standard agents | `LlmAgent`, a model that works by calling effects as tools |
 
-A plugin is a package that declares `register(registrar)` under the `entelia.plugins` entry
-point; see [examples/notes_plugin](examples/notes_plugin).
+[`examples/survey`](examples/survey) runs one job across all three languages. A Rust worker is
+killed in the middle of a state and the step moves to a restarted one.
 
-## Samples
+## Documentation
 
-[examples/](examples/README.md): orders (tool policies, people, faults), research (parallel
-work, CPU in processes), assistant (an agentic agent on MCP tools with a skill and a decider;
-scripted or a real model), recovery (a killed process resumes), and a plugin package.
+[Protocol](docs/protocol.md) · [Architecture](docs/architecture.md) ·
+[Guarantees](docs/guarantees.md) · [SDKs](docs/sdk.md) · [Extensions](docs/extensions.md) ·
+[Console](docs/console.md) · [Providers](docs/providers.md) · [Deploying](deploy/README.md) ·
+[Kernel semantics](docs/design.md) · [Stability](docs/stability.md)
 
-## One package, optional extras
-
-An extra is named after the interface it plugs into, and its module lives beside that
-interface's built-ins:
+## Development
 
 ```bash
-pip install entelia                                                    # the core
-pip install "entelia[server,console,store-postgres,workspace-s3]"      # a server deployment
-pip install "entelia[all]"
+cargo build -p entelia-engine                     # the standalone engine (target/debug)
+cargo build -p entelia-engine --features server --target-dir target/server
+uv venv && uv pip install -e ".[dev]"
+.venv/bin/python -m pytest -q                     # engine conformance, SDK, extensions, console, cross-language
+cargo test --workspace                            # kernel, stores, engine, Rust SDK
+(cd sdk/typescript && node --test test/*.test.ts)
 ```
 
-| Extra | Module | What |
-|---|---|---|
-| (none) | `entelia` | kernel, sdk, runtime; stores `memory`, `sqlite`; workspaces `memory`, `local`; effects `python`; client, CLI, testing |
-| `store-postgres` | `entelia.providers.store.postgres` | the state store on PostgreSQL, for executors on several hosts |
-| `workspace-s3` | `entelia.providers.workspace.s3` | workspaces on S3-compatible object storage |
-| `effect-mcp` | `entelia.providers.effect.mcp` | MCP servers (HTTP, stdio, in memory) as tool providers |
-| `effect-opensandbox` | `entelia.providers.effect.opensandbox` | shell commands in OpenSandbox sandboxes as a durable effect |
-| `agent-llm` | `entelia.agents.llm` | model-driven agents: `AgenticAgent`, models as tools, skills, decider, sequence and fan-out |
-| `trace-otel` | (hook) | spans per step and effect call through the OpenTelemetry API |
-| `server` | `entelia.server` | `entelia serve`: the runtime over HTTP |
-| `console` | `entelia.console` | the web console over the runtime API (`python -m entelia.console`) |
-
-A configuration naming a part whose extra is not installed is refused with the import that
-failed. Deployment (image, Compose, Helm, desktop app): [deploy/README.md](deploy/README.md).
-
-What is and is not exactly once: [docs/guarantees.md](docs/guarantees.md). Writing providers:
-[docs/providers.md](docs/providers.md). Stable surface and versions:
-[docs/stability.md](docs/stability.md).
-
-## Develop
-
-```bash
-python -m pip install -e ".[dev]" -e examples/notes_plugin
-python -m pytest -q
-```
-
-The Rust engine and kernel (`crates/`) build with cargo; the protocol tests also run against
-the Rust engine when it is built, and the TypeScript SDK has its own tests:
-
-```bash
-cargo build -p entelia-engine -p survey-inspect --features entelia-engine/server && cargo test
-python -m pytest -q tests/protocol      # both engines; Python, TypeScript and Rust workers
-(cd sdk/typescript && node --test)
-```
-
-The tests need no server and no model key: crash recovery is tested by killing processes with
-`SIGKILL` and recovering from the SQLite file alone. Rules for working here: [AGENTS.md](AGENTS.md).
+The server tests need Docker with `postgres:16-alpine` and `chrislusf/seaweedfs:4.55`. The
+console test needs Playwright and Chrome. The Helm install test needs kind. Each is skipped
+without its requirements.

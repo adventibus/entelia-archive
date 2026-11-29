@@ -1,46 +1,55 @@
 # Guarantees
 
-What entelia promises, and what it does not. Every row is held by a test named beside it.
+What entelia promises, and what it does not. Each row names the test that holds it.
 
-## Exactly once: logical commits
+## The agents: exactly-once commits
 
 | What | Guarantee | Held by |
 |---|---|---|
-| a step | commits at most once; a state that did not commit runs again (at least once) | `tests/test_executor_ordering.py`, `tests/test_crash_recovery.py`, chaos |
-| fencing | only the holder of the current lease epoch commits; a stale or paused executor's commit is refused | store contract kit, chaos (SIGSTOP past the lease) |
-| intents (spawn, signal) | carried out exactly once, after the commit that made them | `tests/test_intents_exactly_once.py`, chaos |
-| messages (signals, answers, USR) | each accepted message is delivered once or kept in `undelivered` with why | chaos `messages`, `tests/test_review_regressions.py` |
-| publications | an artifact is a create-only, content-addressed object named by a commit | chaos `artifacts` |
-| tree limits | `max_total_agents`, `max_live_agents` counted in the committing transaction | `tests/test_limits.py` |
-| budgets | a metered call is reserved before it is sent; over budget it is not sent | `tests/test_budgets.py` |
+| a step | commits at most once; a step that did not commit runs again | `tests/conformance` (restart), `tests/sdk` (a killed worker) |
+| fencing | only the attempt holding the current lease and credential commits; a stale attempt's calls are refused | `tests/conformance`, kernel tests |
+| spawns, signals, answers | carried out once, with the commit that made them | `tests/conformance` (spawn, join, answer, signals) |
+| artifacts | content-addressed, create-only objects named by a commit | `tests/sdk` (publish and read) |
+| a run across languages | one durable tree whatever language each worker is in | `tests/cross/test_survey.py` |
 
-## Not exactly once: external effects
+A worker that dies loses its session at heartbeat expiry. Its attempts are released, and their
+states run again on another worker.
 
-A state can run again, so a call made from it can be sent again. What happens then is the
-effect's policy, declared and enforced by the effect manager:
+## The effects: as safe as their policy
 
-| Policy | A state that runs again | Unknown outcome |
+A state can run again, so an effect it called may be asked for again. The engine's journal
+decides what a repeat is, under the same key, from the effect's declared policy:
+
+| Policy | A rerun finds it completed | A rerun finds it sent or unknown |
 |---|---|---|
-| `read_only` | calls again | n/a |
-| `idempotent` | calls again (the effect says repeating is harmless) | n/a |
-| `deduplicated` | sends the same key; the provider applies a key once, or reconciles it | `indeterminate` until reconciled or resolved |
-| `non_repeatable` | refused: such a tool cannot be called from a state at all (a state may run again); give it a key and a `deduplicated` provider, or call it outside | n/a |
+| `read_only` | calls again | calls again |
+| `idempotent` | reads the recorded result | sends again |
+| `deduplicated` | reads the recorded result | sends again with the same key; the effect applies a key once |
+| `non_repeatable` | reads the recorded result | **blocked**: the step faults until an operator resolves the invocation (`completed` with its result, `failed`, or `replay`) |
 
-`indeterminate` blocks the agent's further effects and its normal commit, survives restarts, and
-is cleared only by the provider's reconciliation or by an operator (`entelia resolve KEY
-completed|failed|replay`; a replay allows exactly one new send). A new call identity is never a
-way around it. Entelia does **not** promise that an arbitrary external system sees a request
-once: only that supported side-effecting providers either prevent an unsafe second send or report
-`indeterminate`.
+Held by `tests/conformance` (recorded results, keys naming one request, blocking, resolution) and
+`tests/extensions` (the sandbox's receipts).
+
+Further rules:
+
+- **Commit order.** An effect worker reports a result before it answers the agent. The engine
+  commits the reference and digest, and the agent confirms the commit before its state sees the
+  result. An answer lost on the way is recovered from the journal.
+- **No inline results.** Results travel as objects, by reference and SHA-256, never through the
+  engine.
+- **Tokens.** An effect worker carries out only invocations whose token the engine signed (HMAC),
+  for these exact arguments (digest) and before expiry.
+- **Lost workers.** When an effect worker's session ends, every invocation it was sent and did
+  not report becomes `indeterminate` at once.
+- **Reachability.** An agent that cannot reach an effect worker reports it. Nothing was sent, so
+  the engine authorizes another live worker.
 
 ## What is not promised
 
-- Isolation of agent code: `ctx` enforces an agent's contract; it is not a sandbox. Untrusted
-  agent code needs isolated workers (roadmap D2, not in 1.0).
-- Isolation of shell commands: `LocalShell` (testing) has none; `entelia.providers.effect.opensandbox` runs them
-  in sandboxes whose hardening is the deployment's (its README).
-- Wall-clock deadlines beyond the lease: a lease bounds how long a step may run uncommitted, not
-  how long an external call takes to have an effect.
-- Multi-tenancy: tokens restrict runs by prefix and scope; they are not tenants.
-- A `usd` budget without client prices is checked against what was spent, so one request can
-  pass it.
+- That an arbitrary external system sees a request once. MCP servers and other tools promise
+  nothing, so their effects are `non_repeatable` unless configured otherwise.
+- Isolation of agent code. A worker runs what it is given. `sandbox:exec` has a local backend
+  (no isolation) and a Docker backend whose hardening is the deployment's.
+- High availability of the engine. One engine process serves a deployment. With PostgreSQL, a
+  restarted engine resumes every run.
+- Multi-tenancy. Tokens restrict runs by prefix and scope; they are not tenants.

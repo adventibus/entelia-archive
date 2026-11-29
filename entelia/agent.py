@@ -134,7 +134,8 @@ class Agent:
             "kind": "agent",
             "name": cls.name,
             "version": cls.version,
-            "description": cls.description or inspect.cleandoc(cls.__dict__.get("__doc__") or "").split("\n\n")[0],
+            "description": cls.description
+            or inspect.cleandoc(cls.__dict__.get("__doc__") or "").split("\n\n")[0],
             "states": [cls.start, *[s for s in names if s != cls.start]],
             "start": cls.start,
             "requires": dict(cls.requires),

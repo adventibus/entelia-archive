@@ -25,6 +25,9 @@ if TYPE_CHECKING:
     from .worker import Worker
 
 
+_AGAIN = object()  # the invocation was not sent and no other worker is reachable now
+
+
 @dataclass
 class Artifact:
     """A published artifact: its bytes and where they came from."""
@@ -122,15 +125,34 @@ class Context:
                 call = f"{name}#{self._counts[name]}"
             body["call_name"] = call
         give_up = time.monotonic() + self._worker.unavailable_wait
+        asked = 0
         while True:
             decision = await self._post("invocations", {**body, "operation": operation()})
             kind = decision.get("decision")
             if kind == "recorded":
                 return await self._result(decision["read"])
             if kind == "invoke":
-                return await self._send(decision, arguments)
+                try:
+                    sent = await self._send(decision, arguments)
+                except EffectError as exc:
+                    if exc.kind == "indeterminate" and asked < 2:
+                        asked += 1  # ask again: the journal decides by policy (resend or block)
+                        continue
+                    raise
+                if sent is not _AGAIN:
+                    return sent
+                if time.monotonic() < give_up:
+                    await asyncio.sleep(0.25)
+                    continue
+                raise EffectError(f"no reachable worker serves {name}", "unavailable")
             if kind == "pending":
-                return await self._settled(decision["invocation_id"])
+                try:
+                    return await self._settled(decision["invocation_id"])
+                except EffectError as exc:
+                    if exc.kind == "indeterminate" and asked < 2:
+                        asked += 1
+                        continue
+                    raise
             if kind == "blocked":
                 raise EffectBlocked(decision.get("reason", f"{name} is blocked"))
             if kind == "unavailable" and time.monotonic() < give_up:
@@ -158,9 +180,7 @@ class Context:
                 # Nothing was sent: the engine authorizes another live worker, if any.
                 decision = await self._post(f"invocations/{inv}/unreachable", {})
                 if decision.get("decision") != "invoke":
-                    raise EffectError(
-                        decision.get("reason", "no reachable worker"), "unavailable"
-                    ) from None
+                    return _AGAIN  # no other worker now: ask again until one comes back
                 continue
             except httpx.HTTPError:
                 return await self._settled(inv)  # it may have been received

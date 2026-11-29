@@ -1,17 +1,18 @@
 # Rules for this repository
 
-entelia is a durable execution runtime for composable agents. Its execution design is
-docs/design.md; what surrounds the kernel is docs/architecture.md.
+entelia is one engine, one console and one protocol for durable agents. The protocol is
+docs/protocol.md; the parts are docs/architecture.md; the promises are docs/guarantees.md.
 
-- Layers point one way: kernel ← sdk ← providers ← runtime ← server, client, cli, testing
-  (`tests/test_layers.py`). Extensions (`entelia/<extra>/`, each behind its extra) use the core
-  only; the core never imports one, so `pip install entelia` alone works. One package, one
-  PyPI project: a new part is a folder and an extra, never another distribution.
-- The kernel knows no model, prompt, skill, tool protocol or storage technology. Model-driven
-  behaviour, MCP and the console are extensions.
-- Every external call is a tool with a declared policy; never add a path that bypasses the
-  effect manager.
+- The engine (`crates/engine`, Rust) owns all state and every decision. Workers (the SDKs) only
+  run states and serve effects; never move a decision into an SDK.
+- The engine names no provider: stores and workspaces are crates linked by feature and found by
+  name. The kernel (`crates/kernel`) knows no model, prompt, tool protocol or storage technology.
+- Every external call is an effect with a declared policy, journaled by the engine, sent by token
+  over the data plane. Results go by reference (objects), never inline through the engine.
+- The console only calls the management API (`/api`); what it shows follows `/api/capabilities`.
+- Python, TypeScript and Rust SDKs keep the same model and canonical JSON; a protocol change
+  changes all three and docs/protocol.md in the same commit.
+- One Python package, one PyPI project: a new part is a folder and an extra.
 - No application or domain names anywhere; samples use neutral examples.
-- Tests use fakes and need no server or model key (the real-model sample test is opt-in).
-- A change to the execution rules changes docs/design.md; a change to the parts around it
-  changes docs/architecture.md, in the same commit.
+- Tests need no model key (the real-model test is opt-in); server, browser and cluster tests are
+  skipped without Docker, Chrome or kind.

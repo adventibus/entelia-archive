@@ -401,3 +401,28 @@ def test_metrics(engine):
 
 def test_digest_is_canonical():
     assert digest({"b": 1, "a": 2}) == digest({"a": 2, "b": 1})
+
+
+@pytest.mark.parametrize(
+    ("policy", "after"), [("idempotent", "invoke"), ("non_repeatable", "blocked")]
+)
+def test_a_lost_effect_worker_makes_its_sent_invocations_unknown_at_once(engine, policy, after):
+    agents = AgentWorker(engine, [agent_def(requires={"demo:act": "^1"})])
+    effects = EffectServer(
+        engine,
+        {"demo:act": lambda a, c: "done"},
+        [effect_def("demo:act", policy=policy)],
+        report=False,
+    )
+    engine.http.post("/api/runs", json={"agent": "demo", "run": "lost", "input": {}})
+    task = until(lambda: agents.task(wait=1))
+    first = agents.intent(task, "demo:act", {}, key="act-1")
+    httpx.post(
+        first["connectivity"]["url"] + "/invoke", json={"token": first["token"], "arguments": {}}
+    )
+    assert agents.intent(task, "demo:act", {}, key="act-1")["decision"] == "pending"
+    effects.stop()  # the session ends before it reported
+    status = engine.http.get(f"/v2/invocations/{first['invocation_id']}").json()
+    assert status["status"] == "indeterminate"
+    EffectServer(engine, {"demo:act": lambda a, c: "done"}, [effect_def("demo:act", policy=policy)])
+    assert agents.intent(task, "demo:act", {}, key="act-1")["decision"] == after
