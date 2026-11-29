@@ -438,3 +438,14 @@ def check(path: str | Path) -> dict[str, Any]:
         if found < FORMAT
         else "upgrade entelia",
     }
+
+
+def from_config(settings: dict[str, Any], base: Path | None = None) -> SqliteStore:
+    """`store: {provider: sqlite, path?, busy_timeout?}` (the `sqlite` store kind)."""
+    from entelia.ports.settings import duration, known, path
+
+    known(settings, ("path", "busy_timeout"))
+    extra = {}
+    if "busy_timeout" in settings:
+        extra["busy_timeout"] = duration(settings["busy_timeout"], "busy_timeout")
+    return SqliteStore(path(base, settings.get("path", "entelia.db"), "path"), **extra)

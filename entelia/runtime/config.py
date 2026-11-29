@@ -41,6 +41,7 @@ from typing import Any
 import yaml
 
 from ..kernel.effects import EffectPolicy
+from ..ports import settings as provider_settings
 from ..sdk.effect import EXECUTIONS
 from . import plugins
 from .registry import Registrar
@@ -60,11 +61,7 @@ SECTIONS = (
 DURATIONS = ("lease_ttl", "beat", "scan_every", "drain")
 COUNTS = ("concurrency", "executors")
 RUNTIME_KEYS = (*COUNTS, *DURATIONS, "limits")
-STORES = {"sqlite": ("path", "busy_timeout"), "memory": ()}
-WORKSPACES = {"local": ("root",), "memory": ()}
 PYTHON_KEYS = ("module", "concurrency", "execution", "processes")
-UNITS = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
-DURATION = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(ms|s|m|h)?\s*$")
 
 
 class ConfigError(ValueError):
@@ -116,15 +113,10 @@ def _known(cfg: Any, keys: tuple[str, ...] | list[str], where: str) -> dict[str,
 
 def duration(value: Any, where: str) -> float:
     """Seconds from a number or `<n>[ms|s|m|h]`."""
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        seconds = float(value)
-    elif isinstance(value, str) and (m := DURATION.match(value)):
-        seconds = float(m.group(1)) * UNITS[m.group(2) or "s"]
-    else:
-        raise ConfigError(f"{where} must be a duration like 30, 30s, 500ms or 5m, not {value!r}")
-    if seconds < 0:
-        raise ConfigError(f"{where} must not be negative")
-    return seconds
+    try:
+        return provider_settings.duration(value, where)
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
 
 
 def _count(value: Any, where: str, least: int = 0) -> int:
@@ -172,22 +164,15 @@ def _limit_names() -> tuple[str, ...]:
     return tuple(LIMITS)
 
 
-def _path(base: Path, value: Any, where: str) -> Path:
-    if not isinstance(value, str) or not value:
-        raise ConfigError(f"{where} must be a path, not {value!r}")
-    p = Path(value)
-    return p if p.is_absolute() else base / p
-
-
-def _provider(cfg: Any, kinds: dict[str, tuple[str, ...]], where: str) -> tuple[str, dict]:
-    if cfg is None:
-        return "memory", {}
-    if not isinstance(cfg, dict):
-        raise ConfigError(f"{where} must be a mapping, not {type(cfg).__name__}")
-    kind = cfg.get("provider")
-    if kind not in kinds:
-        raise ConfigError(f"{where}.provider must be one of {sorted(kinds)}, not {kind!r}")
-    return kind, _known(cfg, ("provider", *kinds[kind]), f"{where} ({kind})")
+def _section(data: dict[str, Any], name: str) -> dict[str, Any]:
+    given = data.get(name)
+    if given is None:
+        return {"provider": "memory"}
+    if not isinstance(given, dict):
+        raise ConfigError(f"{name} must be a mapping, not {type(given).__name__}")
+    if not given.get("provider"):
+        raise ConfigError(f"{name}.provider names the {name} kind (e.g. sqlite, postgres)")
+    return given
 
 
 def _from_plugin(find: Any, given: dict[str, Any], base: Path, where: str) -> Any:
@@ -205,40 +190,15 @@ def _from_plugin(find: Any, given: dict[str, Any], base: Path, where: str) -> An
 
 
 def runtime_from_config(config: str | Path | dict[str, Any], **overrides: Any) -> Any:
-    from ..providers.store import MemoryStore, SqliteStore
-    from ..providers.workspace import LocalWorkspace, MemoryWorkspace
     from .runtime import Runtime
 
     data, base = read(config)
-    given = data.get("store")
-    if isinstance(given, dict) and given.get("provider") not in (None, *STORES):
-        # a store kind offered by a package (`entelia.stores`), e.g. postgres
-        store: Any = _from_plugin(plugins.store_factory, given, base, "store")
-        kind = "plugin"
-    else:
-        kind, store_cfg = _provider(given, STORES, "store")
-    if kind == "plugin":
-        pass
-    elif kind == "sqlite":
-        extra = {}
-        if "busy_timeout" in store_cfg:
-            extra["busy_timeout"] = duration(store_cfg["busy_timeout"], "store.busy_timeout")
-        path = _path(base, store_cfg.get("path", "entelia.db"), "store.path")
-        store = SqliteStore(path, **extra)
-    else:
-        store = MemoryStore()
-    given = data.get("workspace")
-    if isinstance(given, dict) and given.get("provider") not in (None, *WORKSPACES):
-        # a workspace provider offered by a package (`entelia.workspaces`), e.g. s3
-        workspace: Any = _from_plugin(plugins.workspace_factory, given, base, "workspace")
-    else:
-        kind, ws_cfg = _provider(given, WORKSPACES, "workspace")
-        if kind == "local":
-            workspace = LocalWorkspace(
-                _path(base, ws_cfg.get("root", "workspaces"), "workspace.root")
-            )
-        else:
-            workspace = MemoryWorkspace()
+    # the runtime names no provider: each kind is an installed factory (`entelia.stores`,
+    # `entelia.workspaces`), the built-in ones included; no section means memory
+    store: Any = _from_plugin(plugins.store_factory, _section(data, "store"), base, "store")
+    workspace: Any = _from_plugin(
+        plugins.workspace_factory, _section(data, "workspace"), base, "workspace"
+    )
     options = runtime_options(data.get("runtime"))
     app = application(data.get("application"), base)
     if app is not None and hasattr(app, "workspace"):

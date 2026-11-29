@@ -495,6 +495,22 @@ class MemoryWorkspace:
         return None
 
 
+def local_from_config(settings: dict[str, Any], base: Path | None = None) -> LocalWorkspace:
+    """`workspace: {provider: local, root?}` (the `local` workspace provider)."""
+    from ...ports.settings import known, path
+
+    known(settings, ("root",))
+    return LocalWorkspace(path(base, settings.get("root", "workspaces"), "root"))
+
+
+def memory_from_config(settings: dict[str, Any], base: Any = None) -> MemoryWorkspace:
+    """`workspace: {provider: memory}` (nothing survives the process)."""
+    from ...ports.settings import known
+
+    known(settings, ())
+    return MemoryWorkspace()
+
+
 __all__ = [
     "Escape",
     "LocalFiles",
@@ -502,4 +518,6 @@ __all__ = [
     "MemoryFiles",
     "MemoryWorkspace",
     "ScopedFiles",
+    "local_from_config",
+    "memory_from_config",
 ]

@@ -135,3 +135,11 @@ class MemoryStore(StateStore):
             working = copy.deepcopy(self._state)
             yield _Tables(working)
             self._state = working
+
+
+def from_config(settings: dict[str, Any], base: Any = None) -> MemoryStore:
+    """`store: {provider: memory}` (the `memory` store kind: nothing survives the process)."""
+    from entelia.ports.settings import known
+
+    known(settings, ())
+    return MemoryStore()

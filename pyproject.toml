@@ -43,9 +43,13 @@ effect-mcp = "entelia.providers.effect.mcp.provider:register"
 effect-opensandbox = "entelia.providers.effect.opensandbox.plugin:register"
 
 [project.entry-points."entelia.stores"]
+memory = "entelia.providers.store.memory:from_config"
 postgres = "entelia.providers.store.postgres.store:from_config"
+sqlite = "entelia.providers.store.sqlite:from_config"
 
 [project.entry-points."entelia.workspaces"]
+local = "entelia.providers.workspace:local_from_config"
+memory = "entelia.providers.workspace:memory_from_config"
 s3 = "entelia.providers.workspace.s3.workspace:from_config"
 
 [build-system]
