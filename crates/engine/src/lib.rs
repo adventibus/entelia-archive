@@ -74,6 +74,19 @@ impl Providers {
     }
 }
 
+/// SIGTERM or Ctrl-C (Ctrl-C, or the console closing, on Windows).
+async fn stopped() {
+    #[cfg(unix)]
+    {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signals");
+        tokio::select! { _ = term.recv() => {}, _ = tokio::signal::ctrl_c() => {} }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
 /// `GET /health` on this host: what a container health check runs (the image has no curl).
 fn probe(port: &str) -> bool {
     use std::io::{Read, Write};
@@ -237,10 +250,6 @@ pub fn main_with(providers: Providers) {
         });
         println!("entelia-engine {} serving on http://{addr} ({described})", env!("CARGO_PKG_VERSION"));
         let router = http::router(app).into_make_service_with_connect_info::<SocketAddr>();
-        let shutdown = async {
-            let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signals");
-            tokio::select! { _ = term.recv() => {}, _ = tokio::signal::ctrl_c() => {} }
-        };
-        axum::serve(listener, router).with_graceful_shutdown(shutdown).await.expect("serve");
+        axum::serve(listener, router).with_graceful_shutdown(stopped()).await.expect("serve");
     });
 }
