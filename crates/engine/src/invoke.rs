@@ -339,7 +339,19 @@ impl Engine {
             return Ok(answer);
         }
         let kind = body.get("kind").and_then(Value::as_str).filter(|k| !k.is_empty()).ok_or_else(|| refused(400, "'kind' names the artifact"))?;
-        let reference = body.get("ref").and_then(Value::as_str).ok_or_else(|| refused(400, "'ref' is where the artifact's bytes are"))?;
+        let sha = body.get("sha256").and_then(Value::as_str).unwrap_or("");
+        let Some(reference) = body.get("ref").and_then(Value::as_str) else {
+            // First phase: where the bytes go. Artifacts are content-addressed and create-only.
+            if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(refused(400, "'sha256' (64 hex digits) addresses the artifact's bytes"));
+            }
+            let reference = format!("artifacts/{}", sha.to_ascii_lowercase());
+            let write = self.files.object_grant("objects", &reference, "write", now() + 600.0).map_err(|e| refused(500, e))?;
+            return Ok(json!({"ref": reference, "write": write}));
+        };
+        if !reference.starts_with("artifacts/") || reference != format!("artifacts/{}", sha.to_ascii_lowercase()) {
+            return Err(refused(400, "'ref' is artifacts/<sha256> of the artifact's bytes"));
+        }
         let mut state = a.state.lock().unwrap();
         let n = state.published.len();
         state.published.insert(kind.into(), json!({"ref": reference, "sha256": body.get("sha256"), "summary": body.get("summary").cloned().unwrap_or(json!({})), "step": a.record.step, "n": n}));

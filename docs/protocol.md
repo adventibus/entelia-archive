@@ -107,7 +107,7 @@ credential (`X-Entelia-Credential`).
 | `POST /v2/invocations/{i}/unreachable` | the agent could not reach the effect worker |
 | `POST /v2/invocations/{i}/report` | effect worker: `{operation, outcome, result_ref?, sha256?, error?}` |
 | `POST /v2/invocations/{i}/progress` | effect worker: `{message, fraction?}` |
-| `POST /v2/attempts/{a}/artifacts` | `{operation, kind, ref, sha256, summary}` (published at commit) |
+| `POST /v2/attempts/{a}/artifacts` | `{operation, kind, sha256}` without `ref`: the address `artifacts/<sha256>` and a create-only write grant; then `{operation, kind, ref, sha256, summary}` stages it (published at commit) |
 | `GET /v2/attempts/{a}/artifacts/{kind}` | `?by=` a published artifact reference with a read grant |
 | `GET /v2/attempts/{a}/children` | the agent's children |
 | `POST /v2/attempts/{a}/complete` | `{operation, data, outcome, spawns, signals, notes}` |

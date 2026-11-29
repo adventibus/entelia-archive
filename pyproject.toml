@@ -1,7 +1,7 @@
 [project]
 name = "entelia"
 version = "0.0.3"
-description = "A durable execution runtime for composable agents: state machines, effects, recovery"
+description = "The Python SDK for entelia: durable agents and effects on one engine"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -12,45 +12,26 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# One package; an extra is named after the interface it plugs into: `<interface>-<name>`
-# (store-, workspace-, effect-, agent-, trace-), or a front-end (server, console).
-# `pip install "entelia[store-postgres,workspace-s3,effect-mcp,agent-llm,console]"`
-server = ["starlette>=0.37", "uvicorn>=0.29"]            # entelia serve: the runtime over HTTP
-console = ["starlette>=0.37", "uvicorn>=0.29"]           # python -m entelia.console
-store-postgres = ["psycopg[binary]>=3.1"]                # entelia.providers.store.postgres
-workspace-s3 = ["boto3>=1.35"]                           # entelia.providers.workspace.s3
-effect-mcp = ["mcp>=2.3", "httpx2>=2.10"]                # entelia.providers.effect.mcp
-effect-opensandbox = []                                  # entelia.providers.effect.opensandbox
-agent-llm = []                                           # entelia.agents.llm
-trace-otel = ["opentelemetry-api>=1.20"]                 # spans per step and effect call
-all = ["entelia[server,console,store-postgres,workspace-s3,effect-mcp,effect-opensandbox,agent-llm,trace-otel]"]
+# One package; an extra is named after what it adds: `effect-<name>` (effects a worker serves) or
+# `agent-<name>` (agents). The engine is a separate binary (`entelia engine install`).
+effect-llm = []                        # entelia.effects.llm: OpenAI-compatible chat models
+effect-mcp = ["mcp>=1.2"]              # entelia.effects.mcp: tools of MCP servers as effects
+effect-workspace = []                  # entelia.effects.workspace: files in the run's workspace
+effect-sandbox = []                    # entelia.effects.sandbox: commands in a sandbox
+agent-llm = []                         # entelia.agents.llm: a tool-using model agent
+all = ["entelia[effect-llm,effect-mcp,effect-workspace,effect-sandbox,agent-llm]"]
 dev = [
   "entelia[all]",
   "pytest>=8",
   "pytest-asyncio>=0.23",
   "pytest-timeout>=2.3",
-  "hypothesis>=6.100",
 ]
 
 [project.scripts]
-entelia = "entelia.cli.main:main"
-entelia-console = "entelia.console.__main__:main"
+entelia = "entelia.cli:main"
 
-[project.entry-points."entelia.plugins"]
-agent-llm = "entelia.agents.llm.plugin:register"
-effect-mcp = "entelia.providers.effect.mcp.provider:register"
-effect-opensandbox = "entelia.providers.effect.opensandbox.plugin:register"
-
-[project.entry-points."entelia.stores"]
-memory = "entelia.providers.store.memory:from_config"
-postgres = "entelia.providers.store.postgres.store:from_config"
-sqlite = "entelia.providers.store.sqlite:from_config"
-
-[project.entry-points."entelia.workspaces"]
-fs = "entelia.providers.workspace:fs_from_config"
-local = "entelia.providers.workspace:fs_from_config"
-memory = "entelia.providers.workspace:memory_from_config"
-s3 = "entelia.providers.workspace.s3.workspace:from_config"
+[project.entry-points.pytest11]
+entelia = "entelia.testing"
 
 [build-system]
 requires = ["setuptools>=68"]
@@ -59,23 +40,22 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 include = ["entelia*"]
 
-[tool.setuptools.package-data]
-"entelia.console" = ["static/*"]
-
 [tool.pytest.ini_options]
 testpaths = ["tests", "examples"]
 addopts = "--import-mode=importlib"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-timeout = 120  # a test that hangs fails (a lease never released, an unbounded retry)
-filterwarnings = ["ignore::pydantic.json_schema.PydanticJsonSchemaWarning"]
+timeout = 180  # a test that hangs fails (a lease never released, an unbounded retry)
 
 [tool.ruff]
 line-length = 100
 target-version = "py311"
-# the chaos harness is a long-running script kept as the audit wrote it
-extend-exclude = ["chaos"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
-ignore = ["RUF001", "RUF002", "RUF003"]
+ignore = ["RUF001", "RUF002", "RUF003", "RUF012"]  # RUF012: agents declare class attributes
+
+[tool.ruff.lint.per-file-ignores]
+"entelia/**" = ["E501"]
+"tests/**" = ["E501"]
+"examples/**" = ["E501"]

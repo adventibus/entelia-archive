@@ -1,86 +1,84 @@
 """Two children add in parallel; the parent waits for both, asks a person, then scales the sum.
 
+    entelia engine install          # once: the engine binary (or build it: cargo build -p entelia-engine)
     python examples/quickstart.py
 
-With `Runtime.local(folder)` the state lives in SQLite: kill the process at any point, run it
-again, and it continues from the last committed step.
+The engine keeps the state in `.entelia/` (SQLite and files): stop this script at any point, run
+it again, and the run continues from its last committed step.
 """
 
 from __future__ import annotations
 
 import asyncio
-import tempfile
+import sys
 
-from entelia import Agent, Done, Runtime, Spawn, Wait, state, tool
+from entelia import Agent, Done, Runtime, Spawn, Wait, effect, state
 
 
-@tool(name="math.add", policy="read_only")
+@effect("math:add", policy="read_only", version="1.0.0")
 async def add(a: float, b: float) -> float:
     """Add two numbers."""
     return a + b
 
 
 class Add(Agent):
+    name = "quickstart:add"
+    version = "1.0.0"
+    requires = {"math:add": "^1"}
     start = "add"
 
     @state
     async def add(self, ctx, data):
-        await ctx.write(
-            "sum", {"value": await ctx.call("math.add", a=ctx.input["a"], b=ctx.input["b"])}
-        )
-        return Done
+        return Done(await ctx.effect("math:add", a=ctx.input["a"], b=ctx.input["b"]))
 
 
 class Total(Agent):
+    name = "quickstart:total"
+    version = "1.0.0"
+    spawns = ["quickstart:add"]
     start = "split"
 
     @state
     async def split(self, ctx, data):
-        return Spawn(
-            {"left": ("add", {"a": 1, "b": 2}), "right": ("add", {"a": 3, "b": 4})}, then="wait"
-        )
+        children = {
+            "left": ("quickstart:add", {"a": 1, "b": 2}),
+            "right": ("quickstart:add", {"a": 3, "b": 4}),
+        }
+        return Spawn(children, then="join")
 
     @state
-    async def wait(self, ctx, data):
+    async def join(self, ctx, data):
         return Wait(join=["left", "right"], then="ask")
 
     @state
     async def ask(self, ctx, data):
-        for name in ("left", "right"):
-            data[name] = (await ctx.read("sum", by=name)).payload["value"]
-        return Wait(
-            answer={
-                "name": "scale",
-                "question": "Multiply the total by?",
-                "schema": {"type": "integer"},
-                "default": 1,
-            },
-            then="finish",
-        )
+        data["sum"] = sum(child["result"] for child in await ctx.children())
+        question = {
+            "name": "scale",
+            "question": f"The sum is {data['sum']}. Multiply by?",
+            "schema": {"type": "integer"},
+        }
+        return Wait(answer=question, then="finish")
 
     @state
     async def finish(self, ctx, data):
-        await ctx.write("total", {"value": (data["left"] + data["right"]) * ctx.woke["answer"]})
-        return Done
+        return Done({"total": data["sum"] * ctx.woke["answer"]})
 
 
-async def main(folder: str) -> None:
-    runtime = Runtime.local(folder, executors=0)
-    runtime.registrar.tools.register(add)
-    runtime.registrar.agents.register("add", Add, tools=["math.add"])
-    runtime.registrar.agents.register("total", Total, spawns=["add"])
-    async with runtime:
-        root = await runtime.spawn("total", root_id="job1")
-        await runtime.run(root)  # until a person must answer
-        [question] = await runtime.questions(root)
-        print("asked:", question["question"])
-        await runtime.answer(question["question_id"], 10)
-        await runtime.run(root)
-        print("total:", (await runtime.artifact(root, "total"))["payload"]["value"])
-        for row in await runtime.tree(root):
-            print(row["id"], row["view"])
+async def main(folder: str = ".entelia", scale: int | None = None) -> dict:
+    async with Runtime(folder, agents=[Add, Total], effects=[add]) as rt:
+        runs = {r["id"] for r in await rt.client.runs()}
+        run = "job1" if "job1" in runs else await rt.start("quickstart:total", run="job1")
+        await rt.wait(run)
+        for question in await rt.questions(run):
+            print("asked:", question["question"])
+            await rt.answer(
+                question["question_id"], scale if scale is not None else int(input("> "))
+            )
+        result = await rt.result(run)
+        print("total:", result["total"])
+        return result
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as folder:
-        asyncio.run(main(folder))
+    asyncio.run(main(*sys.argv[1:2]))

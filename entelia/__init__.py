@@ -1,42 +1,51 @@
-"""entelia: a durable execution runtime for composable agents.
+"""entelia: durable agents on one engine.
 
-    kernel      durable execution of state machines: records, transitions, the store contract,
-                effect policies, the executor
-    sdk         what authors write: Agent, @state, Spawn, Wait, Done, @tool, Context
-    runtime     registries, the effect manager, workspaces, configuration, the Runtime
-    providers   stores (memory, SQLite), workspaces (local, memory), Python tools
-    server, client, cli   the same API over HTTP, remotely, and in a shell
-    testing     an in-memory runtime and function providers
+The engine (`entelia-engine`, Rust) owns the state of every run: it schedules agent states,
+journals effect invocations, grants storage, and recovers from crashes. This package is the
+Python SDK for it:
 
-The kernel has no notion of a model, a prompt, a skill or reasoning; extensions add them
-(extras named after their interface, e.g. agent-llm, effect-mcp). Design: docs/design.md
-(how a step runs) and docs/architecture.md (what surrounds it).
+    agent       Agent, @state, Spawn, Wait, Done: what an agent is
+    effect      @effect, EffectContext, EffectError: what an agent can do to the world
+    worker      Worker: runs agent states and serves effects for an engine
+    client      Client, AsyncClient: the management API
+    runtime     Runtime (engine + worker on one machine), RuntimeManager (processes)
+    engine      find, install and launch the engine binary
+    testing     an engine for tests
+
+Standard extensions live beside it: entelia.effects.* (llm, mcp, workspace, sandbox) and
+entelia.agents.* (llm). The protocol is docs/protocol.md.
 """
 
-from .kernel.effects import EffectError, EffectPolicy
-from .ports.effects import classify
-from .runtime.registry import AgentDefinition, Registrar
-from .runtime.runtime import Runtime
-from .sdk.agent import Agent, ChildFailed, Done, ExecutableAgent, Spawn, Wait, state
-from .sdk.contracts import Artifact
-from .sdk.effect import EffectDefinition, effect, tool
+__version__ = "0.0.3"
+
+from .agent import Agent, AgentDefinitionError, ChildFailed, Done, Finish, Spawn, Wait, state
+from .client import ApiError, AsyncClient, Client
+from .context import Artifact, Context
+from .effect import EffectBlocked, EffectContext, EffectError, effect
+from .runtime import Runtime, RuntimeManager
+from .worker import Worker, WorkerError
 
 __all__ = [
     "Agent",
-    "AgentDefinition",
+    "AgentDefinitionError",
+    "ApiError",
     "Artifact",
+    "AsyncClient",
     "ChildFailed",
+    "Client",
+    "Context",
     "Done",
-    "EffectDefinition",
+    "EffectBlocked",
+    "EffectContext",
     "EffectError",
-    "EffectPolicy",
-    "ExecutableAgent",
-    "Registrar",
+    "Finish",
     "Runtime",
+    "RuntimeManager",
     "Spawn",
     "Wait",
-    "classify",
+    "Worker",
+    "WorkerError",
+    "__version__",
     "effect",
     "state",
-    "tool",
 ]
