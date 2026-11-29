@@ -20,9 +20,9 @@ questions; signals stop, continue and end agents; a parent decides what a child'
   each instance pins the code and tool contracts it started with.
 - **Embedded or served.** One `Runtime` API in your process, or `entelia serve` over HTTP with
   a client and a CLI; same semantics.
-- **Extensions.** `entelia-agentic` (model-driven agents as state machines, models as tools,
-  skills), `entelia-mcp` (MCP servers as tool providers), `entelia-console` (the
-  visualizer).
+- **One package, optional extras.** `pip install "entelia[agentic,mcp,console]"`: model-driven
+  agents, MCP servers as tool providers, the console, PostgreSQL and S3, sandboxes; the core
+  installs and runs without any of them.
 
 Design: [docs/design.md](docs/design.md) (how a step runs) and
 [docs/architecture.md](docs/architecture.md) (what surrounds it).
@@ -117,7 +117,7 @@ entelia serve --config entelia.yaml            # HTTP API with server-sent event
 entelia run report --config entelia.yaml --input '{"topic": "robots"}'
 entelia resume ROOT --config entelia.yaml      # continue a root after a crash
 entelia ps | inspect ID | signal ID STOP | answer QUESTION VALUE (--config F | --url U)
-python -m entelia_console --config entelia.yaml  # the visualizer
+python -m entelia.console --config entelia.yaml  # the visualizer
 ```
 
 Configuration is strict: an unknown key or provider is an error, durations take a unit
@@ -138,18 +138,28 @@ point; see [examples/notes_plugin](examples/notes_plugin).
 work, CPU in processes), assistant (an agentic agent on MCP tools with a skill and a decider;
 scripted or a real model), recovery (a killed process resumes), and a plugin package.
 
-## Packages
+## One package, optional extras
 
-| Package | What |
-|---|---|
-| `entelia` | kernel, sdk, runtime, providers (memory, SQLite, local workspace, Python tools), server, client, CLI, testing |
-| `entelia-agentic` (`packages/`) | `AgenticAgent`, model tools, skills, decider, skill agent, sequence and fan-out |
-| `entelia-mcp` (`packages/`) | MCP servers (HTTP, stdio, in memory) as tool providers |
-| `entelia-console` (`packages/`) | the web console over the runtime API |
-| `entelia-opensandbox` (`packages/`) | shell commands in OpenSandbox sandboxes as a durable effect |
-| `entelia-postgres` (`packages/`) | the state store on PostgreSQL, for executors on several hosts |
-| `entelia-s3` (`packages/`) | workspaces on S3-compatible object storage, for executors on several hosts |
-| `entelia-coding` (`packages/`) | a coding agent and a durable terminal session |
+```bash
+pip install entelia                                   # the core
+pip install "entelia[server,console,postgres,s3]"     # what a server deployment uses
+pip install "entelia[all]"
+```
+
+| Extra | Module | What |
+|---|---|---|
+| (none) | `entelia` | kernel, sdk, runtime, providers (memory, SQLite, local workspace, Python tools), client, CLI, testing |
+| `server` | `entelia.server` | `entelia serve`: the runtime over HTTP |
+| `agentic` | `entelia.agentic` | `AgenticAgent`, model tools, skills, decider, skill agent, sequence and fan-out |
+| `mcp` | `entelia.mcp` | MCP servers (HTTP, stdio, in memory) as tool providers |
+| `console` | `entelia.console` | the web console over the runtime API (`python -m entelia.console`) |
+| `opensandbox` | `entelia.opensandbox` | shell commands in OpenSandbox sandboxes as a durable effect |
+| `postgres` | `entelia.postgres` | the state store on PostgreSQL, for executors on several hosts |
+| `s3` | `entelia.s3` | workspaces on S3-compatible object storage, for executors on several hosts |
+| `coding` | `entelia.coding` | a coding agent and a durable terminal session |
+
+A configuration naming a part whose extra is not installed is refused with the import that
+failed. Deployment (image, Compose, Helm, desktop app): [deploy/README.md](deploy/README.md).
 
 What is and is not exactly once: [docs/guarantees.md](docs/guarantees.md). Writing providers:
 [docs/providers.md](docs/providers.md). Stable surface and versions:
@@ -158,10 +168,7 @@ What is and is not exactly once: [docs/guarantees.md](docs/guarantees.md). Writi
 ## Develop
 
 ```bash
-python -m pip install -e ".[dev]" -e packages/entelia-agentic -e packages/entelia-mcp \
-  -e packages/entelia-console -e packages/entelia-opensandbox \
-  -e packages/entelia-postgres -e packages/entelia-coding -e packages/entelia-s3 \
-  -e examples/notes_plugin
+python -m pip install -e ".[dev]" -e examples/notes_plugin
 python -m pytest -q
 ```
 

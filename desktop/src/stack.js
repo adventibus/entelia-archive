@@ -146,18 +146,19 @@ function pythonOf(settings, dataDir) {
 
 async function checkLocal(settings, dataDir) {
   const python = pythonOf(settings, dataDir);
-  const found = await run(python, ['-c', 'import entelia, entelia_console, importlib.metadata as m; print(m.version("entelia"))'], { timeout: 30000 });
+  const found = await run(python, ['-c', 'import entelia, entelia.console, importlib.metadata as m; print(m.version("entelia"))'], { timeout: 30000 });
   return found.code === 0
     ? { ok: true, python, version: found.stdout.trim() }
     : { ok: false, python, why: fs.existsSync(python) ? 'entelia is not installed in this Python' : 'no Python environment yet: Install' };
 }
 
-// The wheels of an entelia release: from its GitHub release, or from a folder of built wheels.
+// What the private environment installs: entelia with its console, from the release's wheel on
+// GitHub or from a folder holding that wheel.
 function wheels(release, source) {
-  const names = ['entelia', 'entelia_console'].map((n) => `${n}-${release}-py3-none-any.whl`);
-  if (source && !/^https?:/.test(source)) return names.map((n) => path.join(source, n));
+  const name = `entelia-${release}-py3-none-any.whl`;
+  if (source && !/^https?:/.test(source)) return [`entelia[console] @ file://${path.join(source, name)}`];
   const base = source || `https://github.com/kimGreg/entelia/releases/download/v${release}`;
-  return names.map((n) => `${base}/${n}`);
+  return [`entelia[console] @ ${base}/${name}`];
 }
 
 // The private environment: a venv in the app's folder with entelia and its console installed.
@@ -194,7 +195,7 @@ function startLocal(settings, where, dataDir, onLine = () => {}) {
   const env = { ...process.env, PYTHONPATH: path.dirname(appFolder), ENTELIA_TOKEN: settings.token };
   const commands = [
     ['api', ['-m', 'entelia', 'serve', '--config', config, '--port', String(settings.apiPort)]],
-    ['console', ['-m', 'entelia_console', '--config', config, '--port', String(settings.consolePort), '--executors', '0']],
+    ['console', ['-m', 'entelia.console', '--config', config, '--port', String(settings.consolePort), '--executors', '0']],
   ];
   for (const [name, args] of commands) {
     const child = spawn(python, args, { env });

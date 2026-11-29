@@ -53,11 +53,10 @@ test('compose status is read in both of its formats', () => {
 });
 
 test('the private environment installs a release from GitHub or from a wheel folder', () => {
-  assert.deepEqual(stack.wheels('0.0.1'), [
-    'https://github.com/kimGreg/entelia/releases/download/v0.0.1/entelia-0.0.1-py3-none-any.whl',
-    'https://github.com/kimGreg/entelia/releases/download/v0.0.1/entelia_console-0.0.1-py3-none-any.whl',
+  assert.deepEqual(stack.wheels('0.0.2'), [
+    'entelia[console] @ https://github.com/kimGreg/entelia/releases/download/v0.0.2/entelia-0.0.2-py3-none-any.whl',
   ]);
-  assert.deepEqual(stack.wheels('0.0.2', '/w'), ['/w/entelia-0.0.2-py3-none-any.whl', '/w/entelia_console-0.0.2-py3-none-any.whl']);
+  assert.deepEqual(stack.wheels('0.0.2', '/w'), ['entelia[console] @ file:///w/entelia-0.0.2-py3-none-any.whl']);
 });
 
 test('the local configuration keeps the agents and puts the store and files in the app folder', () => {

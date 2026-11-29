@@ -44,7 +44,7 @@ transaction atomic and isolated. Offer it to configuration with an entry point:
 mystore = "my_package:from_config"      # from_config(settings, base_folder) -> StateStore
 ```
 
-Conformance: `entelia.testing.store_contract` (a `store` fixture). `entelia-postgres` runs
+Conformance: `entelia.testing.store_contract` (a `store` fixture). `entelia.postgres` runs
 it unchanged.
 
 ## Workspaces
@@ -61,4 +61,26 @@ myfiles = "my_package:from_config"      # from_config(settings, base_folder) -> 
 ```
 
 Conformance: `entelia.testing.workspace_contract` (a `workspace` or `files` fixture; each
-capability's tests when declared). `entelia-s3` runs it unchanged against SeaweedFS.
+capability's tests when declared). `entelia.s3` runs it unchanged against SeaweedFS.
+
+## Applications
+
+A system with its own conventions (an artifact envelope, a state function, views, a workspace
+wrapper) and its own agents and providers gives them to the runtime from the configuration, so
+`entelia serve`, `entelia run` and the console build the same runtime:
+
+```yaml
+application: {entry: my_system, settings: {...}}     # or module:Class
+```
+
+```toml
+[project.entry-points."entelia.applications"]
+my_system = "my_package.app:Application"    # Application(settings, base_folder)
+```
+
+The object may give `runtime_options()` (only `views`, `envelope`, `state`, `contracts`),
+`workspace(provider)` (wrap or replace the configured provider) and `register(registrar)`
+(called before the configuration's plugins, providers and agents). A runtime option outside
+that list, an unknown key or an entry that is not installed is a configuration error.
+`examples/application` is a small one.
+

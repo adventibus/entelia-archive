@@ -573,7 +573,7 @@
   "title": "a repeated coding edit applies twice",
   "edits": [
    [
-    "packages/entelia-coding/entelia_coding/agent.py",
+    "entelia/coding/agent.py",
     "            if current == earlier[\"after\"]:",
     "            if False:"
    ]

@@ -16,7 +16,7 @@ const DEFAULTS = {
   appName: '', // its import name ('' = the folder's name)
   configFile: '', // its configuration ('' = the bundled one for the mode)
   python: '', // the local mode's interpreter ('' = the private environment, made by Install)
-  release: '0.0.1', // the entelia GitHub release the private environment installs
+  release: '0.0.2', // the entelia GitHub release the private environment installs
 };
 
 function file(dir) {

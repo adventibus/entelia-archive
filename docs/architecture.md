@@ -103,7 +103,7 @@ operations (design §6, §8).
 ```
  applications and third-party packages: agents, tools, skills
 ───────────────────────────────────────────────────────────────────────────────
- entelia-agentic     entelia-mcp         entelia-console
+ entelia.agentic     entelia.mcp         entelia.console
  (agentic loop, model   (MCP effect provider,  (observes and controls through
   effects, decider,      MCP-backed workspace)  the runtime API)
   skill catalog,
@@ -119,8 +119,8 @@ operations (design §6, §8).
    testing      in-memory providers and helpers
 ```
 
-One repository, several distributions: `entelia`, `entelia-mcp`, `entelia-agentic`,
-`entelia-console` (later others, e.g. object-store workspaces, a postgres store).
+One repository, several distributions: `entelia`, `entelia.mcp`, `entelia.agentic`,
+`entelia.console` (later others, e.g. object-store workspaces, a postgres store).
 
 Dependencies point one way, each rule enforced by a test:
 
@@ -207,7 +207,7 @@ These extend design §2 and bind agents, providers and the runtime:
   refused, unsent, when spent plus held plus the estimate would pass a limit; it settles with
   what the provider says it used (`charge_of`). A call provably not sent releases its hold; one
   that may have been sent and said nothing spends it; holds of an agent's dead attempts count as
-  spent. The units are the extensions' (entelia-agentic: `tokens`, and `usd` from reported
+  spent. The units are the extensions' (entelia.agentic: `tokens`, and `usd` from reported
   cost or the client's `prices`); a unit is held only when the provider can estimate it, so a
   `usd` limit without prices is checked against what was spent, and one request can pass it.
   A state that runs again after a fault calls again, and pays again.
@@ -406,9 +406,9 @@ attempt.
 | Provider | Package | Discovery |
 |---|---|---|
 | Python functions (`@tool`) | `entelia` | from the functions |
-| MCP (HTTP, stdio, in-memory) | `entelia-mcp` | `tools/list`, refreshed on list-changed (applied at the next start, section 10) |
+| MCP (HTTP, stdio, in-memory) | `entelia.mcp` | `tools/list`, refreshed on list-changed (applied at the next start, section 10) |
 | HTTP / custom | applications | static or custom |
-| model calls | `entelia-agentic` | from its configuration (section 12.2) |
+| model calls | `entelia.agentic` | from its configuration (section 12.2) |
 
 ## 8. Workspace
 
@@ -645,7 +645,7 @@ Register agents, tools and providers through the registrar; read its own configu
 (`extensions.<name>` in the configuration and in definitions) and validate it; add observation
 hooks. It never patches the kernel.
 
-### 12.2 entelia-agentic
+### 12.2 entelia.agentic
 
 - **AgenticAgent**: the model loop as a native state machine (`prepare ▸ think ▸ act ▸
   wait_result ▸ finish`, design §9). `think` calls a model effect; `act` calls the chosen tool.
@@ -681,7 +681,7 @@ hooks. It never patches the kernel.
   what its definition and the grants say, never what a parent or a skill asks for. The loop runs
   only tools offered to the model in that turn.
 
-### 12.3 entelia-mcp
+### 12.3 entelia.mcp
 
 The MCP effect provider (HTTP, stdio, in-memory transports; discovery from `tools/list`; the
 session named by the root; annotations proposed as policies) and an MCP-backed workspace provider.
@@ -694,7 +694,7 @@ promise is refused at start. A repeated call is then applied once by the server;
 not claim more than that (an exactly-once commit of the step does not make the outside effect
 exactly once).
 
-### 12.4 entelia-opensandbox
+### 12.4 entelia.opensandbox
 
 Shell commands in OpenSandbox sandboxes as a `deduplicated` effect (`<provider>.exec`):
 per-agent sandboxes created with the runtime's mount plan, provider-owned receipts outside every
@@ -704,7 +704,7 @@ stopped (`destroy_on_cancel` destroys the sandbox and declares `tree_termination
 and runtime know nothing of it: it is a plugin and an effect provider. A `fake` backend runs the
 same provider logic on this machine for tests.
 
-### 12.5 entelia-postgres
+### 12.5 entelia.postgres
 
 The state store on PostgreSQL, for executors on several hosts against one database
 (`store: {provider: postgres, dsn, schema}`; store kinds come from packages through the
@@ -712,15 +712,15 @@ The state store on PostgreSQL, for executors on several hosts against one databa
 a serialization conflict; reads are snapshots. It passes the core's store contract suite
 unchanged and the chaos harness with several worker processes against one database.
 
-### 12.6 entelia-coding
+### 12.6 entelia.coding
 
 A coding agent on the agentic harness: project discovery (files, tooling markers, `AGENTS.md`),
 project-relative file tools that are safe to repeat (`list_dir`, `read_file`, `write_file`,
 `edit_file`), commands through the granted shell effect (`sh`), output shaping, and sessions
-(the agent waits for the next instruction after each answer); `python -m entelia_coding` is
+(the agent waits for the next instruction after each answer); `python -m entelia.coding` is
 a durable terminal session over it. It manages no shell process of its own.
 
-### 12.7 entelia-console
+### 12.7 entelia.console
 
 The visualizer, over the runtime API only: registry (agents with their states, tools with schemas
 and policies, providers with health), runs (the live tree, each agent's walked path, data,
@@ -734,7 +734,7 @@ runtime: {concurrency: 16, drain: 30s}
 store: {provider: sqlite, path: ./entelia.db}
 workspace: {provider: local, root: ./workspaces}
 
-plugins: [entelia-agentic, research-agents]       # enabled; installed ones not listed stay off
+plugins: [entelia.agentic, research-agents]       # enabled; installed ones not listed stay off
 
 effect_providers:
   search: {provider: mcp, url: http://localhost:8001/mcp, concurrency: 8,
@@ -751,7 +751,7 @@ extensions:
 
 agents:
   researcher:
-    entry: entelia_agentic:AgenticAgent
+    entry: entelia.agentic:AgenticAgent
     tools: [model.default, search.query, analysis.summarize]
     extensions:
       agentic: {model: default, skills: [literature-review],
@@ -844,9 +844,9 @@ entelia/
                effect manager, workspace service
   providers/   memory and sqlite stores, local workspace, python effects
   server/  client/  cli/  testing/
-entelia-mcp/        provider, discovery, transports, MCP-backed workspace
-entelia-agentic/    agentic loop, model effects, decider, skill agent, skill catalog, patterns
-entelia-console/    the visualizer
+entelia.mcp/        provider, discovery, transports, MCP-backed workspace
+entelia.agentic/    agentic loop, model effects, decider, skill agent, skill catalog, patterns
+entelia.console/    the visualizer
 ```
 
 The directories need not all exist from day one; the responsibilities and the dependency
@@ -906,10 +906,10 @@ Beyond the kernel's recovery checklist (design §13), the product is accepted wh
 | `workspace.py` | rules in `runtime`; `LocalFiles` in `providers` |
 | `artifacts.py` | `sdk` contracts (applications may extend the envelope) |
 | `views.py` | an extension (views are derived files) |
-| `agentic.py` | `entelia-agentic`; model clients become model effects |
+| `agentic.py` | `entelia.agentic`; model clients become model effects |
 | `testing.py` | `testing` |
-| `console/` | `entelia-console`, over the runtime API |
-| the first application's MCP transport and file adapters | `entelia-mcp` |
+| `console/` | `entelia.console`, over the runtime API |
+| the first application's MCP transport and file adapters | `entelia.mcp` |
 | the first application's envelope, session view, cumulative state and model filter | stay in that application |
 
 ### 18.2 Gaps in today's code the contracts close
@@ -934,8 +934,8 @@ Each step keeps the kernel's recovery tests green:
 | 2. Concurrency contract | slots, thread and process execution, cancellation on KILL and lease loss, structured in-state effects | checklist 6 to 12 |
 | 3. Public SDK | `ExecutableAgent`, `Context`, `@tool`, `EffectDefinition`, policies with `deterministic` and `cost` | an agent and a Python tool are written against the SDK only |
 | 4. Registries and runtime lifecycle | registrar, plugins, startup phases, pinning of definitions and bindings, `start`/`stop`/`close` | checklist 1, 2, 4, 5, 20 |
-| 5. Providers and workspace | sqlite and memory stores, local workspace, Python tools; `entelia-mcp`; read-only attach | checklist 3, 14, 18, 21 |
-| 6. Agentic extension | `entelia-agentic`: loop, model effects, decider, skill catalog with pinning, skill agent | checklist 13, 15, 16, 17; the first application's agentic agents behave as before |
+| 5. Providers and workspace | sqlite and memory stores, local workspace, Python tools; `entelia.mcp`; read-only attach | checklist 3, 14, 18, 21 |
+| 6. Agentic extension | `entelia.agentic`: loop, model effects, decider, skill catalog with pinning, skill agent | checklist 13, 15, 16, 17; the first application's agentic agents behave as before |
 | 7. Standalone product | configuration, CLI, HTTP server, client, console | checklist 19, 22, 23 |
 | 8. Production | remote workers, a distributed store, worker isolation, retention, hot reload | several workers recover each other's runs |
 

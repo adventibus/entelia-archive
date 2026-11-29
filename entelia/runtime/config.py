@@ -6,6 +6,7 @@
                                                                 # mapping: {provider: postgres, dsn}
     workspace: {provider: local, root: ./workspaces}            # or memory
     plugins: [agentic, research]                                # enabled entry points
+    application: {entry: my_app.entelia:Application, settings: {...}}   # or an installed name
     effect_providers:
       search: {provider: mcp, url: http://localhost:8001/mcp, concurrency: 8,
                policies: {query: read_only}}
@@ -46,6 +47,7 @@ from .registry import Registrar
 
 ENV = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 SECTIONS = (
+    "application",
     "runtime",
     "store",
     "workspace",
@@ -238,9 +240,58 @@ def runtime_from_config(config: str | Path | dict[str, Any], **overrides: Any) -
         else:
             workspace = MemoryWorkspace()
     options = runtime_options(data.get("runtime"))
-    runtime = Runtime(store=store, workspace=workspace, **{**options, **overrides})
+    app = application(data.get("application"), base)
+    if app is not None and hasattr(app, "workspace"):
+        workspace = app.workspace(workspace)
+    conventions = application_options(app)
+    runtime = Runtime(store=store, workspace=workspace, **{**options, **conventions, **overrides})
+    if app is not None and hasattr(app, "register"):
+        app.register(runtime.registrar)
     configure(runtime.registrar, data, base)
     return runtime
+
+
+#: What an application may set on the runtime it is built into (its conventions).
+APPLICATION_OPTIONS = ("views", "envelope", "state", "contracts")
+
+
+def application(cfg: Any, base: Path) -> Any:
+    """The configuration's application: an object an installed package makes from its settings
+    (`application: {entry: <module:Class or entelia.applications name>, settings: {...}}`). It
+    may give the runtime its conventions (`runtime_options()`: views, envelope, state,
+    contracts), wrap the configured workspace provider (`workspace(provider)`), and register
+    its agents and providers (`register(registrar)`, before the configuration's own sections)."""
+    if cfg is None:
+        return None
+    if not isinstance(cfg, dict):
+        raise ConfigError("application must be a mapping with an `entry`")
+    _known(cfg, ("entry", "settings"), "application")
+    entry = cfg.get("entry")
+    if not entry:
+        raise ConfigError("application.entry is required")
+    try:
+        factory = plugins.application_factory(str(entry))
+    except (LookupError, ImportError, AttributeError) as exc:
+        raise ConfigError(f"application.entry: {exc}") from exc
+    settings = cfg.get("settings") or {}
+    if not isinstance(settings, dict):
+        raise ConfigError("application.settings must be a mapping")
+    try:
+        return factory(settings, base)
+    except (TypeError, ValueError) as exc:
+        raise ConfigError(f"application ({entry}): {exc}") from exc
+
+
+def application_options(app: Any) -> dict[str, Any]:
+    if app is None or not hasattr(app, "runtime_options"):
+        return {}
+    given = dict(app.runtime_options() or {})
+    unknown = sorted(set(given) - set(APPLICATION_OPTIONS))
+    if unknown:
+        raise ConfigError(
+            f"application sets {unknown} on the runtime; it may set {list(APPLICATION_OPTIONS)}"
+        )
+    return given
 
 
 def configure(registrar: Registrar, data: dict[str, Any], base: Path | None = None) -> None:

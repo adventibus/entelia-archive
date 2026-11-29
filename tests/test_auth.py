@@ -201,7 +201,7 @@ def test_the_cli_manages_the_book_and_serve_accepts_it(tmp_path, capsys) -> None
 
 
 async def test_the_console_signs_in_a_principal(book) -> None:
-    from entelia_console.app import console_app
+    from entelia.console.app import console_app
 
     made, secrets = book
     async with runtime() as rt:
@@ -265,7 +265,7 @@ async def test_review_regressions_for_tokens_and_runs(tmp_path) -> None:
 
 
 def test_the_console_cookie_is_only_a_proven_token(tmp_path) -> None:
-    from entelia_console.app import console_app
+    from entelia.console.app import console_app
 
     book = TokenBook(tmp_path / "t.json")
     ops = book.add("ops", scopes=["admin"])

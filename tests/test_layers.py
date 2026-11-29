@@ -3,8 +3,9 @@
 What must hold
   * kernel imports only kernel; sdk imports kernel and sdk; providers import kernel, sdk and
     providers; runtime adds itself; server, client, cli and testing may use all of them;
-  * nothing in entelia imports an extension (entelia_agentic, entelia_mcp,
-    entelia_console) or names a model;
+  * the core never imports an extension (`entelia/<extra>/`: agentic, mcp, console, coding,
+    opensandbox, postgres, s3, each behind its extra) and never names a model; an extension uses
+    the core, and another extension only where it says so (coding builds on agentic);
   * the kernel and the sdk use only the standard library and pydantic;
   * every third-party import is a declared dependency (required or an extra).
 """
@@ -31,12 +32,18 @@ ALLOWED = {
     "testing": {"kernel", "ports", "sdk", "providers", "runtime", "testing"},
 }
 LEAN: dict[str, set[str]] = {"kernel": set(), "ports": set(), "sdk": {"pydantic"}}
-EXTENSIONS = {
-    "entelia_agentic",
-    "entelia_mcp",
-    "entelia_console",
-    "entelia_opensandbox",
+#: The extensions: one folder each in the package, installed with the extra of that name. The
+#: core must install and run without any of them, so it never imports one.
+EXTENSIONS: dict[str, set[str]] = {
+    "agentic": set(),
+    "mcp": set(),
+    "console": set(),
+    "coding": {"agentic"},
+    "opensandbox": set(),
+    "postgres": set(),
+    "s3": set(),
 }
+CORE = set(ALLOWED)
 IMPORT_NAMES = {"pyyaml": "yaml", "opentelemetry-api": "opentelemetry"}
 
 
@@ -76,20 +83,31 @@ def test_layers_point_one_way() -> None:
     for layer, path in modules():
         if not layer:
             continue
+        allowed = ALLOWED[layer] if layer in CORE else CORE | EXTENSIONS[layer] | {layer}
         for top, _level, module in imports(path):
             if top == "entelia":
                 target = layer_of(module)
-                if target and target not in ALLOWED[layer]:
+                if target and target not in allowed:
                     wrong.append(f"{path.relative_to(ROOT)}: {layer} imports {module}")
     assert wrong == []
+
+
+def test_every_folder_is_a_layer_or_an_extension() -> None:
+    folders = {p.name for p in PACKAGE.iterdir() if p.is_dir() and p.name != "__pycache__"}
+    assert sorted(folders - CORE - set(EXTENSIONS)) == []
+    extras = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"][
+        "optional-dependencies"
+    ]
+    assert sorted(set(EXTENSIONS) - set(extras)) == []  # each extension has its extra
 
 
 def test_no_extension_is_known() -> None:
     wrong = [
         f"{path.relative_to(ROOT)}: {module}"
-        for _layer, path in modules()
+        for layer, path in modules()
+        if layer in CORE or not layer
         for top, _l, module in imports(path)
-        if top in EXTENSIONS
+        if top == "entelia" and layer_of(module) in EXTENSIONS
     ]
     assert wrong == []
     named = [

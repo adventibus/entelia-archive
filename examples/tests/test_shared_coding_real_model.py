@@ -12,12 +12,12 @@ import os
 from pathlib import Path
 
 import pytest
-from entelia_agentic import AgenticAgent, add_model, openrouter
-from entelia_agentic import register as agentic
-from entelia_agentic.models import OPENROUTER_KEY_ENVS
-from entelia_opensandbox import FakeBackend, OpenSandboxProvider
 
 from entelia import Runtime
+from entelia.agentic import AgenticAgent, add_model, openrouter
+from entelia.agentic import register as agentic
+from entelia.agentic.models import OPENROUTER_KEY_ENVS
+from entelia.opensandbox import FakeBackend, OpenSandboxProvider
 from entelia.providers.stores import SqliteStore
 from entelia.providers.workspaces import LocalWorkspace
 

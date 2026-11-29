@@ -64,7 +64,7 @@ def environment(**extra: str) -> dict[str, str]:
 
 @pytest.fixture(scope="module")
 def s3_endpoint() -> Iterator[str]:
-    from entelia_s3.testing import seaweedfs
+    from entelia.s3.testing import seaweedfs
 
     with seaweedfs() as endpoint:
         yield endpoint
@@ -72,7 +72,7 @@ def s3_endpoint() -> Iterator[str]:
 
 @pytest.fixture(scope="module")
 def pg_dsn() -> Iterator[str]:
-    from entelia_postgres.testing import postgres
+    from entelia.postgres.testing import postgres
 
     with postgres() as dsn:
         yield dsn
@@ -102,7 +102,7 @@ def mode(request, tmp_path) -> Mode:
     if name.endswith("-fs"):
         workspace = {"provider": "local", "root": str(tmp_path / "workspaces")}
     else:
-        from entelia_s3.testing import make_bucket
+        from entelia.s3.testing import make_bucket
 
         endpoint = request.getfixturevalue("s3_endpoint")
         workspace = {"provider": "s3", "bucket": make_bucket(endpoint), "endpoint": endpoint}
@@ -151,7 +151,7 @@ def start_server(mode: Mode, port: int) -> subprocess.Popen:
 def console(mode: Mode) -> Iterator[httpx.Client]:
     """The console as its own process on the same store and workspaces, running no executors."""
     port = free_port()
-    command = [sys.executable, "-m", "entelia_console", "--config", str(mode.config)]
+    command = [sys.executable, "-m", "entelia.console", "--config", str(mode.config)]
     process = subprocess.Popen(
         [*command, "--executors", "0", "--port", str(port), "--title", f"survey {mode.name}"],
         env=environment(),

@@ -633,7 +633,7 @@ entelia/
 
 `kernel/transitions.py` and `kernel/process.py` hold the pure rules; `kernel/executor.py` runs
 steps; `kernel/store.py` defines the contract. The model loop (`AgenticAgent`) is the
-`entelia-agentic` extension.
+`entelia.agentic` extension.
 
 ## 11. Workspace layout (logical)
 

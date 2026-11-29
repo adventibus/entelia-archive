@@ -40,7 +40,7 @@ STORES = "entelia.stores"
 
 
 #: Workspace providers offered by packages: `workspace: {provider: <name>, ...}` builds the
-#: provider with the entry point's `factory(settings, base_folder)` (e.g. `entelia-s3`).
+#: provider with the entry point's `factory(settings, base_folder)` (e.g. `entelia.s3`).
 WORKSPACES = "entelia.workspaces"
 
 
@@ -52,6 +52,16 @@ def _factory(group: str, what: str, kind: str) -> Any:
     if not sep:
         raise LookupError(f"no {what} kind {kind!r}; installed: {sorted(found)}")
     return getattr(importlib.import_module(module), attr)
+
+
+#: Applications offered by packages: `application: {entry: <name>, settings}` builds one with the
+#: entry point's `factory(settings, base_folder)`.
+APPLICATIONS = "entelia.applications"
+
+
+def application_factory(entry: str) -> Any:
+    """The factory of an installed application (`entelia.applications`), or `module:Class`."""
+    return _factory(APPLICATIONS, "application", entry)
 
 
 def store_factory(kind: str) -> Any:
@@ -66,9 +76,11 @@ def workspace_factory(kind: str) -> Any:
 
 
 __all__ = [
+    "APPLICATIONS",
     "GROUP",
     "STORES",
     "WORKSPACES",
+    "application_factory",
     "installed",
     "load",
     "store_factory",

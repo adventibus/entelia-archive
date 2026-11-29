@@ -9,8 +9,8 @@
     testing     an in-memory runtime and function providers
 
 The kernel has no notion of a model, a prompt, a skill or reasoning; extensions add them
-(entelia-agentic, entelia-mcp, entelia-console). Design: docs/design.md (how a step
-runs) and docs/architecture.md (what surrounds it).
+(entelia.agentic, entelia.mcp, entelia.console and the other extras). Design: docs/design.md
+(how a step runs) and docs/architecture.md (what surrounds it).
 """
 
 from .kernel.effects import EffectError, EffectPolicy

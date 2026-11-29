@@ -197,7 +197,7 @@ def make_store(folder: Path) -> Any:
     dsn = os.environ.get("ENTELIA_CHAOS_PG")
     if not dsn:
         return SqliteStore(folder / "state.db")
-    from entelia_postgres import PostgresStore
+    from entelia.postgres import PostgresStore
 
     schema = "chaos_" + "".join(c if c.isalnum() else "_" for c in folder.resolve().name)
     return PostgresStore(dsn, schema=schema.lower())

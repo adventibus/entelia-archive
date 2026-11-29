@@ -15,9 +15,8 @@ import json
 import os
 from typing import Any
 
-from entelia_agentic import AgenticAgent, ScriptedModel, add_model, call, openrouter, say
-
 from entelia import Agent, Done, Spawn, Wait, state
+from entelia.agentic import AgenticAgent, ScriptedModel, add_model, call, openrouter, say
 
 
 class Assistant(AgenticAgent):

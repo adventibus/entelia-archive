@@ -4,7 +4,7 @@ Status: approved with amendments (applied below). In progress on branch `p1`: B1
 A1 done (identity, journal, indeterminate, scope, capabilities, provider view, local shell,
 contract kits, native edits); A2 done; A3 done on `p1-a3` (internal links beneath their area,
 mount plan, mountable and workspace_requires, host-path rule, folder fsync, W9, W10); A4 done
-(`packages/entelia-opensandbox`: the effect contract kit passes on the fake backend and on a
+(`entelia/opensandbox`: the effect contract kit passes on the fake backend and on a
 real OpenSandbox 1.2.1 server, in both cancel modes; the A4 hardening rows are configuration of
 the OpenSandbox deployment, documented in the package README, not yet automated); A5 done
 (`examples/shared_coding`, the chaos harness in `chaos/` with a shell effect, a real-model run
@@ -33,13 +33,13 @@ E1 done (an `attempt` event with why and the calls of every attempt that did not
 CHLD as an event to the parent; a fault that replaces an unstorable outcome keeps its calls).
 E3 done (tree limits counted again in the commit's transaction with pending spawns; per-tree
 budgets: reserve before a metered send, settle with reported use, refuse unsent over budget,
-dead attempts' holds spent; entelia-agentic holds `tokens` and `usd`; checked with
+dead attempts' holds spent; entelia.agentic holds `tokens` and `usd`; checked with
 gpt-oss-20b through OpenRouter: cost reported and counted). C3 done
-(`packages/entelia-postgres`: SERIALIZABLE writes retried on conflicts, snapshot reads; the
+(`entelia/postgres`: SERIALIZABLE writes retried on conflicts, snapshot reads; the
 store contract suite unchanged, 21/21; four processes racing for one lease; chaos with 4 and 6
 worker processes over TCP against one database, 6 seeds incl. message-heavy, all invariants;
 store kinds come from packages through `entelia.stores`; separate hosts not tested, and no
-LISTEN/NOTIFY: executors poll). F1 done (`packages/entelia-coding`: project discovery with
+LISTEN/NOTIFY: executors poll). F1 done (`entelia/coding`: project discovery with
 AGENTS.md, list/read/write/edit tools safe to repeat, the shell through the granted effect,
 output shaping, sessions and a terminal session; a real-model run fixed a bug and checked it;
 an empty text answer is now asked for again in the agentic loop). R1 done (the HTTP API as an
@@ -58,7 +58,7 @@ acceptance samples, item 23 included, pass from a clean environment with only th
 installed. Released as GitHub releases of kimGreg/entelia (the project was renamed from statecraft and
 restarted at 0.0.1): development versions 0.0.x are GitHub releases only; 0.1.x and later are
 also published to PyPI (the PyPI names hold a 0.0.0 placeholder until then). Not in 1.0: D2
-(isolated workers), C4, A6, E2, F2 (command-agentic stays pinned at `2e56619`).
+(isolated workers), C4, A6, E2, F2.
 Baseline `main` at `84830e5` (P0.6 remediation merged, P0.7 gate passed).
 This plan follows the revised architecture: the kernel stays minimal, sandboxes and volumes are
 provider concerns, and every new guarantee is a generic effect or workspace contract with a test.
@@ -108,7 +108,7 @@ Known open items, carried into this plan, and where each ended up:
 | Release gates | HTTP authentication; store format version and migrations | fixed (D1, C1) |
 | Code review of the P1 design | agentic loop never passes an idempotency key; `non_repeatable` always refused; no unknown-outcome class; no reconciliation source for providers; all symlinks refused | fixed (A1, A3); `non_repeatable` stays refused from states by design (docs/guarantees.md) |
 | Review of B2 to F1 | 23 findings (kernel and stores 8, runtime 6, server and extensions 9) | fixed with regression tests (`b889253`); left: metrics read every journaled call (cost on large stores), a `usd` limit without client prices may be passed by one call, GC holds an agent's lease for its sweep (signals wait for it) |
-| Integration | command-agentic pinned at `2e56619` | independent track (F2): stays pinned |
+| Integration | the first application on its own track | independent track (F2) |
 
 ## 2. Principles (from the revised architecture)
 
@@ -132,7 +132,7 @@ Track B (robustness backlog)   B1 (now, with A1/A2) ─► B2 ─► B3
 Track C (storage)              C1 ─► C2 ─► C3 (after A4, before 1.0) ─► C4 (optional)
 Track D (security, operations) D1 ─► D3 ─► D4 ─► D2 (required only for untrusted agent code)
 Track E (recovery, features)   E1 ─► E3          E2 (post-1.0)
-Track F (applications)         F1 (after A5)     F2 command-agentic: independent, any time
+Track F (applications)         F1 (after A5)     F2 first application: independent, any time
 Release                        R1 (API freeze) ─► R2 (1.0)
 ```
 
@@ -140,7 +140,7 @@ Release                        R1 (API freeze) ─► R2 (1.0)
 - A3 follows the validated A1/A2 contracts; then A4, then A5.
 - A5 uses a minimal deterministic coding example; it does not depend on F1.
 - The native OpenSandbox adapter (A4) does not depend on MCP robustness; only A6 depends on B2.
-- F2 (command-agentic) is an independent integration track; nothing in Track A waits for it.
+- F2 (the first application) is an independent integration track; nothing in Track A waits for it.
 
 Sizes are relative: S (a session), M (a few sessions), L (a week or more of sessions).
 
@@ -249,7 +249,7 @@ Gate: native read and shell `cat` agree; ro attachment refuses shell writes; an 
 planted by the shell is refused natively; an internal link within scope works on Linux and is
 refused where `RESOLVE_BENEATH` is unavailable; containment tests stay green.
 
-### A4. `entelia-opensandbox` package — L (after A3; independent of B2)
+### A4. `entelia.opensandbox` package — L (after A3; independent of B2)
 
 Plugin and effect provider for `sh.exec` (later `sh.spawn`/`sh.poll` for long jobs), declaring
 the A1 optional capabilities the backend supports (A2 evidence).
@@ -362,7 +362,7 @@ same create-only rules); a dry-run report first.
 
 ### C3. PostgreSQL store — L
 
-`entelia-postgres` package: the same transaction semantics (`SELECT ... FOR UPDATE` or
+`entelia.postgres` package: the same transaction semantics (`SELECT ... FOR UPDATE` or
 serializable), leases and fencing in the commit transaction, `LISTEN/NOTIFY` for `changes()`
 as an optimization only. Must pass the store contract suite unchanged, the multi-process tests,
 and the chaos harness with executors on several hosts against one database (design §13 items
@@ -441,15 +441,15 @@ Post-1.0: E2 (setting an agent back), hot reload of definitions, namespaces and 
 
 ## Track F: applications and integration
 
-### F1. `entelia-coding` — M
+### F1. `entelia.coding` — M
 
 A coding agent on the agentic harness: prompts, project discovery, `AGENTS.md` loading, tool
 descriptions and output shaping for `sh`/`read`/`write`/`edit`/`ls`, a CLI session. No shell
 process management of its own (that is A4).
 
-### F2. command-agentic compatibility — M (separate track)
+### F2. First application compatibility — M (separate track)
 
-Run command-agentic's suite against current entelia `main`; adapt to P0.6 changes (strict
+Run the first application's suite against current entelia `main`; adapt to P0.6 changes (strict
 configuration, attach grants, agentic grants for skill agent and patterns, deduplicated tools,
 token for non-loopback serving); unpin only when green. Not a prerequisite for Track A.
 
@@ -528,4 +528,4 @@ extension alone; documentation site from `docs/` with a getting-started, the gua
 | Shells bypass workspace rules through links or mounts | mount plan from grants only; host-path rule; containment tests |
 | Storage growth makes long agentic runs slow before C2 | prioritize C2 if real runs exceed limits |
 | Scope grows into a platform | non-goals above; every new contract needs a backend that requires it |
-| command-agentic drifts further | F2 kept running against `main` once started |
+| the first application drifts further | F2 kept running against `main` once started |

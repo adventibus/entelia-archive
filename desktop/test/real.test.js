@@ -70,7 +70,7 @@ test('the Docker stack starts, is healthy, serves the console with the token, an
 test('Install makes a private environment from the GitHub release, and the local mode runs it', { timeout: 600000 }, async (t) => {
   try { execFileSync('python3', ['--version'], { stdio: 'ignore' }); } catch { return t.skip('python3 is not available'); }
   const s0 = settings.DEFAULTS;
-  const url = stack.wheels(s0.release)[0];
+  const url = stack.wheels(s0.release)[0].split(' @ ')[1];
   const head = await fetch(url, { method: 'HEAD', redirect: 'follow' }).catch(() => null);
   if (!head || !head.ok) return t.skip(`the release is not reachable: ${url}`);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'entelia-desktop-'));

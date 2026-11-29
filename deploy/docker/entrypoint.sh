@@ -12,7 +12,7 @@ case "$1" in
     ;;
   console)
     shift
-    exec python -m entelia_console --config "$ENTELIA_CONFIG" --host 0.0.0.0 \
+    exec python -m entelia.console --config "$ENTELIA_CONFIG" --host 0.0.0.0 \
       --port "${ENTELIA_CONSOLE_PORT:-8790}" --executors "${ENTELIA_CONSOLE_EXECUTORS:-0}" "$@"
     ;;
   *)

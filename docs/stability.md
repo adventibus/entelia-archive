@@ -35,21 +35,19 @@ format. Every format change comes with a migration and a test from every release
 
 ## Versions and compatibility
 
-Until 1.0 every package is released in lockstep and requires the same minor version of the core
-(`entelia>=0.3,<0.4`):
+entelia is one package; each part beyond the core is an extra with its own requirements:
 
-| Package | 0.0.x requires |
+| Extra | Requires |
 |---|---|
-| entelia | Python 3.11+ |
-| entelia-agentic | entelia 0.0.x |
-| entelia-mcp | entelia 0.0.x, mcp 1.20+ |
-| entelia-console | entelia 0.0.x, starlette, uvicorn |
-| entelia-opensandbox | entelia 0.0.x, an OpenSandbox server (tested with 1.2.1) |
-| entelia-postgres | entelia 0.0.x, PostgreSQL (tested with 16), psycopg 3.1+ |
-| entelia-s3 | entelia 0.0.x, boto3 1.35+, an S3 store honouring `If-None-Match` (tested with SeaweedFS 4.55) |
-| entelia-coding | entelia 0.0.x, entelia-agentic 0.0.x |
+| (core) | Python 3.11+ |
+| server, console | starlette, uvicorn |
+| mcp | mcp 2.3+ |
+| opensandbox | an OpenSandbox server (tested with 1.2.1) |
+| postgres | psycopg 3.1+, PostgreSQL (tested with 16) |
+| s3 | boto3 1.35+, an S3 store honouring `If-None-Match` (tested with SeaweedFS 4.55) |
+| coding | the agentic extension (in the same package) |
 
-Development versions (0.0.x) are GitHub releases only: install the wheels attached to a
-release, or from the repository (`pip install -e .` and `packages/*`). PyPI carries the
-packages from 0.1.x. `scripts/check_wheels.sh` builds every wheel and installs each extension alone with the core in
-a fresh environment.
+Development versions (0.0.x) are GitHub releases only: install the wheel attached to a release
+(`pip install "entelia[console] @ <wheel URL>"`) or from the repository (`pip install -e .`). PyPI
+carries the package from 0.1.x. `scripts/check_wheels.sh` builds the wheel and installs it alone
+and with each extra alone in fresh environments.

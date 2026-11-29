@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from entelia_agentic import ScriptedModel, add_model, add_skills, openrouter, say
+from entelia.agentic import ScriptedModel, add_model, add_skills, openrouter, say
 
 from .agents import Digest
 from .tools import normalize
