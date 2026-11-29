@@ -112,7 +112,10 @@ def make_bucket(endpoint: str, wait: float = 90) -> str:
     while True:
         try:
             if httpx.put(f"{endpoint}/{bucket}", timeout=5).status_code in (200, 409):
-                return bucket
+                # the filer is ready when an object can be written, not only a bucket
+                probe = httpx.put(f"{endpoint}/{bucket}/.ready", content=b"1", timeout=5)
+                if probe.status_code == 200:
+                    return bucket
         except httpx.HTTPError:
             pass
         if time.monotonic() > deadline:

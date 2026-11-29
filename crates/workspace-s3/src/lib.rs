@@ -22,6 +22,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// of the same key (409), before the key is looked at.
 const CONFLICT_RETRIES: u32 = 20;
 /// Writers sent at once to one probe key when the store is checked.
+/// How long a store that is still starting may take to accept the create-only check.
+const VERIFY_PATIENCE: Duration = Duration::from_secs(60);
 const RACERS: usize = 8;
 const SETTINGS: [&str; 5] = ["bucket", "prefix", "endpoint", "region", "verify_create_only"];
 
@@ -206,7 +208,21 @@ impl S3 {
     }
 
     /// Refuse a store whose create-only write lets a second write of one key through.
+    /// The create-only check, tried again while the store answers with a server error or cannot
+    /// be reached (an object store that is still starting), for up to `VERIFY_PATIENCE`.
     fn verify(&self) -> Result<(), String> {
+        let deadline = std::time::Instant::now() + VERIFY_PATIENCE;
+        loop {
+            match self.verify_once() {
+                Err(e) if e.contains(" cannot be used: ") && std::time::Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                other => return other,
+            }
+        }
+    }
+
+    fn verify_once(&self) -> Result<(), String> {
         let where_ = format!("the object store at {} (bucket {})", self.endpoint, self.bucket);
         let probe = format!("{}.entelia/create-only-check/{}", self.prefix, uuid::Uuid::new_v4().simple());
         let racing = format!("{probe}-race");
