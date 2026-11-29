@@ -1,0 +1,101 @@
+# The entelia stack on one machine:
+#
+#   api        `entelia serve` with executors, the HTTP API on :8080
+#   workers    more `entelia serve` executors on the same store (ENTELIA_WORKERS, default 1)
+#   console    the console on :8790
+#   postgres   the state store          seaweedfs   the workspaces (S3), with a bucket job
+#
+#   ENTELIA_TOKEN=$(openssl rand -hex 16) docker compose -f deploy/compose/compose.yaml up -d --wait
+#   open http://localhost:8790/?token=$ENTELIA_TOKEN
+#
+# The image is ghcr.io/kimgreg/entelia (ENTELIA_IMAGE: another tag, or a local build such as
+# `docker build -f deploy/docker/Dockerfile -t entelia:local .`).
+# Your application: ENTELIA_APP is a Python package folder (default: this repository's
+# `examples`), mounted read-only at /app/<ENTELIA_APP_NAME> (default `examples`) and importable
+# by that name; ENTELIA_CONFIG_FILE is its configuration (default: ./entelia.yaml, the survey).
+name: entelia
+
+x-entelia: &entelia
+  image: ${ENTELIA_IMAGE:-ghcr.io/kimgreg/entelia:latest}
+  restart: unless-stopped
+  environment: &env
+    ENTELIA_TOKEN: ${ENTELIA_TOKEN:?set ENTELIA_TOKEN (the API and console require it)}
+    ENTELIA_CONFIG: /etc/entelia/entelia.yaml
+    ENTELIA_PG_DSN: postgresql://entelia:${POSTGRES_PASSWORD:-entelia}@postgres:5432/entelia
+    S3_ENDPOINT: http://seaweedfs:8333
+    S3_BUCKET: ${S3_BUCKET:-entelia}
+    AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-entelia}
+    AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-entelia}
+    AWS_REGION: us-east-1
+  volumes:
+    - ${ENTELIA_APP:-../../examples}:/app/${ENTELIA_APP_NAME:-examples}:ro
+    - ${ENTELIA_CONFIG_FILE:-./entelia.yaml}:/etc/entelia/entelia.yaml:ro
+  depends_on:
+    postgres: {condition: service_healthy}
+    bucket: {condition: service_completed_successfully}
+
+services:
+  api:
+    <<: *entelia
+    command: ["server"]
+    ports: ["${ENTELIA_PORT:-8080}:8080"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health')"]
+      interval: 2s
+      retries: 30
+
+  workers:
+    <<: *entelia
+    command: ["server"]
+    deploy: {replicas: "${ENTELIA_WORKERS:-1}"}
+
+  console:
+    <<: *entelia
+    command: ["console"]
+    ports: ["${ENTELIA_CONSOLE_PORT:-8790}:8790"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8790), 2)"]
+      interval: 2s
+      retries: 30
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: entelia
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-entelia}
+      POSTGRES_DB: entelia
+    volumes: [postgres:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "entelia"]
+      interval: 2s
+      retries: 30
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.55
+    restart: unless-stopped
+    command: ["server", "-s3", "-dir=/data"]
+    volumes: [seaweedfs:/data]
+
+  bucket:
+    image: ${ENTELIA_IMAGE:-ghcr.io/kimgreg/entelia:latest}
+    environment: *env
+    entrypoint: ["python", "-c"]
+    command:
+      - |
+        import os, time, boto3
+        s3 = boto3.client("s3", endpoint_url=os.environ["S3_ENDPOINT"])
+        for _ in range(120):
+            try:
+                if os.environ["S3_BUCKET"] not in [b["Name"] for b in s3.list_buckets()["Buckets"]]:
+                    s3.create_bucket(Bucket=os.environ["S3_BUCKET"])
+                break
+            except Exception:
+                time.sleep(1)
+        else:
+            raise SystemExit("seaweedfs did not answer")
+    depends_on: [seaweedfs]
+
+volumes:
+  postgres:
+  seaweedfs:

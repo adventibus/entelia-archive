@@ -1,0 +1,7 @@
+apiVersion: v2
+name: entelia
+description: entelia, a durable state machine executor for agents - API servers, workers and console on one PostgreSQL store and one S3 bucket
+type: application
+version: 0.0.2
+appVersion: "0.0.2"
+home: https://github.com/kimGreg/entelia

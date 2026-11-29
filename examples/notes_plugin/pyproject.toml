@@ -1,0 +1,19 @@
+[project]
+name = "notes-plugin"
+version = "0.1.0"
+description = "An entelia plugin package (sample): an agent, a Python tool, an MCP server, a skill"
+requires-python = ">=3.11"
+dependencies = ["entelia[agentic,mcp]"]
+
+[project.entry-points."entelia.plugins"]
+notes = "notes_plugin.plugin:register"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["notes_plugin*"]
+
+[tool.setuptools.package-data]
+"notes_plugin" = ["skills/*/*.md"]

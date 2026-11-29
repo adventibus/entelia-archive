@@ -1,0 +1,84 @@
+[project]
+name = "entelia"
+version = "0.0.2"
+description = "A durable execution runtime for composable agents: state machines, effects, recovery"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "httpx>=0.27",
+  "jsonschema>=4.20",
+  "pydantic>=2.7,<3",
+  "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+# One package; each extra adds what one part needs (`pip install "entelia[postgres,s3]"`).
+# the runtime served over HTTP (`entelia serve`)
+server = ["starlette>=0.37", "uvicorn>=0.29"]
+# model-driven agents: the agentic loop as states, models as tools, skills (`entelia.agentic`)
+agentic = []
+# MCP servers' tools as effects (`entelia.mcp`)
+mcp = ["mcp>=2.3", "httpx2>=2.10"]
+# the console (`python -m entelia.console`)
+console = ["starlette>=0.37", "uvicorn>=0.29"]
+# a coding agent: project discovery, file tools, the shell (`entelia.coding`)
+coding = []
+# sandboxes on OpenSandbox (`entelia.opensandbox`)
+opensandbox = []
+# the state store on PostgreSQL (`entelia.postgres`)
+postgres = ["psycopg[binary]>=3.1"]
+# workspaces on S3-compatible object storage (`entelia.s3`)
+s3 = ["boto3>=1.35"]
+# spans per step and effect call through the OpenTelemetry API (the application configures an SDK)
+otel = ["opentelemetry-api>=1.20"]
+all = ["entelia[server,agentic,mcp,console,coding,opensandbox,postgres,s3,otel]"]
+dev = [
+  "entelia[all]",
+  "pytest>=8",
+  "pytest-asyncio>=0.23",
+  "pytest-timeout>=2.3",
+  "hypothesis>=6.100",
+]
+
+[project.scripts]
+entelia = "entelia.cli.main:main"
+entelia-console = "entelia.console.__main__:main"
+
+[project.entry-points."entelia.plugins"]
+agentic = "entelia.agentic.plugin:register"
+mcp = "entelia.mcp.provider:register"
+opensandbox = "entelia.opensandbox.plugin:register"
+
+[project.entry-points."entelia.stores"]
+postgres = "entelia.postgres.store:from_config"
+
+[project.entry-points."entelia.workspaces"]
+s3 = "entelia.s3.workspace:from_config"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["entelia*"]
+
+[tool.setuptools.package-data]
+"entelia.console" = ["static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "examples"]
+addopts = "--import-mode=importlib"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+timeout = 120  # a test that hangs fails (a lease never released, an unbounded retry)
+filterwarnings = ["ignore::pydantic.json_schema.PydanticJsonSchemaWarning"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+# the chaos harness is a long-running script kept as the audit wrote it
+extend-exclude = ["chaos"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]

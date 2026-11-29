@@ -1,0 +1,7 @@
+# An application given to the runtime by the configuration:
+#   entelia run app:intake --config examples/application/entelia.yaml --input '{"note": "hi"}'
+store: {provider: sqlite, path: .entelia/application.db}
+workspace: {provider: local, root: .entelia/application}
+application:
+  entry: examples.application.app:Application
+  settings: {origin: survey-office}

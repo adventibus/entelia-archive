@@ -1,0 +1,11 @@
+.venv
+**/__pycache__
+**/*.egg-info
+**/build
+build
+dist
+.entelia
+chaos
+desktop/node_modules
+desktop/dist
+.git

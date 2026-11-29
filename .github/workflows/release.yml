@@ -1,0 +1,120 @@
+# A release from a tag `vX.Y.Z`: the versions must agree with the tag; then the wheel and sdist,
+# the image on GHCR (amd64 and arm64), the Helm chart on GHCR (OCI), the Compose bundle and the
+# desktop installers for Linux, macOS and Windows; the GitHub release carries the files and the
+# notes in docs/releases/X.Y.Z.md. PyPI is not touched (0.0.x are GitHub releases only).
+name: release
+on:
+  push: {tags: ["v*"]}
+permissions: {contents: write, packages: write}
+env:
+  IMAGE: ghcr.io/kimgreg/entelia
+  CHARTS: oci://ghcr.io/kimgreg/charts
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs: {version: "${{ steps.v.outputs.version }}"}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          P=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          D=$(node -p "require('./desktop/package.json').version")
+          C=$(awk '/^version:/ {print $2}' deploy/helm/entelia/Chart.yaml)
+          A=$(awk -F'"' '/^appVersion:/ {print $2}' deploy/helm/entelia/Chart.yaml)
+          if [ "$V" != "$P" ] || [ "$V" != "$D" ] || [ "$V" != "$C" ] || [ "$V" != "$A" ]; then
+            echo "tag $V; pyproject $P; desktop $D; chart $C (app $A): they must agree"; exit 1
+          fi
+          test -f "docs/releases/$V.md" || { echo "no docs/releases/$V.md"; exit 1; }
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+      - uses: astral-sh/setup-uv@v6
+      - run: uv venv --python 3.12 && uv pip install -e ".[dev]" -e examples/notes_plugin
+      - run: .venv/bin/python -m pytest -q
+
+  python:
+    needs: check
+    runs-on: ubuntu-latest
+    env: {V: "${{ needs.check.outputs.version }}"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv build -o dist
+      - name: compose bundle (the survey sample beside it, the image of this version)
+        run: |
+          B="bundle/entelia-compose-$V"
+          mkdir -p "$B/examples"
+          cp deploy/compose/compose.yaml deploy/compose/entelia.yaml "$B/"
+          cp examples/__init__.py "$B/examples/" && cp -r examples/survey "$B/examples/"
+          sed -i "s#\${ENTELIA_APP:-../../examples}#\${ENTELIA_APP:-./examples}#; s#ghcr.io/kimgreg/entelia:latest#ghcr.io/kimgreg/entelia:$V#" "$B/compose.yaml"
+          tar -czf "dist/entelia-compose-$V.tar.gz" -C bundle "entelia-compose-$V"
+      - uses: azure/setup-helm@v4
+      - name: chart (pushed to GHCR as an OCI chart)
+        run: |
+          helm package deploy/helm/entelia -d chart
+          echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+          helm push "chart/entelia-$V.tgz" "$CHARTS"
+          cp "chart/entelia-$V.tgz" "dist/entelia-chart-$V.tgz"
+      - uses: actions/upload-artifact@v4
+        with: {name: python, path: dist/*}
+
+  image:
+    needs: check
+    runs-on: ubuntu-latest
+    env: {V: "${{ needs.check.outputs.version }}"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with: {registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}"}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ env.V }}
+            ${{ env.IMAGE }}:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ env.V }}
+            org.opencontainers.image.description=entelia: durable state machines for agents
+
+  desktop:
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix: {os: [ubuntu-latest, macos-latest, windows-latest]}
+    runs-on: ${{ matrix.os }}
+    defaults: {run: {working-directory: desktop}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22, cache: npm, cache-dependency-path: desktop/package-lock.json}
+      - run: npm ci
+      - run: npm test
+      - run: npm run dist
+        env: {CSC_IDENTITY_AUTO_DISCOVERY: "false"}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.os }}
+          path: |
+            desktop/dist/*.AppImage
+            desktop/dist/*.dmg
+            desktop/dist/*.zip
+            desktop/dist/*.exe
+
+  release:
+    needs: [check, python, image, desktop]
+    runs-on: ubuntu-latest
+    env:
+      V: "${{ needs.check.outputs.version }}"
+      GH_TOKEN: "${{ github.token }}"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {path: assets, merge-multiple: true}
+      - run: |
+          ls -la assets
+          gh release create "$GITHUB_REF_NAME" --title "entelia $V" --notes-file "docs/releases/$V.md" assets/*
