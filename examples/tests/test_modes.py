@@ -64,7 +64,7 @@ def environment(**extra: str) -> dict[str, str]:
 
 @pytest.fixture(scope="module")
 def s3_endpoint() -> Iterator[str]:
-    from entelia.s3.testing import seaweedfs
+    from entelia.providers.workspace.s3.testing import seaweedfs
 
     with seaweedfs() as endpoint:
         yield endpoint
@@ -72,7 +72,7 @@ def s3_endpoint() -> Iterator[str]:
 
 @pytest.fixture(scope="module")
 def pg_dsn() -> Iterator[str]:
-    from entelia.postgres.testing import postgres
+    from entelia.providers.store.postgres.testing import postgres
 
     with postgres() as dsn:
         yield dsn
@@ -102,7 +102,7 @@ def mode(request, tmp_path) -> Mode:
     if name.endswith("-fs"):
         workspace = {"provider": "local", "root": str(tmp_path / "workspaces")}
     else:
-        from entelia.s3.testing import make_bucket
+        from entelia.providers.workspace.s3.testing import make_bucket
 
         endpoint = request.getfixturevalue("s3_endpoint")
         workspace = {"provider": "s3", "bucket": make_bucket(endpoint), "endpoint": endpoint}

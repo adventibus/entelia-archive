@@ -20,7 +20,7 @@ questions; signals stop, continue and end agents; a parent decides what a child'
   each instance pins the code and tool contracts it started with.
 - **Embedded or served.** One `Runtime` API in your process, or `entelia serve` over HTTP with
   a client and a CLI; same semantics.
-- **One package, optional extras.** `pip install "entelia[agentic,mcp,console]"`: model-driven
+- **One package, optional extras.** `pip install "entelia[agent-llm,effect-mcp,console]"`: model-driven
   agents, MCP servers as tool providers, the console, PostgreSQL and S3, sandboxes; the core
   installs and runs without any of them.
 
@@ -104,7 +104,7 @@ it again on the same folder: it continues from the last committed step.
 store: {provider: sqlite, path: ./entelia.db}
 workspace: {provider: local, root: ./workspaces}
 runtime: {concurrency: 16, executors: 1}
-plugins: [agentic, mcp, my-package]          # installed plugins are enabled by name
+plugins: [agent-llm, effect-mcp, my-package]          # installed plugins are enabled by name
 effect_providers:
   python: {provider: python, module: my_package.tools}
   search: {provider: mcp, url: http://localhost:8001/mcp, policies: {query: read_only}}
@@ -140,23 +140,27 @@ scripted or a real model), recovery (a killed process resumes), and a plugin pac
 
 ## One package, optional extras
 
+An extra is named after the interface it plugs into, and its module lives beside that
+interface's built-ins:
+
 ```bash
-pip install entelia                                   # the core
-pip install "entelia[server,console,postgres,s3]"     # what a server deployment uses
+pip install entelia                                                    # the core
+pip install "entelia[server,console,store-postgres,workspace-s3]"      # a server deployment
 pip install "entelia[all]"
 ```
 
 | Extra | Module | What |
 |---|---|---|
-| (none) | `entelia` | kernel, sdk, runtime, providers (memory, SQLite, local workspace, Python tools), client, CLI, testing |
+| (none) | `entelia` | kernel, sdk, runtime; stores `memory`, `sqlite`; workspaces `memory`, `local`; effects `python`; client, CLI, testing |
+| `store-postgres` | `entelia.providers.store.postgres` | the state store on PostgreSQL, for executors on several hosts |
+| `workspace-s3` | `entelia.providers.workspace.s3` | workspaces on S3-compatible object storage |
+| `effect-mcp` | `entelia.providers.effect.mcp` | MCP servers (HTTP, stdio, in memory) as tool providers |
+| `effect-opensandbox` | `entelia.providers.effect.opensandbox` | shell commands in OpenSandbox sandboxes as a durable effect |
+| `agent-llm` | `entelia.agents.llm` | model-driven agents: `AgenticAgent`, models as tools, skills, decider, sequence and fan-out |
+| `agent-coding` | `entelia.agents.coding` | a coding agent and a durable terminal session |
+| `trace-otel` | (hook) | spans per step and effect call through the OpenTelemetry API |
 | `server` | `entelia.server` | `entelia serve`: the runtime over HTTP |
-| `agentic` | `entelia.agentic` | `AgenticAgent`, model tools, skills, decider, skill agent, sequence and fan-out |
-| `mcp` | `entelia.mcp` | MCP servers (HTTP, stdio, in memory) as tool providers |
 | `console` | `entelia.console` | the web console over the runtime API (`python -m entelia.console`) |
-| `opensandbox` | `entelia.opensandbox` | shell commands in OpenSandbox sandboxes as a durable effect |
-| `postgres` | `entelia.postgres` | the state store on PostgreSQL, for executors on several hosts |
-| `s3` | `entelia.s3` | workspaces on S3-compatible object storage, for executors on several hosts |
-| `coding` | `entelia.coding` | a coding agent and a durable terminal session |
 
 A configuration naming a part whose extra is not installed is refused with the import that
 failed. Deployment (image, Compose, Helm, desktop app): [deploy/README.md](deploy/README.md).

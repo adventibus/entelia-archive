@@ -2,7 +2,7 @@
 #   --input '{"items": [{"qty": 2, "price": 3.5}, {"qty": 1, "price": 10}]}'`
 store: {provider: sqlite, path: .entelia/assistant.db}
 workspace: {provider: local, root: .entelia/assistant}
-plugins: [agentic, mcp, "examples.assistant.agents:register"]
+plugins: [agent-llm, effect-mcp, "examples.assistant.agents:register"]
 extensions:
   agentic:
     skill_paths: [examples/assistant/skills]

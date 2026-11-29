@@ -9,7 +9,7 @@
     testing     an in-memory runtime and function providers
 
 The kernel has no notion of a model, a prompt, a skill or reasoning; extensions add them
-(entelia.agentic, entelia.mcp, entelia.console and the other extras). Design: docs/design.md
+(extras named after their interface, e.g. agent-llm, effect-mcp). Design: docs/design.md
 (how a step runs) and docs/architecture.md (what surrounds it).
 """
 

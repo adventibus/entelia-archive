@@ -44,7 +44,7 @@ transaction atomic and isolated. Offer it to configuration with an entry point:
 mystore = "my_package:from_config"      # from_config(settings, base_folder) -> StateStore
 ```
 
-Conformance: `entelia.testing.store_contract` (a `store` fixture). `entelia.postgres` runs
+Conformance: `entelia.testing.store_contract` (a `store` fixture). `entelia.providers.store.postgres` runs
 it unchanged.
 
 ## Workspaces
@@ -61,7 +61,7 @@ myfiles = "my_package:from_config"      # from_config(settings, base_folder) -> 
 ```
 
 Conformance: `entelia.testing.workspace_contract` (a `workspace` or `files` fixture; each
-capability's tests when declared). `entelia.s3` runs it unchanged against SeaweedFS.
+capability's tests when declared). `entelia.providers.workspace.s3` runs it unchanged against SeaweedFS.
 
 ## Applications
 

@@ -23,8 +23,8 @@ import pytest
 
 from entelia import Agent, Done, EffectDefinition, EffectError, EffectPolicy, state
 from entelia.ports.effects import Reconciled
-from entelia.providers.stores import SqliteStore
-from entelia.providers.workspaces import LocalWorkspace
+from entelia.providers.store import SqliteStore
+from entelia.providers.workspace import LocalWorkspace
 from entelia.runtime.runtime import Runtime
 from entelia.testing import memory_runtime
 

@@ -11,7 +11,7 @@ import os
 import sys
 from typing import Any
 
-from entelia.providers.stores import SqliteStore
+from entelia.providers.store import SqliteStore
 from entelia.runtime.runtime import Runtime
 from entelia.sdk.agent import Agent, Done, Spawn, Wait, state
 from entelia.testing import permissive_runtime

@@ -155,8 +155,8 @@ class Runtime:
     @classmethod
     def local(cls, folder: str | Path, **options: Any) -> Runtime:
         """SQLite in `<folder>/state.db`, workspaces in `<folder>/workspaces/`."""
-        from ..providers.stores import SqliteStore
-        from ..providers.workspaces import LocalWorkspace
+        from ..providers.store import SqliteStore
+        from ..providers.workspace import LocalWorkspace
 
         folder = Path(folder)
         return cls(

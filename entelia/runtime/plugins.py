@@ -23,11 +23,17 @@ def installed() -> dict[str, str]:
     return {ep.name: ep.value for ep in entry_points(group=GROUP)}
 
 
+#: Plugin names from before extras were named after their interface (0.0.3).
+RENAMED = {"agentic": "agent-llm", "mcp": "effect-mcp", "opensandbox": "effect-opensandbox"}
+
+
 def load(name: str) -> Any:
     """An enabled plugin's register function, by entry-point name or `module:function`."""
     found = {ep.name: ep for ep in entry_points(group=GROUP)}
     if name in found:
         return found[name].load()
+    if name in RENAMED:
+        raise LookupError(f"plugin {name!r} is now {RENAMED[name]!r} (entelia[{RENAMED[name]}])")
     module, sep, attr = name.partition(":")
     if not sep:
         raise LookupError(f"plugin {name!r} is not installed; installed: {sorted(found)}")
@@ -40,7 +46,7 @@ STORES = "entelia.stores"
 
 
 #: Workspace providers offered by packages: `workspace: {provider: <name>, ...}` builds the
-#: provider with the entry point's `factory(settings, base_folder)` (e.g. `entelia.s3`).
+#: provider with the entry point's `factory(settings, base_folder)` (e.g. `s3`, extra workspace-s3).
 WORKSPACES = "entelia.workspaces"
 
 
@@ -78,6 +84,7 @@ def workspace_factory(kind: str) -> Any:
 __all__ = [
     "APPLICATIONS",
     "GROUP",
+    "RENAMED",
     "STORES",
     "WORKSPACES",
     "application_factory",

@@ -23,7 +23,7 @@ import pytest
 
 from entelia import Agent, Done, EffectDefinition, EffectPolicy, state
 from entelia.ports.workspace import mount_plan
-from entelia.providers.workspaces import (
+from entelia.providers.workspace import (
     Escape,
     LocalFiles,
     LocalWorkspace,
@@ -157,8 +157,8 @@ async def test_an_attached_agent_reads_the_runs_publications() -> None:
 OPENS_FILES = {
     "runtime/config.py",
     "runtime/registry.py",
-    "providers/workspaces.py",
-    "providers/stores/sqlite.py",
+    "providers/workspace/__init__.py",
+    "providers/store/sqlite.py",
 }
 FS_MODULES = {"os", "shutil"}
 FS_CALLS = {"open", "mkdir", "makedirs", "remove", "unlink", "rename", "replace", "symlink"}

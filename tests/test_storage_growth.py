@@ -19,7 +19,7 @@ from hypothesis import strategies as st
 from entelia.kernel.delta import diff, patch
 from entelia.kernel.process import Record, Transition
 from entelia.kernel.store import CHECKPOINT
-from entelia.providers.stores.sqlite import SqliteStore
+from entelia.providers.store.sqlite import SqliteStore
 
 json_values = st.recursive(
     st.none() | st.booleans() | st.integers() | st.text(max_size=5),
@@ -90,7 +90,7 @@ def test_a_delta_applies_to_a_base_that_lacked_the_field() -> None:
 
 
 def test_migrating_backs_up_what_is_still_in_the_log(tmp_path) -> None:
-    from entelia.providers.stores.sqlite import migrate
+    from entelia.providers.store.sqlite import migrate
 
     path = tmp_path / "old.db"
     db = sqlite3.connect(path, isolation_level=None)

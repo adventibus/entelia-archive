@@ -19,7 +19,7 @@ import pytest
 from entelia import Agent, Done, Wait, state
 from entelia.cli.main import main as cli
 from entelia.kernel.store import Busy
-from entelia.providers.workspaces import LocalWorkspace
+from entelia.providers.workspace import LocalWorkspace
 from entelia.runtime.upkeep import OWNER
 from entelia.testing import memory_runtime
 

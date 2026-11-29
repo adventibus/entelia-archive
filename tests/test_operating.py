@@ -221,7 +221,7 @@ def test_the_cli_operates_a_store(tmp_path, capsys) -> None:
     assert run("faults") == []
     assert run("metrics")["runs"] == 0
     from entelia.kernel.process import Record
-    from entelia.providers.stores import SqliteStore
+    from entelia.providers.store import SqliteStore
 
     async def journal() -> None:
         store = SqliteStore(tmp_path / "state.db")

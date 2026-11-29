@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 from entelia import Agent, Done, Spawn, Wait, state
-from entelia.providers.workspaces import (
+from entelia.providers.workspace import (
     Escape,
     LocalFiles,
     LocalWorkspace,

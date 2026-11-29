@@ -51,7 +51,7 @@ from starlette.routing import Route
 
 from ..kernel.store import Ended
 from ..kernel.transitions import InvalidAnswer
-from ..providers.workspaces import Escape
+from ..providers.workspace import Escape
 from ..runtime import operate
 from ..runtime.runtime import Runtime, agent_of_question
 from . import openapi

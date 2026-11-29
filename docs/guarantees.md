@@ -37,7 +37,7 @@ once: only that supported side-effecting providers either prevent an unsafe seco
 
 - Isolation of agent code: `ctx` enforces an agent's contract; it is not a sandbox. Untrusted
   agent code needs isolated workers (roadmap D2, not in 1.0).
-- Isolation of shell commands: `LocalShell` (testing) has none; `entelia.opensandbox` runs them
+- Isolation of shell commands: `LocalShell` (testing) has none; `entelia.providers.effect.opensandbox` runs them
   in sandboxes whose hardening is the deployment's (its README).
 - Wall-clock deadlines beyond the lease: a lease bounds how long a step may run uncommitted, not
   how long an external call takes to have an effect.

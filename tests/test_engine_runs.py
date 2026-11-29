@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from entelia.kernel.executor import Executor
-from entelia.providers.stores import MemoryStore, SqliteStore
+from entelia.providers.store import MemoryStore, SqliteStore
 from entelia.sdk.agent import Agent, ChildFailed, Done, Spawn, Wait, state
 from entelia.testing import permissive_runtime as make_runtime
 

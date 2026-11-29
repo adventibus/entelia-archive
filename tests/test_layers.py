@@ -32,18 +32,23 @@ ALLOWED = {
     "testing": {"kernel", "ports", "sdk", "providers", "runtime", "testing"},
 }
 LEAN: dict[str, set[str]] = {"kernel": set(), "ports": set(), "sdk": {"pydantic"}}
-#: The extensions: one folder each in the package, installed with the extra of that name. The
-#: core must install and run without any of them, so it never imports one.
-EXTENSIONS: dict[str, set[str]] = {
-    "agentic": set(),
-    "mcp": set(),
-    "console": set(),
-    "coding": {"agentic"},
-    "opensandbox": set(),
-    "postgres": set(),
-    "s3": set(),
+#: The extras' code: a folder each, in the home of the interface it plugs into, installed with
+#: the extra of that name. The core must install and run without any of them.
+EXTRAS: dict[str, str] = {
+    "providers/store/postgres": "store-postgres",
+    "providers/workspace/s3": "workspace-s3",
+    "providers/effect/mcp": "effect-mcp",
+    "providers/effect/opensandbox": "effect-opensandbox",
+    "agents/llm": "agent-llm",
+    "agents/coding": "agent-coding",
+    "console": "console",
 }
-CORE = set(ALLOWED)
+#: An extra other than these may use only the core; these may also use the extras named.
+USES_EXTRAS = {"agents/coding": {"agents/llm"}}
+#: The interfaces an extra may plug into (its name's prefix), and the front-ends.
+INTERFACES = {"store", "workspace", "effect", "agent", "trace"}
+FRONT_ENDS = {"server", "console"}
+CORE = set(ALLOWED) | {"providers", "agents"}
 IMPORT_NAMES = {"pyyaml": "yaml", "opentelemetry-api": "opentelemetry"}
 
 
@@ -78,36 +83,69 @@ def layer_of(module: str) -> str:
     return parts[1] if len(parts) > 1 and parts[0] == "entelia" else ""
 
 
+def extra_of(path_or_module: str) -> str | None:
+    """The extra folder a file or module belongs to (`providers/store/postgres`), or None."""
+    parts = path_or_module.replace(".", "/").split("/")
+    if parts and parts[0] == "entelia":
+        parts = parts[1:]
+    joined = "/".join(parts)
+    return next((e for e in EXTRAS if joined == e or joined.startswith(e + "/")), None)
+
+
 def test_layers_point_one_way() -> None:
     wrong = []
     for layer, path in modules():
         if not layer:
             continue
-        allowed = ALLOWED[layer] if layer in CORE else CORE | EXTENSIONS[layer] | {layer}
+        own = extra_of(path.relative_to(PACKAGE).as_posix())
+        allowed = ALLOWED.get(layer, set()) if own is None else CORE
         for top, _level, module in imports(path):
-            if top == "entelia":
-                target = layer_of(module)
-                if target and target not in allowed:
-                    wrong.append(f"{path.relative_to(ROOT)}: {layer} imports {module}")
+            if top != "entelia":
+                continue
+            target = layer_of(module)
+            used = extra_of(module)
+            if used is not None and used != own and used not in USES_EXTRAS.get(own or "", set()):
+                wrong.append(f"{path.relative_to(ROOT)}: imports the extra {module}")
+            elif own is None and layer in ALLOWED and target and target not in allowed:
+                wrong.append(f"{path.relative_to(ROOT)}: {layer} imports {module}")
+            elif (
+                own is not None
+                and own.startswith("providers/")
+                and target not in ("", "kernel", "ports", "sdk", "providers")
+            ):
+                wrong.append(f"{path.relative_to(ROOT)}: a provider imports {module}")
     assert wrong == []
 
 
-def test_every_folder_is_a_layer_or_an_extension() -> None:
-    folders = {p.name for p in PACKAGE.iterdir() if p.is_dir() and p.name != "__pycache__"}
-    assert sorted(folders - CORE - set(EXTENSIONS)) == []
+def test_extras_are_named_after_their_interface() -> None:
     extras = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"][
         "optional-dependencies"
     ]
-    assert sorted(set(EXTENSIONS) - set(extras)) == []  # each extension has its extra
+    named = set(extras) - {"all", "dev"}
+    wrong = [n for n in named if n not in FRONT_ENDS and n.split("-", 1)[0] not in INTERFACES]
+    assert wrong == []
+    assert sorted(set(EXTRAS.values()) - named) == []  # every extra folder has its extra
+    for folder, extra in EXTRAS.items():
+        assert (PACKAGE / folder).is_dir(), folder
+        interface = extra.split("-", 1)[0]
+        if interface in ("store", "workspace", "effect"):
+            assert folder == f"providers/{interface}/{extra.split('-', 1)[1]}", folder
+        elif interface == "agent":
+            assert folder == f"agents/{extra.split('-', 1)[1]}", folder
+
+
+def test_every_folder_is_a_layer() -> None:
+    folders = {p.name for p in PACKAGE.iterdir() if p.is_dir() and p.name != "__pycache__"}
+    assert sorted(folders - CORE - {"console"}) == []
 
 
 def test_no_extension_is_known() -> None:
     wrong = [
         f"{path.relative_to(ROOT)}: {module}"
         for layer, path in modules()
-        if layer in CORE or not layer
+        if extra_of(path.relative_to(PACKAGE).as_posix()) is None
         for top, _l, module in imports(path)
-        if top == "entelia" and layer_of(module) in EXTENSIONS
+        if top == "entelia" and extra_of(module) is not None
     ]
     assert wrong == []
     named = [

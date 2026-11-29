@@ -23,7 +23,7 @@ import pytest
 
 from entelia.kernel.process import Record
 from entelia.kernel.store import StoreError, Unavailable
-from entelia.providers.stores import SqliteStore
+from entelia.providers.store import SqliteStore
 
 
 def _open(path: str, barrier, results) -> None:

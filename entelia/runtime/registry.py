@@ -573,7 +573,7 @@ class _Tools:
             )
         definition = definition_of(fn_or_definition)
         if self._r._python is None:
-            from ..providers.python_effects import PythonProvider
+            from ..providers.effect.python import PythonProvider
 
             self._r._python = PythonProvider()
             self._r.add_provider("python", self._r._python)

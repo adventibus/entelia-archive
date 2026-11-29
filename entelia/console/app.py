@@ -43,7 +43,7 @@ from starlette.staticfiles import StaticFiles
 
 from entelia.kernel.store import Ended
 from entelia.kernel.transitions import InvalidAnswer
-from entelia.providers.workspaces import Escape
+from entelia.providers.workspace import Escape
 from entelia.runtime.runtime import agent_of_question
 from entelia.server.app import (
     BadRequest,

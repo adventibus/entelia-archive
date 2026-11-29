@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from entelia.providers.stores import MemoryStore, SqliteStore
+from entelia.providers.store import MemoryStore, SqliteStore
 from entelia.testing.store_contract import *  # noqa: F403
 
 

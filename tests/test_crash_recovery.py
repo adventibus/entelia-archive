@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from entelia.providers.stores import SqliteStore
+from entelia.providers.store import SqliteStore
 
 HERE = Path(__file__).parent
 WORKER = HERE / "crash_worker.py"

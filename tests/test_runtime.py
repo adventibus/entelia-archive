@@ -18,8 +18,8 @@ import os
 import pytest
 
 from entelia import Agent, Done, EffectPolicy, Wait, state
-from entelia.providers.stores import SqliteStore
-from entelia.providers.workspaces import LocalWorkspace
+from entelia.providers.store import SqliteStore
+from entelia.providers.workspace import LocalWorkspace
 from entelia.runtime.runtime import NotStarted, Runtime
 from entelia.sdk.effect import EffectDefinition
 from entelia.testing import FunctionProvider

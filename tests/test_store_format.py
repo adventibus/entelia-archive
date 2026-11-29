@@ -20,8 +20,8 @@ import pytest
 from entelia.cli.main import main as cli
 from entelia.kernel.process import Record
 from entelia.kernel.store import FormatError
-from entelia.providers.stores import SqliteStore
-from entelia.providers.stores.sqlite import FORMAT, check, migrate
+from entelia.providers.store import SqliteStore
+from entelia.providers.store.sqlite import FORMAT, check, migrate
 
 #: entelia 0.2's schema, as it wrote stores (format 1)
 SCHEMA_0_2 = """

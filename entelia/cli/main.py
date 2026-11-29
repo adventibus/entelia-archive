@@ -185,7 +185,7 @@ def _store(args: argparse.Namespace) -> int:
     `store migrate`: back the store up and upgrade it."""
     if args.action in ("collect", "compact", "forget"):
         return asyncio.run(_upkeep(args))
-    from ..providers.stores import sqlite
+    from ..providers.store import sqlite
     from ..runtime.config import read
 
     data, base = read(args.config)

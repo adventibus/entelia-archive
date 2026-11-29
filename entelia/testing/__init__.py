@@ -13,8 +13,8 @@ from __future__ import annotations
 from typing import Any
 
 from ..kernel.effects import EffectError
-from ..providers.stores import MemoryStore
-from ..providers.workspaces import MemoryWorkspace
+from ..providers.store import MemoryStore
+from ..providers.workspace import MemoryWorkspace
 from ..runtime.runtime import Runtime
 
 
@@ -64,7 +64,7 @@ def permissive_runtime(
     attachments) and test tools
     as plain functions: `tools={"math.square": (fn, "read_only")}`. Not started."""
     from ..kernel.effects import EffectPolicy
-    from ..providers.workspaces import LocalWorkspace
+    from ..providers.workspace import LocalWorkspace
     from ..sdk.effect import EffectDefinition
 
     runtime = Runtime(

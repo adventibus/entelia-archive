@@ -27,7 +27,7 @@ import pytest
 
 from entelia import Agent, Done, Wait, state, tool
 from entelia.kernel.executor import Executor
-from entelia.providers.workspaces import LocalFiles
+from entelia.providers.workspace import LocalFiles
 from entelia.runtime.config import configure
 from entelia.runtime.registry import RegistryError
 from entelia.server import server_app

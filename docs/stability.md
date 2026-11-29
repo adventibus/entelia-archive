@@ -41,11 +41,18 @@ entelia is one package; each part beyond the core is an extra with its own requi
 |---|---|
 | (core) | Python 3.11+ |
 | server, console | starlette, uvicorn |
-| mcp | mcp 2.3+ |
-| opensandbox | an OpenSandbox server (tested with 1.2.1) |
-| postgres | psycopg 3.1+, PostgreSQL (tested with 16) |
-| s3 | boto3 1.35+, an S3 store honouring `If-None-Match` (tested with SeaweedFS 4.55) |
-| coding | the agentic extension (in the same package) |
+| store-postgres | psycopg 3.1+, PostgreSQL (tested with 16) |
+| workspace-s3 | boto3 1.35+, an S3 store honouring `If-None-Match` (tested with SeaweedFS 4.55) |
+| effect-mcp | mcp 2.3+ |
+| effect-opensandbox | an OpenSandbox server (tested with 1.2.1) |
+| agent-llm | (the core) |
+| agent-coding | agent-llm (in the same package) |
+| trace-otel | opentelemetry-api 1.20+ |
+
+Extras are named after the interface they plug into (`store-`, `workspace-`, `effect-`,
+`agent-`, `trace-`) or are front-ends (`server`, `console`); `tests/test_layers.py` keeps it so.
+Plugin names follow the extras (`plugins: [agent-llm, effect-mcp]`); the names used before 0.0.3
+(`agentic`, `mcp`, `opensandbox`) are refused with their new name.
 
 Development versions (0.0.x) are GitHub releases only: install the wheel attached to a release
 (`pip install "entelia[console] @ <wheel URL>"`) or from the repository (`pip install -e .`). PyPI

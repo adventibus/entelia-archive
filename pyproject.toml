@@ -1,6 +1,6 @@
 [project]
 name = "entelia"
-version = "0.0.2"
+version = "0.0.3"
 description = "A durable execution runtime for composable agents: state machines, effects, recovery"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -12,26 +12,19 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# One package; each extra adds what one part needs (`pip install "entelia[postgres,s3]"`).
-# the runtime served over HTTP (`entelia serve`)
-server = ["starlette>=0.37", "uvicorn>=0.29"]
-# model-driven agents: the agentic loop as states, models as tools, skills (`entelia.agentic`)
-agentic = []
-# MCP servers' tools as effects (`entelia.mcp`)
-mcp = ["mcp>=2.3", "httpx2>=2.10"]
-# the console (`python -m entelia.console`)
-console = ["starlette>=0.37", "uvicorn>=0.29"]
-# a coding agent: project discovery, file tools, the shell (`entelia.coding`)
-coding = []
-# sandboxes on OpenSandbox (`entelia.opensandbox`)
-opensandbox = []
-# the state store on PostgreSQL (`entelia.postgres`)
-postgres = ["psycopg[binary]>=3.1"]
-# workspaces on S3-compatible object storage (`entelia.s3`)
-s3 = ["boto3>=1.35"]
-# spans per step and effect call through the OpenTelemetry API (the application configures an SDK)
-otel = ["opentelemetry-api>=1.20"]
-all = ["entelia[server,agentic,mcp,console,coding,opensandbox,postgres,s3,otel]"]
+# One package; an extra is named after the interface it plugs into: `<interface>-<name>`
+# (store-, workspace-, effect-, agent-, trace-), or a front-end (server, console).
+# `pip install "entelia[store-postgres,workspace-s3,effect-mcp,agent-llm,console]"`
+server = ["starlette>=0.37", "uvicorn>=0.29"]            # entelia serve: the runtime over HTTP
+console = ["starlette>=0.37", "uvicorn>=0.29"]           # python -m entelia.console
+store-postgres = ["psycopg[binary]>=3.1"]                # entelia.providers.store.postgres
+workspace-s3 = ["boto3>=1.35"]                           # entelia.providers.workspace.s3
+effect-mcp = ["mcp>=2.3", "httpx2>=2.10"]                # entelia.providers.effect.mcp
+effect-opensandbox = []                                  # entelia.providers.effect.opensandbox
+agent-llm = []                                           # entelia.agents.llm
+agent-coding = []                                        # entelia.agents.coding (uses agent-llm)
+trace-otel = ["opentelemetry-api>=1.20"]                 # spans per step and effect call
+all = ["entelia[server,console,store-postgres,workspace-s3,effect-mcp,effect-opensandbox,agent-llm,agent-coding,trace-otel]"]
 dev = [
   "entelia[all]",
   "pytest>=8",
@@ -45,15 +38,15 @@ entelia = "entelia.cli.main:main"
 entelia-console = "entelia.console.__main__:main"
 
 [project.entry-points."entelia.plugins"]
-agentic = "entelia.agentic.plugin:register"
-mcp = "entelia.mcp.provider:register"
-opensandbox = "entelia.opensandbox.plugin:register"
+agent-llm = "entelia.agents.llm.plugin:register"
+effect-mcp = "entelia.providers.effect.mcp.provider:register"
+effect-opensandbox = "entelia.providers.effect.opensandbox.plugin:register"
 
 [project.entry-points."entelia.stores"]
-postgres = "entelia.postgres.store:from_config"
+postgres = "entelia.providers.store.postgres.store:from_config"
 
 [project.entry-points."entelia.workspaces"]
-s3 = "entelia.s3.workspace:from_config"
+s3 = "entelia.providers.workspace.s3.workspace:from_config"
 
 [build-system]
 requires = ["setuptools>=68"]

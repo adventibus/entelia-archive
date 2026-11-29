@@ -3,7 +3,7 @@ name = "notes-plugin"
 version = "0.1.0"
 description = "An entelia plugin package (sample): an agent, a Python tool, an MCP server, a skill"
 requires-python = ">=3.11"
-dependencies = ["entelia[agentic,mcp]"]
+dependencies = ["entelia[agent-llm,effect-mcp]"]
 
 [project.entry-points."entelia.plugins"]
 notes = "notes_plugin.plugin:register"

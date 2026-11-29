@@ -5,7 +5,7 @@
     store: {provider: sqlite, path: ./entelia.db}            # or memory; a package's kind as a
                                                                 # mapping: {provider: postgres, dsn}
     workspace: {provider: local, root: ./workspaces}            # or memory
-    plugins: [agentic, research]                                # enabled entry points
+    plugins: [agent-llm, research]                                # enabled entry points
     application: {entry: my_app.entelia:Application, settings: {...}}   # or an installed name
     effect_providers:
       search: {provider: mcp, url: http://localhost:8001/mcp, concurrency: 8,
@@ -205,8 +205,8 @@ def _from_plugin(find: Any, given: dict[str, Any], base: Path, where: str) -> An
 
 
 def runtime_from_config(config: str | Path | dict[str, Any], **overrides: Any) -> Any:
-    from ..providers.stores import MemoryStore, SqliteStore
-    from ..providers.workspaces import LocalWorkspace, MemoryWorkspace
+    from ..providers.store import MemoryStore, SqliteStore
+    from ..providers.workspace import LocalWorkspace, MemoryWorkspace
     from .runtime import Runtime
 
     data, base = read(config)
@@ -339,7 +339,7 @@ def configure(registrar: Registrar, data: dict[str, Any], base: Path | None = No
 def _python_module(registrar: Registrar, name: str, cfg: dict[str, Any]) -> None:
     """Every `@tool` function of a module, served by a provider of this entry's name with the
     entry's concurrency, process count and execution mode."""
-    from ..providers.python_effects import PythonProvider
+    from ..providers.effect.python import PythonProvider
 
     where = f"effect_providers.{name}"
     if not isinstance(cfg.get("module"), str):

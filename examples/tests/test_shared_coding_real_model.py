@@ -14,12 +14,12 @@ from pathlib import Path
 import pytest
 
 from entelia import Runtime
-from entelia.agentic import AgenticAgent, add_model, openrouter
-from entelia.agentic import register as agentic
-from entelia.agentic.models import OPENROUTER_KEY_ENVS
-from entelia.opensandbox import FakeBackend, OpenSandboxProvider
-from entelia.providers.stores import SqliteStore
-from entelia.providers.workspaces import LocalWorkspace
+from entelia.agents.llm import AgenticAgent, add_model, openrouter
+from entelia.agents.llm import register as agentic
+from entelia.agents.llm.models import OPENROUTER_KEY_ENVS
+from entelia.providers.effect.opensandbox import FakeBackend, OpenSandboxProvider
+from entelia.providers.store import SqliteStore
+from entelia.providers.workspace import LocalWorkspace
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("ENTELIA_REAL_MODEL") != "1"

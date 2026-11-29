@@ -165,8 +165,8 @@ async def test_a_poisoned_inbox_message_is_rejected_and_the_rest_go_on() -> None
 
 
 async def test_a_spawn_that_cannot_be_created_faults_the_parent_until_fixed(tmp_path) -> None:
-    from entelia.providers.stores import SqliteStore
-    from entelia.providers.workspaces import LocalWorkspace
+    from entelia.providers.store import SqliteStore
+    from entelia.providers.workspace import LocalWorkspace
 
     def make(with_ghost: bool) -> Runtime:
         rt = Runtime(

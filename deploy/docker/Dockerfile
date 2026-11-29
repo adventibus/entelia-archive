@@ -10,7 +10,7 @@ FROM python:3.12-slim
 WORKDIR /opt/entelia
 COPY pyproject.toml README.md ./
 COPY entelia ./entelia
-RUN pip install --no-cache-dir ".[server,agentic,mcp,console,postgres,s3]" && rm -rf /root/.cache
+RUN pip install --no-cache-dir ".[server,console,store-postgres,workspace-s3,effect-mcp,agent-llm]" && rm -rf /root/.cache
 COPY deploy/docker/entrypoint.sh /usr/local/bin/entelia-entrypoint
 RUN chmod 0755 /usr/local/bin/entelia-entrypoint && useradd --uid 10001 --create-home entelia \
  && mkdir -p /app /data && chown entelia /app /data

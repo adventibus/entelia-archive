@@ -5,7 +5,7 @@
 store: {provider: sqlite, path: .entelia/shared_coding.db}
 workspace: {provider: local, root: .entelia/shared_coding}
 runtime: {concurrency: 4}
-plugins: [opensandbox]
+plugins: [effect-opensandbox]
 effect_providers:
   sh: {provider: opensandbox, backend: fake, scope: agent,
        receipts: .entelia/shared_coding-receipts.db}

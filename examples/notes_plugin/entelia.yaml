@@ -4,7 +4,7 @@
 store: {provider: sqlite, path: .entelia/notes.db}
 workspace: {provider: local, root: .entelia/notes}
 runtime: {lease_ttl: 1, beat: 0.2, scan_every: 0.05}
-plugins: [notes, agentic, mcp]
+plugins: [notes, agent-llm, effect-mcp]
 effect_providers:
   words:
     provider: mcp

@@ -553,7 +553,7 @@
   "title": "an older store format is read without migration",
   "edits": [
    [
-    "entelia/providers/stores/sqlite.py",
+    "entelia/providers/store/sqlite.py",
     "            elif found < FORMAT:\n                if not self.migrate:",
     "            elif found < FORMAT:\n                if False:"
    ]
@@ -573,7 +573,7 @@
   "title": "a repeated coding edit applies twice",
   "edits": [
    [
-    "entelia/coding/agent.py",
+    "entelia/agents/coding/agent.py",
     "            if current == earlier[\"after\"]:",
     "            if False:"
    ]

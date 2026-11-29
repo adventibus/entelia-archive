@@ -59,8 +59,8 @@ from entelia import (
 )
 from entelia.kernel.store import Ended, Unavailable
 from entelia.kernel.transitions import InvalidAnswer
-from entelia.providers.stores import SqliteStore
-from entelia.providers.workspaces import LocalWorkspace
+from entelia.providers.store import SqliteStore
+from entelia.providers.workspace import LocalWorkspace
 from entelia.testing.local_shell import LocalShell
 
 LEASE_TTL = 1.5
@@ -197,7 +197,7 @@ def make_store(folder: Path) -> Any:
     dsn = os.environ.get("ENTELIA_CHAOS_PG")
     if not dsn:
         return SqliteStore(folder / "state.db")
-    from entelia.postgres import PostgresStore
+    from entelia.providers.store.postgres import PostgresStore
 
     schema = "chaos_" + "".join(c if c.isalnum() else "_" for c in folder.resolve().name)
     return PostgresStore(dsn, schema=schema.lower())
