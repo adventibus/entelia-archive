@@ -13,6 +13,7 @@ name = "entelia_engine"
 entelia-kernel = { path = "../kernel" }
 entelia-store = { path = "../store" }
 entelia-workspace = { path = "../workspace" }
+entelia-effect = { path = "../effect" }
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml = "0.9"

@@ -112,6 +112,9 @@ impl AgentType {
 #[derive(Clone, Debug)]
 pub struct ToolDef {
     pub name: String,
+    /// `worker` for tools workers execute, else the registered server that runs it.
+    pub provider: String,
+    pub operation: String,
     pub input_schema: Value,
     pub output_schema: Option<Value>,
     pub policy: Value,
@@ -119,7 +122,7 @@ pub struct ToolDef {
 }
 
 /// An effect policy with every field, as the Python `EffectPolicy.as_dict()`.
-fn policy_of(given: Option<&Value>) -> Value {
+pub(crate) fn policy_of(given: Option<&Value>) -> Value {
     let mut policy = json!({
         "kind": "non_repeatable", "deterministic": true, "cost": "none",
         "timeout": 30.0, "max_attempts": 3,
@@ -144,8 +147,11 @@ fn policy_of(given: Option<&Value>) -> Value {
 
 impl ToolDef {
     fn from_declaration(d: &Value) -> Option<ToolDef> {
+        let name = d.get("name")?.as_str()?.to_string();
         Some(ToolDef {
-            name: d.get("name")?.as_str()?.to_string(),
+            provider: "worker".into(),
+            operation: name.clone(),
+            name,
             input_schema: d.get("input_schema").filter(|v| !v.is_null()).cloned().unwrap_or(json!({"type": "object"})),
             output_schema: d.get("output_schema").filter(|v| !v.is_null()).cloned(),
             policy: policy_of(d.get("policy")),
@@ -154,17 +160,17 @@ impl ToolDef {
     }
 
     /// What an instance pins (the same fields and digests as the Python `binding()`).
-    fn binding(&self) -> Value {
+    pub(crate) fn binding(&self) -> Value {
         json!({
-            "provider": "worker",
-            "operation": self.name,
+            "provider": self.provider,
+            "operation": self.operation,
             "version": self.version,
             "schema_digest": digest_of(&json!({"input": self.input_schema, "output": self.output_schema})),
             "policy_digest": digest_of(&self.policy),
         })
     }
 
-    fn kind(&self) -> &str {
+    pub(crate) fn kind(&self) -> &str {
         self.policy.get("kind").and_then(Value::as_str).unwrap_or("non_repeatable")
     }
 
@@ -213,9 +219,9 @@ pub struct Attempt {
 }
 
 #[derive(Default)]
-struct Hub {
+pub(crate) struct Hub {
     types: BTreeMap<String, AgentType>,
-    tools: BTreeMap<String, ToolDef>,
+    pub(crate) tools: BTreeMap<String, ToolDef>,
     declarations: BTreeMap<String, Value>,
     sessions: HashMap<String, Session>,
     attempts: HashMap<String, Arc<Attempt>>,
@@ -226,11 +232,13 @@ pub struct Engine {
     pub cfg: Config,
     pub store: Store,
     pub files: Box<dyn Workspace>,
-    hub: Mutex<Hub>,
+    pub(crate) hub: Mutex<Hub>,
     changed: Notify,
     wake: Notify,
     running: Mutex<HashSet<String>>,
     owner: String,
+    /// MCP servers registered through the API (`servers.rs`) and the provider kinds offered.
+    pub(crate) servers: crate::servers::Servers,
 }
 
 #[derive(Debug)]
@@ -261,7 +269,7 @@ fn error_value(class: &str, message: &str) -> Value {
 }
 
 impl Engine {
-    pub fn new(cfg: Config, store: Store, files: Box<dyn Workspace>) -> Arc<Engine> {
+    pub fn new(cfg: Config, store: Store, files: Box<dyn Workspace>, effects: crate::servers::Factories) -> Arc<Engine> {
         let engine = Arc::new(Engine {
             cfg,
             store,
@@ -271,6 +279,7 @@ impl Engine {
             wake: Notify::new(),
             running: Mutex::new(HashSet::new()),
             owner: format!("rust-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]),
+            servers: crate::servers::Servers::new(effects),
         });
         engine.restore();
         engine
@@ -439,7 +448,7 @@ impl Engine {
                        "serves": serves, "attempts": s.held.len()})
             })
             .collect();
-        json!({"protocol": PROTOCOL, "engine": "rust", "agents": agents, "workers": workers, "mcp": []})
+        json!({"protocol": PROTOCOL, "engine": "rust", "agents": agents, "workers": workers, "mcp": self.servers.listing()})
     }
 
     fn lifecycles(&self) -> Map<String, Value> {
@@ -511,9 +520,22 @@ impl Engine {
             entries.push(json!({"kind": "agent", "name": name, "want": spec, "version": version, "problems": problems}));
         }
         let wanted_mcp: BTreeMap<String, Value> = manifest.get("mcp").and_then(Value::as_object).map(|m| m.clone().into_iter().collect()).unwrap_or_default();
+        let servers = self.servers.versions();
         for (name, spec) in wanted_mcp {
-            entries.push(json!({"kind": "mcp", "name": name, "want": spec_of(&spec), "version": null,
-                "problems": [problem("missing", format!("no MCP server {name} is registered"), "error")]}));
+            let spec = spec_of(&spec);
+            let mut problems = vec![];
+            let version = servers.get(&name).cloned();
+            match &version {
+                None => problems.push(problem("missing", format!("no MCP server {name} is registered"), "error")),
+                Some(v) if !spec.is_empty() && v.is_empty() => problems.push(problem("version", "the server did not state its version".into(), "error")),
+                Some(v) if !spec.is_empty() => match crate::versions::matches(v, &spec) {
+                    Err(e) => problems.push(problem("version", e, "error")),
+                    Ok(false) => problems.push(problem("version", format!("{v} is outside '{spec}'"), "error")),
+                    Ok(true) => {}
+                },
+                Some(_) => {}
+            }
+            entries.push(json!({"kind": "mcp", "name": name, "want": spec, "version": version, "problems": problems}));
         }
         let ok = !entries.iter().any(|e| e["problems"].as_array().is_some_and(|p| p.iter().any(|p| p["severity"] == "error")));
         json!({"ok": ok, "entries": entries})
@@ -787,14 +809,36 @@ impl Engine {
         for n in 1..=tool.max_attempts() {
             crossing["attempts"] = json!(n);
             let execution = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
-            let instruction = json!({"execute": {
-                "execution": execution, "effect": effect, "arguments": arguments, "key": key,
-                "attempt": n, "deadline": null, "scope": scope,
-            }});
-            if instruct.send(instruction).await.is_err() {
-                return Value::Null;
+            let served = if tool.provider == "worker" {
+                None
+            } else {
+                // a registered server runs it, here in the engine; the worker only waits
+                let provider = self.servers.provider(&tool.provider);
+                let (operation, arguments, key) = (tool.operation.clone(), arguments.clone(), key.clone());
+                let workspace = a.workspace.clone();
+                Some(match provider {
+                    None => json!({"outcome": "failed", "error": {"class": "unavailable", "message": format!("the server {} is not reachable", tool.provider)}}),
+                    Some(provider) => tokio::task::spawn_blocking(move || {
+                        crate::servers::report(provider.invoke(&operation, &arguments, key.as_deref(), Some(&workspace)))
+                    })
+                    .await
+                    .unwrap_or_else(|e| json!({"outcome": "unknown", "error": {"class": "indeterminate", "message": e.to_string()}})),
+                })
+            };
+            if served.is_none() {
+                let instruction = json!({"execute": {
+                    "execution": execution, "effect": effect, "arguments": arguments, "key": key,
+                    "attempt": n, "deadline": null, "scope": scope,
+                }});
+                if instruct.send(instruction).await.is_err() {
+                    return Value::Null;
+                }
             }
-            let report = match tokio::time::timeout(Duration::from_secs_f64(timeout + 60.0), reports.recv()).await {
+            let received = match served {
+                Some(report) => Ok(Some(report)),
+                None => tokio::time::timeout(Duration::from_secs_f64(timeout + 60.0), reports.recv()).await,
+            };
+            let report = match received {
                 Ok(Some(report)) => report,
                 _ => {
                     // the worker went away or never answered: the outcome is unknown
@@ -1196,9 +1240,9 @@ impl Engine {
         r.code = t.digest.clone();
         r.definition = json!({"name": t.name, "version": t.version, "code": t.digest}).as_object().unwrap().clone();
         let hub = self.hub.lock().unwrap();
-        for tool in &t.tools {
-            if let Some(def) = hub.tools.get(tool) {
-                r.bindings.insert(tool.clone(), def.binding());
+        for (name, def) in hub.tools.iter() {
+            if t.tools.iter().any(|pattern| crate::servers::matches(pattern, name)) {
+                r.bindings.insert(name.clone(), def.binding());
             }
         }
         r
@@ -1723,7 +1767,7 @@ impl Engine {
 fn register(hub: &mut Hub, t: AgentType, tools: Option<&Value>) {
     for tool in tools.and_then(Value::as_array).cloned().unwrap_or_default() {
         if let Some(def) = ToolDef::from_declaration(&tool) {
-            if t.tools.contains(&def.name) {
+            if t.tools.iter().any(|pattern| crate::servers::matches(pattern, &def.name)) {
                 hub.tools.insert(def.name.clone(), def);
             }
         }

@@ -39,8 +39,8 @@ def test_the_built_in_providers_are_entry_points() -> None:
 def test_the_rust_engine_library_names_no_provider() -> None:
     engine = ROOT / "crates" / "engine"
     manifest = (engine / "Cargo.toml").read_text()
-    assert not re.search(r"entelia-(store|workspace)-", manifest), manifest
+    assert not re.search(r"entelia-(store|workspace|effect)-", manifest), manifest
     for source in (engine / "src").rglob("*.rs"):
         text = source.read_text()
-        found = re.findall(r"entelia_(?:store|workspace)_\w+|rusqlite|postgres::", text)
+        found = re.findall(r"entelia_(?:store|workspace|effect)_\w+|rusqlite|postgres::|ureq", text)
         assert not found, f"{source.name}: {found}"

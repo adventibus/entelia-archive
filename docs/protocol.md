@@ -453,7 +453,8 @@ registration in the store (opened again at start; an unreachable server is a war
 its tools like any other and the engine executes them, so a worker's call reaches the server
 through the engine's policy and journal. An unreachable server is 502; a stated version the server
 contradicts, or the same version with another tool list, is 409. `GET /v1/registry` lists the
-servers under `mcp`.
+servers under `mcp`. Both engines serve it; neither names the MCP provider: it is an effect
+provider kind (`effect-mcp`) an installation offers, and an engine without it answers 501.
 
 A version that any run references is never deleted; retiring it keeps a tombstone so that the
 record of what ran stays readable. A changed digest under the same version is refused at
@@ -531,5 +532,6 @@ engine applies decisions with conditional updates in one transaction.
 - How long operation results are kept on a busy engine (a size bound).
 - The header and argument names that carry `workspace_id` to tool servers.
 - Workspace lifecycle operations (create, attach, end, retain) in the API.
-- MCP servers on the Rust engine (`POST /v1/mcp` answers 501 there; the Python engine has them).
+- MCP over stdio and per-run sessions (`session_header`) on the Rust engine (it speaks
+  streamable HTTP with one session per server).
 - Lifecycle states for MCP server versions (agent types have them).

@@ -11,9 +11,11 @@
 
 pub mod engine;
 pub mod http;
+mod servers;
 mod schema;
 mod versions;
 
+use entelia_effect::EffectFactory;
 use entelia_store::StoreFactory;
 use entelia_workspace::WorkspaceFactory;
 use std::collections::BTreeMap;
@@ -34,6 +36,7 @@ fn usage() -> ! {
 pub struct Providers {
     stores: BTreeMap<String, StoreFactory>,
     workspaces: BTreeMap<String, WorkspaceFactory>,
+    effects: BTreeMap<String, EffectFactory>,
     /// The sections a configuration that gives none uses (the distribution's standalone setup).
     defaults: Map<String, Value>,
 }
@@ -50,6 +53,11 @@ impl Providers {
         self.workspaces.insert(name.into(), factory);
         self
     }
+    /// An effect provider kind (`mcp`: what `POST /v1/mcp` registers).
+    pub fn effect(mut self, name: &str, factory: EffectFactory) -> Self {
+        self.effects.insert(name.into(), factory);
+        self
+    }
     /// What a configuration without a `store` or `workspace` section gets, e.g.
     /// `{"provider": "sqlite", "path": "engine.db"}` (relative to the data folder).
     pub fn default_section(mut self, name: &str, section: Value) -> Self {
@@ -58,9 +66,10 @@ impl Providers {
     }
     fn listing(&self) -> String {
         format!(
-            "stores: {}; workspaces: {}",
+            "stores: {}; workspaces: {}; effects: {}",
             self.stores.keys().cloned().collect::<Vec<_>>().join(", "),
-            self.workspaces.keys().cloned().collect::<Vec<_>>().join(", ")
+            self.workspaces.keys().cloned().collect::<Vec<_>>().join(", "),
+            self.effects.keys().cloned().collect::<Vec<_>>().join(", ")
         )
     }
 }
@@ -216,7 +225,8 @@ pub fn main_with(providers: Providers) {
     };
     let runtime = tokio::runtime::Runtime::new().expect("a tokio runtime");
     runtime.block_on(async move {
-        let engine = Engine::new(cfg, store, files);
+        let engine = Engine::new(cfg, store, files, providers.effects);
+        engine.restore_servers().await;
         tokio::spawn(engine.clone().executor());
         tokio::spawn(engine.clone().expire_loop());
         let app = http::App { engine, token, started: now() };

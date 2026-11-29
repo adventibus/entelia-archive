@@ -20,15 +20,13 @@ ENGINES = ["python", "rust"]
 
 
 def rust_engine() -> Path | None:
-    """The Rust engine binary: `ENTELIA_ENGINE_BIN`, else a cargo build in this checkout."""
+    """The Rust engine binary: `ENTELIA_ENGINE_BIN`, else the newest cargo build here."""
     given = os.environ.get("ENTELIA_ENGINE_BIN")
-    for found in ([Path(given)] if given else []) + [
-        ROOT / "target" / "release" / "entelia-engine",
-        ROOT / "target" / "debug" / "entelia-engine",
-    ]:
-        if found.is_file():
-            return found
-    return None
+    if given:
+        return Path(given) if Path(given).is_file() else None
+    built = [p for p in (ROOT / "target" / k / "entelia-engine" for k in ("release", "debug"))
+             if p.is_file()]  # fmt: skip
+    return max(built, key=lambda p: p.stat().st_mtime) if built else None
 
 
 def rust_providers() -> str:
@@ -83,6 +81,7 @@ class Stack:
         token: str | None = None,
         store: dict | None = None,
         workspace: dict | None = None,
+        plugins: list[str] | None = None,
     ) -> None:
         self.kind = engine
         self.token = token
@@ -102,6 +101,7 @@ class Stack:
             "store": store or {"provider": "sqlite", "path": str(tmp_path / "engine.db")},
             "workspace": workspace or {"provider": "local", "root": str(tmp_path / "workspaces")},
             "runtime": {"lease_ttl": 2, "beat": 0.2, "scan_every": 0.05},
+            **({"plugins": plugins} if plugins else {}),
         }))  # fmt: skip
         self.engine: subprocess.Popen | None = None
         self.workers: list[subprocess.Popen] = []

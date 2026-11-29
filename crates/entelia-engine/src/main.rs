@@ -16,6 +16,10 @@ fn main() {
     {
         providers = providers.workspace("local", entelia_workspace_local::factory);
     }
+    #[cfg(feature = "effect-mcp")]
+    {
+        providers = providers.effect("mcp", entelia_effect_mcp::factory);
+    }
     #[cfg(feature = "workspace-s3")]
     {
         providers = providers.workspace("s3", entelia_workspace_s3::factory);

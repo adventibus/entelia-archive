@@ -136,8 +136,15 @@ async fn set_lifecycle(State(app): State<App>, Path(name): Path<String>, bytes: 
     body_of(&bytes).and_then(|b| app.engine.set_lifecycle(&name, &b)).map(ok).unwrap_or_else(fail)
 }
 
-async fn register_mcp() -> Response {
-    fail(refused(501, "this engine has no MCP support yet (the Python engine has it)"))
+async fn register_mcp(State(app): State<App>, bytes: Bytes) -> Response {
+    let body = match body_of(&bytes) {
+        Ok(b) => b,
+        Err(e) => return fail(e),
+    };
+    match app.engine.register_mcp(&body).await {
+        Ok(listed) => reply(201, listed),
+        Err(e) => fail(e),
+    }
 }
 
 async fn check(State(app): State<App>, bytes: Bytes) -> Response {

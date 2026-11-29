@@ -273,9 +273,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "entelia-effect"
+version = "0.0.3"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "entelia-effect-mcp"
+version = "0.0.3"
+dependencies = [
+ "entelia-effect",
+ "serde_json",
+ "ureq",
+]
+
+[[package]]
 name = "entelia-engine"
 version = "0.0.3"
 dependencies = [
+ "entelia-effect-mcp",
  "entelia-engine-core",
  "entelia-store-postgres",
  "entelia-store-sqlite",
@@ -290,6 +307,7 @@ version = "0.0.3"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "entelia-effect",
  "entelia-kernel",
  "entelia-store",
  "entelia-workspace",
