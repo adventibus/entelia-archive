@@ -156,6 +156,36 @@ impl S3 {
         }
     }
 
+    /// A presigned URL (SigV4 in the query) for one object: what a worker uses without holding
+    /// credentials.
+    fn presign(&self, method: &str, key: &str, seconds: u64) -> io::Result<String> {
+        let id = std::env::var("AWS_ACCESS_KEY_ID").map_err(|_| io::Error::other("AWS_ACCESS_KEY_ID is not set"))?;
+        let secret = std::env::var("AWS_SECRET_ACCESS_KEY").map_err(|_| io::Error::other("AWS_SECRET_ACCESS_KEY is not set"))?;
+        let date = amz_date(SystemTime::now());
+        let day = &date[..8];
+        let scope = format!("{day}/{}/s3/aws4_request", self.region);
+        let uri = format!("/{}/{}", encode(&self.bucket, false), encode(key, true));
+        let mut pairs = vec![
+            ("X-Amz-Algorithm".to_string(), "AWS4-HMAC-SHA256".to_string()),
+            ("X-Amz-Credential".to_string(), format!("{id}/{scope}")),
+            ("X-Amz-Date".to_string(), date.clone()),
+            ("X-Amz-Expires".to_string(), seconds.clamp(1, 604800).to_string()),
+            ("X-Amz-SignedHeaders".to_string(), "host".to_string()),
+        ];
+        if let Some(token) = std::env::var("AWS_SESSION_TOKEN").ok().filter(|t| !t.is_empty()) {
+            pairs.push(("X-Amz-Security-Token".into(), token));
+        }
+        let mut encoded: Vec<(String, String)> = pairs.iter().map(|(k, v)| (encode(k, false), encode(v, false))).collect();
+        encoded.sort();
+        let query = encoded.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("&");
+        let canonical = format!("{method}\n{uri}\n{query}\nhost:{}\n\nhost\nUNSIGNED-PAYLOAD", self.host);
+        let to_sign = format!("AWS4-HMAC-SHA256\n{date}\n{scope}\n{}", hex::encode(Sha256::digest(canonical.as_bytes())));
+        let key_date = hmac(format!("AWS4{secret}").as_bytes(), day);
+        let key_signing = hmac(&hmac(&hmac(&key_date, &self.region), "s3"), "aws4_request");
+        let signature = hex::encode(hmac(&key_signing, &to_sign));
+        Ok(format!("{}{uri}?{query}&X-Amz-Signature={signature}", self.endpoint))
+    }
+
     fn remove(&self, key: &str) {
         let _ = self.request("DELETE", key, &[], &[], &[]);
     }
@@ -266,6 +296,26 @@ impl Workspace for S3 {
         found
     }
 
+    fn methods(&self) -> Vec<&'static str> {
+        vec!["s3-credentials", "s3-presigned"]
+    }
+    fn grant(&self, area: &str, prefix: &str, access: &str, expires: f64, method: Option<&str>) -> Result<Value, String> {
+        match method.unwrap_or("s3-credentials") {
+            "s3-credentials" => {
+                let key = self.key(area, prefix).map_err(|e| e.to_string())?;
+                Ok(serde_json::json!({"method": "s3-credentials", "endpoint": self.endpoint, "bucket": self.bucket,
+                    "region": self.region, "prefix": format!("{key}/"), "access": access, "expires": expires}))
+            }
+            other => Err(format!("this workspace provider grants a prefix by `s3-credentials` only, not {other:?}")),
+        }
+    }
+    fn object_grant(&self, area: &str, path: &str, access: &str, expires: f64) -> Result<Value, String> {
+        let key = self.key(area, path).map_err(|e| e.to_string())?;
+        let seconds = (expires - SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)).max(1.0) as u64;
+        let method = if access == "write" { "PUT" } else { "GET" };
+        let url = self.presign(method, &key, seconds).map_err(|e| e.to_string())?;
+        Ok(serde_json::json!({"method": "s3-presigned", "url": url, "http_method": method, "access": access, "expires": expires}))
+    }
     fn describe(&self) -> String {
         format!("s3 {} bucket {}", self.endpoint, self.bucket)
     }

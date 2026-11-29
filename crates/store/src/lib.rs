@@ -16,7 +16,9 @@ use entelia_kernel::{apply_outcome, KernelError, Lease, Obj, Outcome, Record};
 use pyjson::dumps;
 use serde_json::{json, Value};
 
-pub const FORMAT: i64 = 3;
+/// Format 4 adds the `docs` table (definitions, invocations, workspaces, grants, tokens);
+/// a format 3 store is upgraded on open (the change only adds a table).
+pub const FORMAT: i64 = 4;
 
 #[derive(Debug)]
 pub enum StoreError {
@@ -106,6 +108,12 @@ pub trait Tx {
     fn events_read(&mut self, root: &str, after: i64) -> Result<Vec<String>>;
     /// The agent's journaled call bodies, in the order they were first written.
     fn calls_of(&mut self, agent: &str) -> Result<Vec<String>>;
+    /// A JSON document of a kind (`definition`, `invocation`, `workspace`, `grant`, `token`).
+    fn doc_get(&mut self, kind: &str, id: &str) -> Result<Option<String>>;
+    fn doc_put(&mut self, kind: &str, id: &str, body: &str) -> Result<()>;
+    fn doc_delete(&mut self, kind: &str, id: &str) -> Result<()>;
+    /// Documents of a kind whose id starts with `prefix`, in id order.
+    fn doc_list(&mut self, kind: &str, prefix: &str) -> Result<Vec<(String, String)>>;
 }
 
 /// A history delta applied to the record before it (the Python engine writes deltas between
@@ -263,6 +271,8 @@ impl Store {
         store.write(|tx| match tx.meta_get("format")? {
             None => tx.meta_put("format", &FORMAT.to_string()),
             Some(f) if f.parse::<i64>().ok() == Some(FORMAT) => Ok(()),
+            // format 3 → 4 only added the docs table, which the backend created on open
+            Some(f) if f.parse::<i64>().ok() == Some(3) => tx.meta_put("format", &FORMAT.to_string()),
             Some(f) => Err(StoreError::Refused(format!(
                 "the store's data format is {f}; this engine reads format {FORMAT}"
             ))),
@@ -579,6 +589,47 @@ impl Store {
             let body = Value::Object(entry);
             tx.call_put(key, &agent, &dumps(&body))?;
             Ok(body)
+        })
+    }
+
+    /// Append an event to a root's durable log (progress, audit); the same id is written once.
+    pub fn append_event(&self, root: &str, id: &str, event: &Value) -> Result<i64> {
+        self.write(|tx| tx.event_append(root, id, event))
+    }
+
+    pub fn doc(&self, kind: &str, id: &str) -> Result<Option<Value>> {
+        self.read(|tx| Ok(tx.doc_get(kind, id)?.and_then(|b| serde_json::from_str(&b).ok())))
+    }
+
+    pub fn put_doc(&self, kind: &str, id: &str, body: &Value) -> Result<()> {
+        let text = dumps(body);
+        self.write(|tx| tx.doc_put(kind, id, &text))
+    }
+
+    pub fn delete_doc(&self, kind: &str, id: &str) -> Result<()> {
+        self.write(|tx| tx.doc_delete(kind, id))
+    }
+
+    pub fn docs(&self, kind: &str, prefix: &str) -> Result<Vec<Value>> {
+        let rows = self.read(|tx| tx.doc_list(kind, prefix))?;
+        Ok(rows.iter().filter_map(|(_, b)| serde_json::from_str(b).ok()).collect())
+    }
+
+    /// Change one document in one transaction: `change` gets the current body (or None) and
+    /// returns the new one (None: leave it), or refuses.
+    pub fn update_doc<T: Send>(
+        &self,
+        kind: &str,
+        id: &str,
+        change: impl Fn(Option<Value>) -> Result<(Option<Value>, T)> + Send + Sync,
+    ) -> Result<T> {
+        self.write(|tx| {
+            let current = tx.doc_get(kind, id)?.and_then(|b| serde_json::from_str(&b).ok());
+            let (next, out) = change(current)?;
+            if let Some(next) = next {
+                tx.doc_put(kind, id, &dumps(&next))?;
+            }
+            Ok(out)
         })
     }
 

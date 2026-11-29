@@ -3,7 +3,7 @@
 # against (tests/protocol).
 [workspace]
 resolver = "2"
-members = ["crates/kernel", "crates/store", "crates/store-sqlite", "crates/store-postgres", "crates/workspace", "crates/workspace-fs", "crates/workspace-s3", "crates/effect", "crates/effect-mcp", "crates/engine", "crates/entelia-engine", "sdk/rust", "examples/survey/rust"]
+members = ["crates/kernel", "crates/store", "crates/store-sqlite", "crates/store-postgres", "crates/workspace", "crates/workspace-fs", "crates/workspace-s3", "crates/engine", "crates/entelia-engine", "sdk/rust", "examples/survey/rust"]
 
 [workspace.package]
 version = "0.0.3"

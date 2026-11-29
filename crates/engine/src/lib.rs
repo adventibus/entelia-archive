@@ -1,34 +1,36 @@
-//! entelia's engine as a library: the executor, the protocol hub, effect policies and the HTTP
-//! API, over the store and workspace ports only. It names no provider: a distribution (the
-//! `entelia-engine` crate) registers the store and workspace providers it links, and the
-//! configuration chooses among them by name.
+//! entelia's engine as a library: the control plane of protocol 2 (docs/protocol.md) over the
+//! store and workspace ports only. It names no provider: a distribution (the `entelia-engine`
+//! crate) registers the providers it links, and the configuration chooses among them by name.
 //!
-//!   entelia-engine serve --config engine.yaml [--host H] [--port P] [--token T]
-//!   entelia-engine providers
-//!
-//! The same engine config as `entelia serve` (store, workspace, runtime), the same store format
-//! and the same protocol: workers of any language connect to either engine.
+//!   entelia-engine serve [--config FILE | --data-dir DIR] [--host H] [--port P] [--token T]
+//!   entelia-engine token add NAME (--scope S… | --worker) [--prefix P] [--config FILE | --data-dir DIR]
+//!   entelia-engine providers | probe [--port PORT] | --version
 
-pub mod engine;
+pub mod core;
 pub mod http;
+mod identity;
+mod invoke;
 mod operate;
-mod servers;
+mod registry;
+mod scheduler;
 mod schema;
 mod versions;
+mod workspaces;
 
-use entelia_effect::EffectFactory;
-use entelia_store::StoreFactory;
-use entelia_workspace::WorkspaceFactory;
+pub use invoke::{sign, verify};
+
+use entelia_store::{Store, StoreFactory};
+use entelia_workspace::{Workspace, WorkspaceFactory};
 use std::collections::BTreeMap;
 
-use engine::{now, Config, Engine};
+use crate::core::{now, Config, Engine};
 use serde_json::Map;
 use serde_json::Value;
 use std::net::SocketAddr;
 use std::path::Path;
 
 fn usage() -> ! {
-    eprintln!("usage: entelia-engine serve [--config FILE] [--data-dir DIR] [--host HOST] [--port PORT] [--token TOKEN]\n       entelia-engine providers | probe [--port PORT]");
+    eprintln!("usage: entelia-engine serve [--config FILE | --data-dir DIR] [--host HOST] [--port PORT] [--token TOKEN]\n       entelia-engine token add NAME (--scope read|control|admin ... | --worker) [--prefix P] [--config FILE | --data-dir DIR]\n       entelia-engine providers | probe [--port PORT] | --version");
     std::process::exit(2)
 }
 
@@ -37,7 +39,6 @@ fn usage() -> ! {
 pub struct Providers {
     stores: BTreeMap<String, StoreFactory>,
     workspaces: BTreeMap<String, WorkspaceFactory>,
-    effects: BTreeMap<String, EffectFactory>,
     /// The sections a configuration that gives none uses (the distribution's standalone setup).
     defaults: Map<String, Value>,
 }
@@ -54,11 +55,6 @@ impl Providers {
         self.workspaces.insert(name.into(), factory);
         self
     }
-    /// An effect provider kind (`mcp`: what `POST /v1/mcp` registers).
-    pub fn effect(mut self, name: &str, factory: EffectFactory) -> Self {
-        self.effects.insert(name.into(), factory);
-        self
-    }
     /// What a configuration without a `store` or `workspace` section gets, e.g.
     /// `{"provider": "sqlite", "path": "engine.db"}` (relative to the data folder).
     pub fn default_section(mut self, name: &str, section: Value) -> Self {
@@ -67,10 +63,9 @@ impl Providers {
     }
     fn listing(&self) -> String {
         format!(
-            "stores: {}; workspaces: {}; effects: {}",
+            "stores: {}; workspaces: {}",
             self.stores.keys().cloned().collect::<Vec<_>>().join(", "),
-            self.workspaces.keys().cloned().collect::<Vec<_>>().join(", "),
-            self.effects.keys().cloned().collect::<Vec<_>>().join(", ")
+            self.workspaces.keys().cloned().collect::<Vec<_>>().join(", ")
         )
     }
 }
@@ -93,7 +88,7 @@ fn probe(port: &str) -> bool {
     use std::io::{Read, Write};
     let Ok(mut stream) = std::net::TcpStream::connect(format!("127.0.0.1:{port}")) else { return false };
     let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
-    if stream.write_all(b"GET /health HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n").is_err() {
+    if stream.write_all(b"GET /api/health HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n").is_err() {
         return false;
     }
     let mut answer = String::new();
@@ -150,43 +145,22 @@ fn expand(value: &mut Value) -> Result<(), String> {
     }
 }
 
-/// The command line of a distribution: `serve`, `providers`, `--version`.
-pub fn main_with(providers: Providers) {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().map(String::as_str) == Some("providers") {
-        println!("{}", providers.listing());
-        return;
-    }
-    if args.first().map(String::as_str) == Some("probe") {
-        let port = args.iter().position(|a| a == "--port").and_then(|i| args.get(i + 1)).cloned().unwrap_or_else(|| "8080".into());
-        std::process::exit(if probe(&port) { 0 } else { 1 });
-    }
-    if args.first().map(String::as_str) != Some("serve") {
-        if args.first().map(String::as_str) == Some("--version") {
-            println!("entelia-engine {}", env!("CARGO_PKG_VERSION"));
-            return;
-        }
-        usage();
-    }
-    let mut config: Option<String> = None;
-    let mut data_dir = std::env::var("ENTELIA_DATA_DIR").unwrap_or_else(|_| ".entelia".into());
-    let mut host = "127.0.0.1".to_string();
-    let mut port = 8000u16;
-    let mut token = std::env::var("ENTELIA_TOKEN").ok().filter(|t| !t.is_empty());
-    let mut i = 1;
-    while i < args.len() {
-        let value = args.get(i + 1).cloned().unwrap_or_else(|| usage());
-        match args[i].as_str() {
-            "--config" => config = Some(value),
-            "--data-dir" => data_dir = value,
-            "--host" => host = value,
-            "--port" => port = value.parse().unwrap_or_else(|_| usage()),
-            "--token" => token = Some(value),
-            _ => usage(),
-        }
-        i += 2;
-    }
-    // without a configuration: the distribution's standalone setup in the data folder
+struct Opened {
+    doc: Value,
+    store: Store,
+    files: Box<dyn Workspace>,
+    store_kind: String,
+    workspace_kind: String,
+}
+
+fn flag(args: &[String], name: &str) -> Option<String> {
+    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
+}
+
+/// Open the store and workspace a configuration (or the standalone data folder) names.
+fn open(args: &[String], providers: &Providers) -> Opened {
+    let config = flag(args, "--config");
+    let data_dir = flag(args, "--data-dir").or_else(|| std::env::var("ENTELIA_DATA_DIR").ok()).unwrap_or_else(|| ".entelia".into());
     let (mut doc, base) = match &config {
         None => {
             let _ = std::fs::create_dir_all(&data_dir);
@@ -201,7 +175,7 @@ pub fn main_with(providers: Providers) {
                 eprintln!("{config} is not valid YAML: {e}");
                 std::process::exit(2)
             });
-            // relative paths resolve against the configuration's folder, as the Python engine does
+            // relative paths resolve against the configuration's folder
             (doc, Path::new(config).parent().map(Path::to_path_buf).unwrap_or_default())
         }
     };
@@ -218,29 +192,71 @@ pub fn main_with(providers: Providers) {
         eprintln!("cannot open the {store_kind} store: {e}");
         std::process::exit(1)
     });
-    let (ws_kind, ws_settings) = section(&doc, "workspace", &providers.defaults);
-    let Some(open_workspace) = providers.workspaces.get(&ws_kind) else {
-        eprintln!("no workspace provider {ws_kind:?} in this entelia-engine ({})", providers.listing());
+    let (workspace_kind, ws_settings) = section(&doc, "workspace", &providers.defaults);
+    let Some(open_workspace) = providers.workspaces.get(&workspace_kind) else {
+        eprintln!("no workspace provider {workspace_kind:?} in this entelia-engine ({})", providers.listing());
         std::process::exit(2)
     };
     let files = open_workspace(&ws_settings, &base).unwrap_or_else(|e| {
-        eprintln!("cannot open the {ws_kind} workspace: {e}");
+        eprintln!("cannot open the {workspace_kind} workspace: {e}");
         std::process::exit(1)
     });
-    let described = format!("store {}, workspace {}", store.describe(), files.describe());
+    Opened { doc, store, files, store_kind, workspace_kind }
+}
+
+fn config_of(doc: &Value) -> Config {
     let rt = &doc["runtime"];
-    let heartbeat = std::env::var("ENTELIA_HEARTBEAT").ok().and_then(|v| v.parse().ok()).unwrap_or(5.0);
-    let cfg = Config {
+    Config {
         lease_ttl: number(rt, "lease_ttl", 30.0),
         beat: number(rt, "beat", 10.0),
-        scan_every: number(rt, "scan_every", 1.0),
-        heartbeat,
-        pickup: 30.0,
-    };
+        scan_every: number(rt, "scan_every", 0.5),
+        heartbeat: std::env::var("ENTELIA_HEARTBEAT").ok().and_then(|v| v.parse().ok()).unwrap_or_else(|| number(rt, "heartbeat", 5.0)),
+        pickup: number(rt, "pickup", 30.0),
+        grace: number(rt, "invocation_grace", 30.0),
+    }
+}
+
+/// The command line of a distribution: `serve`, `token`, `providers`, `probe`, `--version`.
+pub fn main_with(providers: Providers) {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("providers") => {
+            println!("{}", providers.listing());
+            return;
+        }
+        Some("probe") => std::process::exit(if probe(&flag(&args, "--port").unwrap_or_else(|| "8080".into())) { 0 } else { 1 }),
+        Some("--version") => {
+            println!("entelia-engine {}", env!("CARGO_PKG_VERSION"));
+            return;
+        }
+        Some("token") if args.get(1).map(String::as_str) == Some("add") => {
+            let Some(name) = args.get(2).filter(|n| !n.starts_with("--")) else { usage() };
+            let scopes: Vec<String> = args.windows(2).filter(|w| w[0] == "--scope").map(|w| w[1].clone()).collect();
+            let opened = open(&args, &providers);
+            let engine = Engine::new(config_of(&opened.doc), opened.store, opened.files, &opened.store_kind, &opened.workspace_kind);
+            let body = serde_json::json!({"name": name, "scopes": scopes, "worker": args.iter().any(|a| a == "--worker"),
+                                          "prefix": flag(&args, "--prefix"), "secret": flag(&args, "--secret")});
+            match engine.add_token(&body) {
+                Ok(made) => println!("{}", made["token"].as_str().unwrap_or("")),
+                Err(e) => {
+                    eprintln!("{}", e.message);
+                    std::process::exit(1)
+                }
+            }
+            return;
+        }
+        Some("serve") => {}
+        _ => usage(),
+    }
+    let host = flag(&args, "--host").unwrap_or_else(|| "127.0.0.1".into());
+    let port: u16 = flag(&args, "--port").map(|p| p.parse().unwrap_or_else(|_| usage())).unwrap_or(8000);
+    let token = flag(&args, "--token").or_else(|| std::env::var("ENTELIA_TOKEN").ok().filter(|t| !t.is_empty()));
+    let opened = open(&args, &providers);
+    let described = format!("store {}, workspace {}", opened.store.describe(), opened.files.describe());
+    let cfg = config_of(&opened.doc);
     let runtime = tokio::runtime::Runtime::new().expect("a tokio runtime");
     runtime.block_on(async move {
-        let engine = Engine::new(cfg, store, files, providers.effects);
-        engine.restore_servers().await;
+        let engine = Engine::new(cfg, opened.store, opened.files, &opened.store_kind, &opened.workspace_kind);
         tokio::spawn(engine.clone().executor());
         tokio::spawn(engine.clone().expire_loop());
         let app = http::App { engine, token, started: now() };
@@ -249,7 +265,10 @@ pub fn main_with(providers: Providers) {
             eprintln!("cannot listen on {addr}: {e}");
             std::process::exit(1)
         });
-        println!("entelia-engine {} serving on http://{addr} ({described})", env!("CARGO_PKG_VERSION"));
+        let bound = listener.local_addr().unwrap_or(addr);
+        println!("entelia-engine {} serving on http://{bound} ({described})", env!("CARGO_PKG_VERSION"));
+        use std::io::Write as _;
+        let _ = std::io::stdout().flush();
         let router = http::router(app).into_make_service_with_connect_info::<SocketAddr>();
         axum::serve(listener, router).with_graceful_shutdown(stopped()).await.expect("serve");
     });

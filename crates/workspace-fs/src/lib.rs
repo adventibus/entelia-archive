@@ -120,6 +120,26 @@ impl Workspace for Workspaces {
     fn list(&self, workspace: &str, prefix: &str) -> Vec<String> {
         Workspaces::list(self, workspace, prefix)
     }
+    fn methods(&self) -> Vec<&'static str> {
+        vec!["path"]
+    }
+    fn grant(&self, area: &str, prefix: &str, access: &str, expires: f64, method: Option<&str>) -> Result<Value, String> {
+        if method.is_some_and(|m| m != "path") {
+            return Err(format!("this workspace provider grants `path` access only, not {method:?}"));
+        }
+        let folder = self.root.join(clean(area)?).join(clean(prefix)?);
+        std::fs::create_dir_all(&folder).map_err(|e| format!("cannot prepare {}: {e}", folder.display()))?;
+        Ok(serde_json::json!({"method": "path", "path": folder.display().to_string(), "access": access, "expires": expires}))
+    }
+    fn object_grant(&self, area: &str, path: &str, access: &str, expires: f64) -> Result<Value, String> {
+        let file = self.root.join(clean(area)?).join(clean(path)?);
+        if access == "write" {
+            if let Some(parent) = file.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| format!("cannot prepare {}: {e}", parent.display()))?;
+            }
+        }
+        Ok(serde_json::json!({"method": "path", "path": file.display().to_string(), "access": access, "expires": expires}))
+    }
     fn describe(&self) -> String {
         format!("local {}", self.root.display())
     }

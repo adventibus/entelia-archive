@@ -31,7 +31,9 @@ CREATE TABLE IF NOT EXISTS history (agent TEXT NOT NULL, revision BIGINT NOT NUL
 CREATE TABLE IF NOT EXISTS calls   (key TEXT PRIMARY KEY, agent TEXT NOT NULL, n BIGINT NOT NULL,
                                     body TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS calls_agent ON calls(agent, n);
-CREATE TABLE IF NOT EXISTS meta    (key TEXT PRIMARY KEY, value TEXT NOT NULL)
+CREATE TABLE IF NOT EXISTS meta    (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS docs    (kind TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL,
+                                    PRIMARY KEY (kind, id))
 ";
 
 /// A conflict (serialization failure, deadlock) is `Retry`: the operation runs again.
@@ -140,6 +142,25 @@ impl Tx for PgTx<'_, '_> {
     fn calls_of(&mut self, agent: &str) -> Result<Vec<String>> {
         let rows = self.0.query("SELECT body FROM calls WHERE agent = $1 ORDER BY n", &[&agent]).map_err(pg)?;
         Ok(rows.iter().map(|r| r.get(0)).collect())
+    }
+    fn doc_get(&mut self, kind: &str, id: &str) -> Result<Option<String>> {
+        Ok(self.0.query_opt("SELECT body FROM docs WHERE kind = $1 AND id = $2", &[&kind, &id]).map_err(pg)?.map(|r| r.get(0)))
+    }
+    fn doc_put(&mut self, kind: &str, id: &str, body: &str) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO docs (kind, id, body) VALUES ($1, $2, $3) ON CONFLICT (kind, id) DO UPDATE SET body = EXCLUDED.body",
+            &[&kind, &id, &body],
+        ).map_err(pg)?;
+        Ok(())
+    }
+    fn doc_delete(&mut self, kind: &str, id: &str) -> Result<()> {
+        self.0.execute("DELETE FROM docs WHERE kind = $1 AND id = $2", &[&kind, &id]).map_err(pg)?;
+        Ok(())
+    }
+    fn doc_list(&mut self, kind: &str, prefix: &str) -> Result<Vec<(String, String)>> {
+        let length = prefix.chars().count() as i32;
+        let rows = self.0.query("SELECT id, body FROM docs WHERE kind = $1 AND left(id, $2) = $3 ORDER BY id", &[&kind, &length, &prefix]).map_err(pg)?;
+        Ok(rows.iter().map(|r| (r.get(0), r.get(1))).collect())
     }
     fn ids(&mut self, which: Ids) -> Result<Vec<String>> {
         let rows = match which {

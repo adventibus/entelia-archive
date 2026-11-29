@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS calls   (key TEXT PRIMARY KEY, agent TEXT NOT NULL, n
                                     body TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS calls_agent ON calls(agent, n);
 CREATE TABLE IF NOT EXISTS meta    (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS docs    (kind TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL,
+                                    PRIMARY KEY (kind, id));
 ";
 
 // ---- SQLite --------------------------------------------------------------------------------
@@ -154,6 +156,22 @@ impl Tx for SqliteTx<'_> {
         let mut statement = self.0.prepare("SELECT body FROM calls WHERE agent = ? ORDER BY n").db()?;
         let rows = statement.query_map([agent], |r| r.get(0)).db()?;
         rows.collect::<std::result::Result<Vec<String>, _>>().db()
+    }
+    fn doc_get(&mut self, kind: &str, id: &str) -> Result<Option<String>> {
+        self.0.query_row("SELECT body FROM docs WHERE kind = ? AND id = ?", [kind, id], |r| r.get(0)).optional().db()
+    }
+    fn doc_put(&mut self, kind: &str, id: &str, body: &str) -> Result<()> {
+        self.0.execute("INSERT OR REPLACE INTO docs (kind, id, body) VALUES (?, ?, ?)", params![kind, id, body]).db()?;
+        Ok(())
+    }
+    fn doc_delete(&mut self, kind: &str, id: &str) -> Result<()> {
+        self.0.execute("DELETE FROM docs WHERE kind = ? AND id = ?", [kind, id]).db()?;
+        Ok(())
+    }
+    fn doc_list(&mut self, kind: &str, prefix: &str) -> Result<Vec<(String, String)>> {
+        let mut statement = self.0.prepare("SELECT id, body FROM docs WHERE kind = ? AND substr(id, 1, ?) = ? ORDER BY id").db()?;
+        let rows = statement.query_map(params![kind, prefix.len() as i64, prefix], |r| Ok((r.get(0)?, r.get(1)?))).db()?;
+        rows.collect::<std::result::Result<Vec<_>, _>>().db()
     }
     fn ids(&mut self, which: Ids) -> Result<Vec<String>> {
         let collect = |mut statement: rusqlite::Statement, args: &[&dyn rusqlite::ToSql]| -> Result<Vec<String>> {

@@ -17,17 +17,15 @@ entelia-store-sqlite = { path = "../store-sqlite", optional = true }
 entelia-store-postgres = { path = "../store-postgres", optional = true }
 entelia-workspace-fs = { path = "../workspace-fs", optional = true }
 entelia-workspace-s3 = { path = "../workspace-s3", optional = true }
-entelia-effect-mcp = { path = "../effect-mcp", optional = true }
 
 [features]
 # Two distributions of one engine (the engine itself names no provider):
-#   standalone  the default, light: SQLite, a local folder, MCP servers (CLI, desktop)
+#   standalone  the default, light: SQLite and a local folder (the standalone Runtime)
 #   server      full: also PostgreSQL and S3 (Compose, Helm, servers)
 default = ["standalone"]
-standalone = ["store-sqlite", "workspace-fs", "effect-mcp"]
+standalone = ["store-sqlite", "workspace-fs"]
 server = ["standalone", "store-postgres", "workspace-s3"]
 store-sqlite = ["dep:entelia-store-sqlite"]
 store-postgres = ["dep:entelia-store-postgres"]
 workspace-fs = ["dep:entelia-workspace-fs"]
 workspace-s3 = ["dep:entelia-workspace-s3"]
-effect-mcp = ["dep:entelia-effect-mcp"]

@@ -37,6 +37,14 @@ pub trait Workspace: Send + Sync {
     fn list(&self, workspace: &str, prefix: &str) -> Vec<String>;
     /// For the startup line: which workspace provider this is.
     fn describe(&self) -> String;
+    /// The access methods this provider can grant (`path`, `mount`, `s3-credentials`,
+    /// `s3-presigned`).
+    fn methods(&self) -> Vec<&'static str>;
+    /// Access to everything under `<area>/<prefix>` for a worker, by `method` (the provider's
+    /// default when None). An unsupported method is an error, never a silent fallback.
+    fn grant(&self, area: &str, prefix: &str, access: &str, expires: f64, method: Option<&str>) -> Result<Value, String>;
+    /// Access to one object (`<area>/<path>`): read or write, until `expires`.
+    fn object_grant(&self, area: &str, path: &str, access: &str, expires: f64) -> Result<Value, String>;
 }
 
 /// A provider's factory: its configuration section (without `provider`) and the folder

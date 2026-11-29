@@ -1,595 +1,278 @@
-# The entelia execution protocol
+# entelia protocol, version 2
 
-Status: **draft 2** (phase 0 of the plan). This document is the contract between an entelia
-engine and the processes that run agent code. It is written so that a second engine (Rust) and
-SDKs in other languages can be built and checked against it; the current Python engine is its
-reference implementation. Where this document and the code disagree, the disagreement is a bug
-in one of them and is settled here first.
+The contract between the entelia engine, its workers and its clients. The engine is the control
+plane: it decides what may run, records what happened and keeps execution state durable. Agent
+code and effect code run in workers. Effect data (requests, results, streams, files) moves on the
+data plane between workers and storage, never through the engine.
 
-The keywords MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
+```
+Runtime manages processes. Engine governs execution. Agents decide. Effects act.
+Workspaces persist. Data flows directly.
+```
 
 ## 1. Roles
 
-| Role | Is | Holds |
+| Role | Does | Talks to |
 |---|---|---|
-| **engine** | the one authority on execution | the store, the registry, the kernel's rules, leases, the effect journal, the workspace service, the API |
-| **worker** | a process running agent code through an SDK | the code of agent types; nothing durable |
-| **client** | an application, a person's console, the CLI | nothing durable; it asks the engine to start, signal, answer, read |
-| **tool server** | an MCP server (or another effect target) | its own state, outside entelia |
+| Engine | Registry and resolution, scheduling, leases, the invocation journal, workspace grants, identity, the management API | Store, workspace provider (metadata and grants only) |
+| Agent worker | Runs agent states | Engine (worker protocol), effect workers (data plane), result objects (read grants) |
+| Effect worker | Registers and executes effects; writes results | Engine (worker protocol), storage, outside services |
+| Client | Starts, reads and controls runs; manages the system | Engine (management API) |
+| Runtime Manager | Starts and stops processes (standalone) | The processes it manages |
 
-**The rule of the protocol: the agent decides *what* to do; the engine decides *whether and how
-that is applied safely*.** An SDK MUST NOT implement transition rules, replay decisions, lease
-handling or effect policy; it only expresses agent code and speaks this protocol.
+One process may hold several roles (a standalone program is an agent worker and an effect worker).
 
-| The agent (through its SDK) | The engine |
-|---|---|
-| requests the next state | validates and applies the transition |
-| requests a child spawn | creates and persists the child |
-| requests a join or a wait | keeps the waiting conditions and wakes the agent |
-| requests the end (done, fault) | settles the final status |
-| states an effect intent | authorizes it, answers it from the journal, or refuses it |
-| reports an effect's outcome | journals it, or records the outcome as unknown |
+## 2. Guarantee
 
-### Three primitives
+Guaranteed, about execution state:
 
-entelia has three primitives, and the protocol adds no others:
+1. One owner per step: a step runs under a lease (owner, epoch, expiry); a commit under an older
+   epoch is refused.
+2. A committed step is final; its data, outcome, published artifacts and events commit together.
+3. A step that did not commit runs again with the same input, data and wake reason.
+4. Spawn, join, wait, signal and answer apply once, in order per agent.
+5. A run keeps the agent and effect versions it resolved when it started.
+6. An effect is invoked again only where its policy allows (section 9); an unknown outcome stops
+   the agent; a committed result is answered from its reference instead of invoking again.
 
-| Primitive | Is | Guarantee |
-|---|---|---|
-| **Execution** | agents, their states, leases, signals, spawns, joins, answers | durable: committed steps are final, transactions are ACID |
-| **Workspace** | the shared working environment of a tree: files that agents, tools and sandboxes use directly | native file-system semantics; published artifacts are committed with their step (section 9) |
-| **Effect** | every interaction with the world outside the engine: tools, MCP servers, models, shells, APIs | journaled, repeated only by policy |
+Not guaranteed: exactly-once effects in the outside world (except a keyed invocation of an
+effect that applies each key once), undoing effects (workspace files, messages, payments), an
+effect's behaviour beyond its declaration, and isolation of trusted worker code (section 12).
 
-Shells, browsers and sandboxes are not primitives: they are effect providers. A shell provider
-creates, keeps and ends its sandboxes; the engine sees only the effect calls and their outcomes.
-Identity and access (section 10) are not a fourth primitive: they are the engine's rules over the
-three.
+## 3. Definitions
 
-## 2. What entelia guarantees
-
-**The guarantee is the agent's state, and only that.** entelia makes an agent's execution
-durable: its states, transitions, data, children, waits and published artifacts. What a tool does
-in the outside world is the tool's: the engine controls *whether and how often it asks*, never
-what happens on the other side. Most tool servers (plain MCP servers among them) are not safe to
-retry or recover; entelia does not make them so, it only refuses to pretend they are.
-
-These hold on every engine, every store and every SDK; the conformance suite (section 16) tests
-each one.
-
-Guaranteed, about the agent:
-
-1. **One owner per step.** At any time at most one lease epoch may commit an agent's step; a
-   commit under an older epoch is refused (fencing).
-2. **A committed step is final.** It is never run again; its transition, data, published
-   artifacts and events become visible together or not at all.
-3. **At-least-once states.** A state whose step did not commit runs again, with the same input,
-   data and wake reason. Agent code must therefore treat a state as something that may run more
-   than once.
-4. **Control operations are durable.** Spawn, wait, join, signal and answer are applied once,
-   in order per agent, whatever the retries of the requests that carry them.
-5. **Runs keep their versions.** An agent runs the agent type version and effect bindings it
-   started with until it ends.
-
-Guaranteed, about how the engine asks tools (not about what they do):
-
-6. **A call is repeated only where its policy declares it safe** (section 8.2): a `read_only` or
-   `idempotent` call may be sent again, a `deduplicated` one only with the same key, a
-   `non_repeatable` one never from a state that may run again. The policy is a declaration by the
-   operator or the tool; the engine enforces it, it cannot verify it.
-7. **Unknown is never guessed.** A call whose outcome cannot be established is recorded as
-   `indeterminate`, blocks its agent, and is sent again only when the tool reconciles it
-   (section 8.3) or an operator decides.
-
-Not guaranteed:
-
-- **Exactly-once effects in the outside world.** A call is applied once only when it is
-  `deduplicated` with a key *and* the tool really applies each key once. A plain MCP server makes
-  no such promise, so by default its tools are `non_repeatable` (refused from states that may run
-  again) until the operator, who knows the server, sets a policy.
-- **Undoing effects.** A step that does not commit does not roll back what its calls did: files a
-  sandbox wrote into the working tree, messages a tool sent, money it moved. Only the agent's own
-  state and its staged artifacts are discarded.
-- **The behaviour of a tool on retries, timeouts or crashes** beyond what it declares (section
-  8.3).
-
-## 3. Data model
-
-| Value | Rule |
-|---|---|
-| everything on the wire and in the store | JSON (RFC 8259). Engines MUST refuse anything else; there is no language-specific serialization |
-| integers | within ±(2^53 − 1); larger numbers travel as strings |
-| times | RFC 3339 strings in UTC (`2026-11-29T09:07:16Z`); durations as seconds (number) |
-| binary data | never inline: written to the workspace and referred to by path or object reference |
-| agent input, output, artifacts | described by JSON Schema (draft 2020-12) in the agent type's registration |
-| schema evolution | a schema changes only with a new agent type version; a run keeps the schema of its version |
-
-## 4. Identifiers
-
-Every request that changes something carries identifiers that make a repeat of it harmless.
-
-| Identifier | Assigned by | Unique within | Meaning |
-|---|---|---|---|
-| `root_id` | client (or engine) | the engine | a run: a root agent and its tree |
-| `agent_id` | engine (`<parent>/<name>`) | the engine | one agent instance |
-| `step` | engine | the agent | the logical step number; increases by one per commit |
-| `attempt` | engine | the step | one try of a step; a step may take several attempts |
-| `lease_epoch` | engine | the agent | the ownership generation; increases on every new lease |
-| `session_id` | engine | the engine | one worker connection (hello to close or expiry) |
-| `worker_id` | worker | the engine | a stable name of a worker process across reconnects |
-| `operation_id` | the requester | the requester's session | makes a changing request idempotent (section 12) |
-| `effect_key` | engine (`effect_key(...)`) or agent (named key) | the agent | the identity of one effect call across attempts |
-
-`step` and `attempt` are different on purpose: one logical step can be executed by several
-attempts after crashes, and the journal and diagnostics are kept per attempt.
-
-## 5. Sessions
-
-A worker opens a session before it receives work.
-
-```
-hello   → {worker_id, language, sdk, sdk_version, protocol: ["1"], serves: [{type, version, digest}],
-           workspaces: {mounted: [workspace_id or "*granted"], file_api: true | false}}
-        ← {session_id, protocol: "1", heartbeat: seconds, refused: [{type, version, why}]}
-beat    → {session_id}                     ← {ok, leases: [{agent_id, lease_epoch}]}
-close   → {session_id}                     ← {ok}
-```
-
-- The engine and the worker agree on one protocol version; with none in common the hello is
-  refused and says which versions the engine speaks.
-- **Capability is not permission.** `serves` is what the worker says it can run (capability
-  *C*). What it may run is granted by an operator to its token (permission *P*). Each served type
-  must match a registered agent type version and digest (compatibility *V*), and the worker must
-  reach the task's workspaces (*W*). The engine hands a session only tasks in **C ∩ P ∩ V ∩ W**
-  (section 10.3); types outside C ∩ P ∩ V are listed in `refused`.
-- A session that misses its heartbeats past `heartbeat × 3` expires. Its leases are not revoked
-  early: they expire by their own time, after which another session may take the steps. A
-  reconnecting worker opens a new session; the old session's leases remain the old session's
-  until they expire or are given up.
-
-Trust boundary: a worker is trusted to call outside systems only through its SDK; the engine
-cannot prevent a worker from bypassing it. Workers are authenticated by token, scoped to the
-agent types they may run; untrusted agent code belongs in a sandbox.
-
-## 6. Tasks
-
-```
-poll    → {session_id, operation_id, wait: seconds}
-        ← {task} | {none}
-```
-
-A task is one leased step:
-
-```
-{agent_id, root_id, type, version, state, step, attempt, lease_epoch, lease_expires,
- input, data, wake, workspace: {id, mode, areas}, bindings: {effect name: binding},
- credential, workspace_grants, allowed_effects}
-```
-
-- `wake` says why the state runs: the first run, an answer, joined children's results, faults to
-  decide, a signal, a timer.
-- The lease lasts until `lease_expires`; the worker extends it with `beat` (leases are listed
-  there) or loses it.
-- **Lost task response.** A poll repeated with the same `operation_id` returns the same task while
-  the lease is the session's and valid; once the lease has expired the task may have gone to
-  another session, and the repeat returns `none`.
-
-## 7. Outcome
-
-```
-commit  → {session_id, operation_id, agent_id, step, attempt, lease_epoch,
-           request: {next: state} | {spawn: {name: {type, input}}, then} | {wait: {...}, then}
-                    | {done} | {fault: {error}},
-           data, publish: [{artifact_type, object}], notes}
-        ← {committed: {step}} | {fenced} | {invalid: why}
-```
-
-- The engine validates the request against the agent type (declared states, spawns, writes) and
-  the kernel's rules, then commits it under the lease in one transaction.
-- `fenced`: the lease epoch is no longer current; nothing was applied. The worker MUST stop the
-  attempt and drop its results.
-- `invalid`: the request breaks a rule; the step is recorded as a fault of the agent (its parent
-  decides, as for any fault).
-- **Lost commit response.** A commit repeated with the same `operation_id` returns the recorded
-  result (`committed` with the step it made), never a second commit. Engines keep the outcome of
-  each operation id at least until the agent's next step commits.
-- Published artifacts are written by the worker to the attempt's staging area first; the commit
-  makes them visible (create-only objects; a commit that loses never shows them).
-
-## 8. Effects
-
-### 8.1 The exchange
-
-```
-intent  → {session_id, operation_id, agent_id, step, attempt, lease_epoch,
-           effect: name, arguments, key?}
-        ← {execute: {effect_key, call_id, deadline}}
-          | {recorded: {outcome, result | error}}       (a replay: do not call)
-          | {refused: {class, why}}
-          | {blocked: {why}}                            (indeterminate: the agent stops)
-report  → {session_id, operation_id, call_id, outcome: completed | failed | unknown,
-           result? , error?}
-        ← {journaled}
-```
-
-- The engine decides from the effect's policy, the binding pinned for the agent and the journal
-  entry for `effect_key`. The worker calls the tool only after `execute`.
-- **Lost intent response.** The same `operation_id` returns the same decision; a second intent for
-  the same `effect_key` and attempt while a call is `started` returns that call again, never a
-  second authorization.
-- **Lost report.** A report repeated with the same `call_id` and the same outcome is accepted
-  once; a different outcome for a journaled call is refused.
-- **The worker dies after the tool acted and before the report.** The engine cannot know whether
-  the outside system changed. The call stays `started`; when the lease expires the engine resolves
-  it as in 8.2 before any new attempt may call it again.
-
-### 8.2 The journal
-
-```
-          intent                     report: completed        operator: completed
- (none) ─────────► started ──────────────────────────► completed ◄──────────────┐
-                     │  report: failed (provably not applied)                  │
-                     ├──────────────────────────────► failed                   │
-                     │  report: unknown, or the attempt ended while started    │
-                     └──────────────────────────────► indeterminate ───────────┤
-                                                        │ reconcile (provider)  │
-                                                        │ or operator: failed / replay
-```
-
-| Policy | A new attempt finds the call `started` or `indeterminate` | Finds `completed` | Finds `failed` |
-|---|---|---|---|
-| `read_only` | execute again | answer `recorded` | execute again (within `max_attempts`) |
-| `idempotent` | execute again | answer `recorded` | execute again (within `max_attempts`) |
-| `deduplicated` | execute again **with the same key** | answer `recorded` | execute again with the same key |
-| `non_repeatable` | **blocked**: `indeterminate`, cleared only by the provider's reconciliation or an operator | answer `recorded` | refused unless an operator allows a replay |
-
-- `indeterminate` blocks the agent (its view says so), survives restarts, and is never replayed
-  without reconciliation or an operator's decision (`resolve key completed | failed | replay`).
-- A provider that can find out what happened (capability `reconcile`) is asked first; its answer
-  (`completed`, `failed`, `absent`, `running`) settles the entry.
-
-### 8.3 Tool servers: plain MCP and the entelia profile
-
-The engine's guarantees for a call (section 8.2) need more from a tool server than MCP
-gives. A **plain MCP server** is usable, under the strictest rules; a server that follows the
-**entelia profile** (MCP plus the `_meta` keys and the method below) earns the rest.
-
-| What the engine needs | Plain MCP | The entelia profile |
-|---|---|---|
-| a policy it can rely on | annotations are hints: honoured only from a `trusted` server; otherwise `non_repeatable` (refused) until the operator sets one | the tool's `_meta` `io.entelia/policy` (`read_only`, `idempotent`, `deduplicated`, `non_repeatable`), still overridable by the operator |
-| one application per call | none: a `deduplicated` policy is refused | every attempt carries `_meta` `io.entelia/idempotencyKey` (the same on retries and reruns); the tool declares `io.entelia/deduplicates: true` and applies a key once, answering the first result again |
-| what became of a call whose outcome is unknown | nothing to ask: the step blocks until an operator resolves it | `entelia/reconcile` `{key}` → `{status: completed, result} \| {status: failed, error} \| {status: absent} \| {status: running}`; the engine settles the journal from it |
-| the run's files | none | the call's `_meta` `io.entelia/workspace` (`{id, mode, mounts}`): the workspace id and the mount plan the engine granted (shared with its mode, the agent's private folder, the step's staging); the server reaches nothing else |
-| a stable contract | the tool list, read at registration | the server's version and a digest of its tool list; the same version with another list is refused (409) |
-| cost | none | the result's `_meta` `io.entelia/usage` (`{unit: amount}`), counted against the run's budget |
-| cancellation | the request is abandoned | `notifications/cancelled` for the request; a server that cannot stop work it started says `running` to reconcile until it ended |
-
-**Workspace-bound effects** (a sandbox running commands, a filesystem tool) are where this
-matters most: they act on the files the engine guards. Such a server:
-
-- runs a call only inside the mount plan of that call (`io.entelia/workspace`), never on a
-  workspace it was not granted, and never on another agent's private folder;
-- keeps **receipts** of its own, outside every workspace and every sandbox: the key, the request
-  digest, its own execution id and state, written before the work is submitted, so a retry, a
-  rerun or a second engine process never starts the same call twice, and `entelia/reconcile`
-  answers from them (the `effect-opensandbox` provider does this today, in process);
-- makes writes that must commit with the step go through the step's staging folder or the
-  engine's artifacts; files written straight into `shared/` are the working tree (section 9.2),
-  visible at once and not rolled back with a step;
-- declares `workspace: {required: true, access: read-only | read-write}` at registration, which
-  `check` probes (section 14).
-
-The engine treats every server by the profile it shows: a plain MCP server is never assumed to
-deduplicate, reconcile or stay inside a workspace. Even the profile is the server's promise, not
-the engine's: the engine asks according to it, and the guarantee of section 2 stays with the
-agent's state.
-
-## 9. Workspaces
-
-A workspace is a persistent, selectively shareable working environment. By default a root run
-gets a new workspace that its whole tree shares; a workspace may also outlive its run and be
-shared with other runs by an explicit grant (section 10). Agents, tool servers and sandboxes use
-it directly, with their own language's file functions; data moves between them as files, and
-calls carry references, not contents.
-
-### 9.1 Logical identity
-
-The protocol never carries a physical path. A file is named by a workspace id and a relative,
-clean path (no `..`, `/` separated):
+### 3.1 Agent
 
 ```json
-{"workspace_id": "survey-7", "path": "shared/sites/north.json"}
+{"kind": "agent", "name": "research", "version": "1.0.0", "digest": "sha256:…",
+ "states": ["plan", "search", "write"], "start": "plan",
+ "requires": {"llm:generate": "^1.0.0", "workspace:read": "^1.0.0"},
+ "optional": {"search:query": "^2"},
+ "spawns": ["summarize"], "workspace": "required" | "optional" | "none",
+ "input_schema": {}, "description": "…"}
 ```
 
-Each party maps the id to its own mount: a Python worker at `/mnt/workspaces/survey-7`, a
-sandbox at `/workspace`, a tool server at `/data/survey-7`, a Windows worker at
-`D:\workspaces\survey-7`. Tasks carry `workspace: {id, mode, areas}`; effect arguments refer to
-files by `{workspace_id, path}`.
-
-### 9.2 Two zones
-
-| Zone | Paths | Semantics |
-|---|---|---|
-| **working tree** | `shared/` (the tree), `home/<agent>/private/` | native file-system semantics, no transactions: a change stays even if the step that made it does not commit; concurrent writers are the application's concern (locks, permissions, separate folders) |
-| **objects** | `home/<agent>/staging/<step>/<attempt>/`, `home/<agent>/objects/` | published artifacts: written to the attempt's staging, made create-only and content-addressed, visible only through the step's commit. An artifact and its step appear together or not at all |
-
-Fencing stops a stale attempt from committing; it does not stop a stale worker writing to the
-working tree. That is the price of a non-transactional working tree, and it is stated as a limit,
-not hidden.
-
-### 9.3 Access
-
-Access is decided by what is mounted, not by an engine proxy on every read and write. For an
-agent the engine grants a scope; the provider mounts accordingly:
-
-| Area | Mounted at (convention) | Mode |
-|---|---|---|
-| `shared/` | `/workspace` | the agent's grant: read-write, or read-only for an attached run |
-| the agent's own `private/` | `/home/agent` | read-write |
-| the attempt's own staging (`staging/<step>/<attempt>/`) | through the SDK | write, for that attempt only |
-| published objects | through the SDK | read-only: no agent changes a published object |
-| other agents' private and staging, the runtime's own folders | never mounted | none |
-
-A party that cannot mount the workspace uses the engine's file API instead (the same paths and
-rules, slower); the console uses it to show files.
-
-### 9.4 Workspace providers
-
-A workspace provider creates workspaces, identifies them, attaches or mounts them for the parties
-that need them, checks that a party can reach them, and ends them. It does not mediate every file
-operation, make file changes transactional, roll them back, or manage the processes inside a
-sandbox.
-
-| Deployment | Working tree | Objects |
-|---|---|---|
-| one machine | a local folder | the same folder (create-only files) |
-| Compose | a shared volume mounted by workers, tool servers and sandboxes | the volume, or S3 |
-| Kubernetes | a ReadWriteMany volume (a CSI driver) mounted by the same pods | the volume, or S3 |
-| object storage only | not native (S3 is not POSIX): an S3-backed file system mount, or the engine's file API | S3 with conditional writes |
-
-### 9.5 Tools and the workspace
-
-An MCP server or other effect provider that reads or writes files declares it at registration:
-
-```yaml
-mcp:
-  files:
-    url: http://files-mcp:8080/mcp
-    version: 1.0.0
-    workspace: {required: true, access: read-write}
-  search:
-    url: http://search-mcp:8080/mcp
-    version: 1.0.0
-    workspace: {required: false}
-```
-
-A call to such a tool carries the calling agent's `workspace_id` (and, over HTTP, a header the
-provider reads); the provider maps it to its own mount. The check of section 14 verifies that a
-tool declaring `required: true` can actually reach the workspaces of its callers (a probe file
-written by the engine and read back by the tool). The probe shows reachability, not isolation:
-whether the tool can reach workspaces it should not is a matter of its mounts (section 10.4).
-
-### 9.6 What survives what
-
-| Failure | Handled by |
-|---|---|
-| a worker dies | the engine: the step runs again; files it wrote stay |
-| the engine restarts | the store: everything committed survives |
-| a shell call's outcome is lost | the effect policy (section 8.2) |
-| a sandbox ends | its provider; the workspace stays and is mounted into a new sandbox. Processes, memory and shell state inside a sandbox are not recovered |
-| a step fails after changing files | the files keep the changes; only published artifacts are tied to the commit |
-| the workspace storage fails | the storage's own recovery |
-| several tools change one file at once | file-system semantics and the application |
-
-## 10. Identity and access
-
-The engine decides who may do what; the execution environment and the providers enforce it. This
-is a minimal contract for one administrative trust domain, not an identity platform.
-
-### 10.1 Identities and credentials
-
-| Identity | Credential | May |
-|---|---|---|
-| application (or person) | an operator-issued token, scoped `read` or `control` and to root prefixes | spawn, read, signal, answer, resolve, within its scope |
-| worker | an operator-issued worker token, granted agent types and workspaces | open sessions, receive tasks in **C ∩ P ∩ V ∩ W**, renew its leases |
-| agent execution | an **execution credential** the engine issues with each task, bound to the agent, the attempt and the lease epoch; it expires with the lease | report effects, commit, use the file API, within the task's grants |
-| effect invocation | the invocation scope the engine passes with an authorized intent | the workspace areas that call needs, and nothing else |
-
-Nobody creates credentials per run by hand: the engine issues the execution credential and the
-invocation scope itself. Credentials are opaque tokens the engine issues and checks; an engine
-MAY use signed tokens, the protocol does not require them. A credential is never placed in
-records, events, artifacts or logs.
-
-### 10.2 Grants and scope
-
-A task carries the grants its credential allows:
+### 3.2 Effect
 
 ```json
-{"agent_id": "survey-7/site2", "root_id": "survey-7", "lease_epoch": 7,
- "workspace_grants": [{"workspace_id": "survey-7", "areas": ["shared", "private"],
-                        "access": "read-write"}],
- "allowed_effects": ["survey.measure", "files.read_file"]}
+{"kind": "effect", "name": "llm:generate", "version": "1.2.0", "digest": "sha256:…",
+ "input_schema": {}, "output_schema": {},
+ "policy": {"kind": "read_only" | "idempotent" | "deduplicated" | "non_repeatable",
+            "timeout": 120, "max_attempts": 3},
+ "workspace": "none" | "read" | "write", "stream": false, "reconcile": false,
+ "description": "…"}
 ```
 
-- **Knowing a workspace id grants nothing.** Without a grant, access is refused (default deny).
-- A root run is granted the workspace it creates. A child is granted at most what its parent
-  holds; a spawn that asks for more is refused. Nobody expands their own grants.
-- Sharing a workspace with another run is explicit: an operator or an application with `control`
-  grants it (read-only by default, read-write only when granted so), and the grant is recorded in
-  the event log of both runs.
-- An agent may call only the effects its agent type declares and its binding pins.
-- The agent cannot change its grants: the engine checks every request against the grants of the
-  credential it carries, not against what the request says.
+Names are `<namespace>:<operation>`. Versions are SemVer. The digest covers the definition (and,
+for code an SDK can hash, the code). Ranges: `>=1.2,<2`, `^1.2`, `~1.2`, `==1.0.0`, `*`; a
+pre-release sorts before its release.
 
-### 10.3 Eligible tasks
+## 4. Registry
 
-A session receives a task only when all four hold: the worker serves the type (**C**apability),
-its token is granted the type (**P**ermission), the registered version and digest match
-(**V**ersion), and the worker can reach every workspace the task needs (**W**orkspace). Each worker
-declares the workspaces it has mounted (or that it uses the file API) at hello.
+- **Definitions** are durable per `(kind, name, version)`. The same version with another digest is
+  refused. Lifecycle: `active`, `deprecated` (allowed, warned), `draining` (no new runs),
+  `retired` (no steps).
+- **Sessions** are live worker connections with heartbeats; a session that misses three beats ends.
+- **Implementations** link a session to the definitions it serves. A session ending removes
+  availability, never a definition.
+- Registering needs a worker token allowed to register that name (section 11).
 
-### 10.4 Enforcement by environment
+## 5. Resolution
 
-A worker process is the unit of physical isolation: what it has mounted, its agents can reach,
-whatever an SDK checks. Agent code calling ordinary file functions cannot be stopped by an SDK.
+When a run starts, every `requires` entry of its agent resolves to the highest `active` (or
+`deprecated`) version that matches the range and has a live implementation; `optional` entries
+resolve when they can; effects in the start request's `allow` list are added. The result is the
+run's **pins**: `{effect name: {version, digest, policy, workspace}}`. Children resolve their own
+requirements against the run's pins first, then the registry, and add them to the run's pins.
 
-| Environment | Isolation |
+A run whose required effects do not resolve is created as `unrunnable` with the reasons; it
+becomes runnable when a matching implementation appears. `check` answers the same question
+without starting anything.
+
+## 6. Worker protocol (`/v2`)
+
+Every changing request carries an `operation` id; repeating it returns the first answer.
+Authentication: `Authorization: Bearer <worker token>`; attempt routes also need the attempt's
+credential (`X-Entelia-Credential`).
+
+| Route | Body → answer |
 |---|---|
-| embedded, local worker | trusted code, one operating-system user: the SDK checks paths against the grants; this is not isolation and is documented as such |
-| Docker | the worker's container bind-mounts only the workspaces it is granted |
-| Kubernetes | the worker's pod mounts only the granted volume or sub-paths; no pod gets the parent volume or the right to mount arbitrary volumes |
-| shell sandbox | the provider mounts only the invocation scope's areas; it builds the mounts from the scope, never from the agent's request |
-| MCP server | a trusted server with limited mounts, or an entelia adapter that applies the invocation scope |
-| file API | the engine checks the execution credential and its grants on every request |
+| `POST /v2/sessions` | `{worker_id, language, sdk, sdk_version, protocol: ["2"], agents, effects, connectivity?}` → `{session_id, heartbeat, accepted, refused, invocation_key?}` |
+| `POST /v2/sessions/{s}/definitions` | `{operation, add: [...], withdraw: [{kind, name, version}]}` → `{accepted, refused}` |
+| `POST /v2/sessions/{s}/beat` | → `{ok}` (404: open a new session) |
+| `DELETE /v2/sessions/{s}` | close |
+| `POST /v2/sessions/{s}/poll` | `{operation, wait}` → an agent task, or 204 |
+| `POST /v2/attempts/{a}/invocations` | effect intent (section 7) |
+| `GET /v2/invocations/{i}` | `{status, result_ref?, sha256?, read?, error?}` (agent: confirm or recover) |
+| `POST /v2/invocations/{i}/unreachable` | the agent could not reach the effect worker |
+| `POST /v2/invocations/{i}/report` | effect worker: `{operation, outcome, result_ref?, sha256?, error?}` |
+| `POST /v2/invocations/{i}/progress` | effect worker: `{message, fraction?}` |
+| `POST /v2/attempts/{a}/artifacts` | `{operation, kind, ref, sha256, summary}` (published at commit) |
+| `GET /v2/attempts/{a}/artifacts/{kind}` | `?by=` a published artifact reference with a read grant |
+| `GET /v2/attempts/{a}/children` | the agent's children |
+| `POST /v2/attempts/{a}/complete` | `{operation, data, outcome, spawns, signals, notes}` |
 
-Strong isolation between agents of different trust runs them in different workers, or inside a
-sandboxing effect provider.
+`connectivity`: `{"kind": "http", "url": "http://host:port"}` or
+`{"kind": "ipc", "path": "/run/entelia/w1.sock", "host": "<host id>"}`; required for workers that
+serve effects.
 
-### 10.5 Out of scope for now
+### 6.1 Agent task
 
-Role- or attribute-based access control, OAuth / OIDC / SSO, mutual TLS between services, workload
-identity systems, external secret managers, a separate policy engine, hostile multi-tenant
-isolation, network policy. The initial model assumes trusted workers, trusted providers and one
-administrative domain; a malicious worker or host administrator is not defended against.
+```json
+{"kind": "agent", "attempt_id": "run-7/research@3", "credential": "…",
+ "run_id": "run-7", "agent_id": "run-7/research", "type": "research", "version": "1.0.0",
+ "state": "search", "step": 2, "input": {}, "data": {}, "wake": {}, "mailbox": [],
+ "children": {}, "effects": {"llm:generate": "1.2.0"},
+ "workspace": {"id": "ws-run-7", "access": "write"}}
+```
 
-## 11. Client operations
+### 6.2 Outcome
 
-Clients use the same API, each changing request with an `operation_id`:
+`outcome` is one of `{"goto": "state"}`, `{"finish": result}`,
+`{"wait": {"join": [names], "on_fault": state?} | {"sleep": seconds} | {"answer": {name, question,
+schema?, default?}}, "then": "state"}`, `{"fault": "message"}`. `spawns` maps a child name to
+`{agent, input, allow?}`. The engine checks the outcome (states exist, spawns declared, no live
+children at `finish`) and commits it under the lease.
 
-| Operation | Effect |
-|---|---|
-| `spawn {type, input, root_id?, version?}` | a new run, pinned to the agent type version (the newest active one by default) |
-| `signal {agent_id, STOP \| CONT \| TERM \| KILL \| USR, message?}` | applied in order per agent, once |
-| `answer {question_id, value}` | validated against the question's schema; applied once |
-| `resolve {effect_key, completed \| failed \| replay, result?}` | an operator settles an indeterminate call |
-| reads | runs, trees, records, history, events (resumable by sequence), artifacts, files, questions |
+## 7. Invocations
 
-## 12. Failure contract
+```
+1. agent worker → engine   POST /v2/attempts/{a}/invocations
+                            {operation, effect, digest, call_name?, key?}
+2. engine                   pinned? allowed? journal? policy?
+   → {decision: "invoke", invocation_id, connectivity, token, expires}
+   | {decision: "recorded", invocation_id, result_ref, sha256, read}
+   | {decision: "pending", invocation_id}
+   | {decision: "blocked" | "refused" | "unavailable", reason}
+3. agent worker → effect worker   (data plane) POST {url}/invoke {token, arguments}
+4. effect worker            verifies the token; does the work; writes the immutable result object
+5. effect worker → engine   POST /v2/invocations/{i}/report {completed, result_ref, sha256}
+6. engine                   commits the reference in the journal; answers the report
+7. effect worker → agent    final {result, result_ref, sha256} (streams may come earlier)
+8. agent worker → engine    GET /v2/invocations/{i}: committed with the same sha256 → accept
+```
 
-| Situation | Guarantee |
-|---|---|
-| a task response is lost | the same `operation_id` returns the same task while the lease is valid; afterwards the step is someone else's |
-| an intent response is lost | the same decision is returned; one `started` call per key and attempt |
-| a report is lost | the report is accepted once on repeat; the call stays `started` until then |
-| a commit response is lost | the recorded result is returned; never a second commit |
-| a worker reconnects | a new session; old leases run out on their own time; the old session can no longer commit (fenced) |
-| a lease expires mid-attempt | the attempt's later requests are `fenced`; its staged artifacts are discarded; its `started` calls are resolved by policy before the step is leased again |
-| the engine restarts | everything committed survives; sessions reconnect; leases expire and are taken again |
-| two engines share a store | fencing is checked in the commit's own transaction (one epoch wins) |
-| a stale worker writes files after losing its lease | its writes to the working tree stay (no transactions there); its staged artifacts are never published |
-| an execution credential is used after its lease ended | refused by the engine (effects, commits, the file API); native mounts are the worker's and are not revoked per task (section 10.4) |
+- `digest` is SHA-256 over the canonical JSON of the arguments (keys sorted, `,` and `:`
+  separators, UTF-8).
+- **Token**: `base64url(claims) "." base64url(HMAC-SHA256(invocation_key, base64url(claims)))`.
+  Claims: `{inv, effect, version, digest, run, agent, grant, result, exp}`; `grant` is the
+  workspace grant (section 10) or null; `result` is the result object's write grant. The effect
+  worker refuses a bad signature, an expired token, another effect or a different argument
+  digest, and runs one token once.
+- **Commit order**: execute, persist, report, commit, then the agent accepts. Stream chunks are
+  provisional; the agent's state moves on only with a committed result whose SHA-256 matches.
+- **Lost final answer**: the agent asks `GET /v2/invocations/{i}`; `completed` gives the
+  reference and a read grant. An effect worker that dies after committing loses nothing.
+- **Unreachable**: the agent reports it; the engine authorizes another live implementation of the
+  same version (a new invocation), or answers `unavailable`.
+- **No report** before `exp` plus a grace period: the invocation becomes `indeterminate`.
 
-Every changing request carries an `operation_id`; the engine keeps each operation's result long
-enough for its repeats (at least until the agent's next commit, and at least the session's
-heartbeat window).
+## 8. Data plane
 
-## 13. The registry
+HTTP (`POST {url}/invoke`) or local IPC (the same request over a Unix socket at `path`, only for
+an agent on the same `host`). One direction: agent workers never accept connections. The response
+is JSON `{result, result_ref, sha256}`, or NDJSON lines `{"chunk": …}` ending with that object.
+The engine never relays; a data relay, if ever needed for workers behind NAT, is a separate service.
 
-| Record | Fields |
-|---|---|
-| agent type | name, version (SemVer), digest (of code and declaration), language, input and output schema, states, spawns, reads, writes, effects used, lifecycle |
-| MCP server | name, version, transport and URL, tools (name, schema, hints, the policy set by configuration), digest of the tool list, workspace contract (`required`, `access`), health, lifecycle |
-| worker | worker_id, sessions, language, SDK and protocol versions, types served, permission grants |
+## 9. Journal and policies
 
-Lifecycle of agent type versions and MCP server versions:
+Key: the caller's `key`, else `<agent>/<step>/<state>/call/<call_name>`, else
+`<agent>/<step>/<state>/<effect>#<n>` (the n-th invocation of that effect in the state). The same
+key with another digest is refused.
 
-| State | New runs | Existing runs |
+| Policy | Intent again (retry or rerun) finds | Answer |
 |---|---|---|
-| `active` | allowed | allowed |
-| `deprecated` | allowed, with a warning in checks | allowed |
-| `draining` | refused | allowed |
-| `retired` | refused | none may continue (the record stays as a tombstone) |
+| `read_only` | anything | invoke |
+| `idempotent` | completed / other | recorded / invoke |
+| `deduplicated` | completed / other | recorded / invoke with the same key |
+| `non_repeatable` | completed / sent or indeterminate / failed | recorded / blocked / invoke |
 
-`POST /v1/registry/agents/{type}/lifecycle` `{"state", "version"?}` (admin; CLI `entelia
-lifecycle TYPE STATE`) sets it; the registry lists each type's `lifecycle`. A refused new run is a
-400; a child spawn of a closed version faults the parent's step; a step of an instance pinned to a
-retired version is not leased (setting it active again lets the run go on).
+Statuses: `sent`, `completed`, `failed`, `indeterminate`, `replay`. An operator settles an
+indeterminate invocation with `completed` (and a result object), `failed`, or `replay` (one new
+invocation with the next key generation). Within one invocation the effect worker may retry
+`transient` failures up to `max_attempts`; it reports one outcome.
 
-`POST /v1/mcp` `{"name", "url", "version"?, "trusted"?, "session_header"?, "policies"?,
-"workspace"?}` (admin) registers an MCP server: the engine connects, lists its tools as
-`<name>.<tool>` with the operator's policies (unset and untrusted: `non_repeatable`), and keeps the
-registration in the store (opened again at start; an unreachable server is a warning). Agents bind
-its tools like any other and the engine executes them, so a worker's call reaches the server
-through the engine's policy and journal. An unreachable server is 502; a stated version the server
-contradicts, or the same version with another tool list, is 409. `GET /v1/registry` lists the
-servers under `mcp`. Both engines serve it; neither names the MCP provider: it is an effect
-provider kind (`effect-mcp`) an installation offers, and an engine without it answers 501.
+## 10. Workspaces and objects
 
-A version that any run references is never deleted; retiring it keeps a tombstone so that the
-record of what ran stays readable. A changed digest under the same version is refused at
-registration.
+A workspace is a record (`id`, owner run, provider). A run gets `ws-<run>` unless its start
+request names a workspace its caller may use. Grants: the owner run writes; another run reads (or
+writes) only through an explicit grant; a child gets at most its parent's.
 
-## 14. Manifest and check
+Areas on one physical storage, each with its own permissions:
 
-An application states what it needs; the engine checks it.
+| Area | Path | Mutability |
+|---|---|---|
+| Working files | `workspaces/<id>/files/…` | mutable, never rolled back |
+| Artifacts | `objects/artifacts/<sha256>` | immutable, create-only |
+| Effect results | `objects/results/<run>/<invocation>.json` | immutable, create-only |
 
-```yaml
-# entelia-app.yaml
-protocol: "1"
-agents:
-  research:survey: ">=1.2,<2"
-mcp:
-  search: ">=0.4"
+**Provider contract.** A workspace provider creates and keeps workspaces, issues access to an
+authorized effect (scoped to a prefix, read or write, with an expiry), revokes it, and declares the
+methods it supports: `path` (a filesystem root on the worker's host), `mount`, `s3-presigned`,
+`s3-credentials`. A grant names its method; an unsupported one is an explicit error.
+
+```json
+{"workspace": "ws-run-7", "access": "write", "method": "path",
+ "path": "/data/workspaces/ws-run-7/files"}
+{"workspace": "ws-run-7", "access": "read", "method": "s3-credentials",
+ "endpoint": "http://seaweedfs:8333", "bucket": "entelia", "prefix": "workspaces/ws-run-7/files/"}
 ```
 
-`POST /v1/check` with the manifest (CLI: `entelia check entelia-app.yaml --url URL`, exit 1 when
-not ok). Version ranges: comma-separated clauses `>=`, `<=`, `>`, `<`, `==`, `!=`, a bare version,
-`^1.2`, `~1.2`; empty or `*` is any; a pre-release sorts before its release. The report is
-`{"ok", "entries": [{"kind", "name", "want", "version", "problems": [{"kind", "severity",
-"detail"}]}]}`; `ok` is false when a problem has severity `error` (`deprecated` is a `warning`).
+Agents never receive grants; they hold `{id, access}` only. The console browses files through a
+read-only management route.
 
-`check` reports per entry: `missing`, `version` (outside the range), `contract` (incompatible
-schema change, or digest change without a version), `unreachable` (an MCP server does not answer
-or its tool list changed), `unrunnable` (no live session serves the type in C ∩ P ∩ V), `lifecycle`
-(deprecated, draining or retired), `workspace` (a tool that requires the workspace cannot reach it).
+## 11. Identity
 
-## 15. Embedded use
+| Who | Credential | Scope |
+|---|---|---|
+| Operator, console, application | named token | `read`, `control`, `admin`; optional run prefix |
+| Worker | worker token | register (all or listed names), take tasks |
+| Agent attempt | per-attempt credential | that attempt's routes until it ends |
+| Effect invocation | signed token | one invocation |
 
-Embedded use runs the same protocol in one process: the Python engine and the Python SDK talk
-over an in-memory transport, so there is one execution path. With the Rust engine, embedded use
-starts a local engine process and connects to it (localhost or a Unix socket / named pipe); a
-native binding (PyO3) is a later option, never a requirement.
+Without any token configured the engine serves loopback callers only.
 
-## 16. Conformance and migration
+## 12. Trust
 
-**Conformance suite** (`tests/protocol/`): the same tests run against every engine through the
-protocol, as processes (`engine_stack.Stack`, parametrized over `python` and `rust`; the Rust
-engine is skipped when it is not built). Today they cover: a run in a worker; a worker that dies
-mid-state and another that takes over; an engine killed and restarted under running workers; a
-Python parent joining TypeScript children (one of which crashes); registry lifecycle and `check`;
-a run that one engine starts and the other finishes on the same store and workspace folder
-(both directions); and access with no SDK at all (`test_access.py`: an attempt route without its
-credential or with another is 403, an ended attempt is 410, the worker's file requests keep the
-workspace rules, a token guards every route but `/health`). Shared cases (`tests/protocol/cases/*.json`) are read by both
-implementations' unit tests (version ranges). Still to add: workspace grants (a workspace
-without a grant is refused, an explicitly shared one is reachable with its mode, a child cannot
-widen its grants; the Rust engine does not take `attach` yet), an effect gets only its invocation
-scope, an SDK suite (an SDK follows the exchange and decides
-nothing itself), and differential runs (the same scripted inputs give the same records, events
-and journal on both engines).
+Workers are trusted processes: grant scopes are enforced by the SDK and by how storage is
+exposed. Isolation from hostile code comes from the deployment (separate effect workers per scope,
+sandboxes with only the granted mount). The effect-only rule is a contract, not a sandbox.
 
-The kernel's rules are pure functions of a record and a command (`apply_transition`,
-`apply_signal`, `apply_answer`, `resolve_wait` in the Python kernel); the Rust kernel keeps that
-shape (`decide(state, command, context) -> decision`, no store, network or clock inside) and the
-engine applies decisions with conditional updates in one transaction.
+## 13. Management API (`/api`)
 
-**Migration from the Python engine to the Rust engine.**
-
-| What | Policy |
+| Route | Purpose |
 |---|---|
-| store data | the Rust engine reads the store format the Python engine writes (format 3 and its successors); a format change comes with `entelia store migrate`, which backs the store up first |
-| runs in progress | continue: a run's records, leases and journal are engine-independent. Recommended operation: drain workers, stop the old engine, start the new one on the same store, reconnect workers |
-| both engines on one store | not supported; one engine kind per store at a time |
-| SDK | unchanged: the SDK speaks the protocol, not an engine |
+| `GET /api/capabilities`, `/api/health`, `/api/metrics` | versions and features; liveness; counters |
+| `GET /api/agents`, `/api/agents/{name}` | definitions, requirements, runnable now |
+| `GET /api/effects`, `/api/effects/{name}` | definitions, policies, implementations |
+| `POST /api/definitions/{kind}/{name}/{version}/lifecycle` | lifecycle |
+| `GET /api/workers`, `DELETE /api/workers/{id}` | sessions; disconnect |
+| `POST /api/check` | resolution for `{agent, version?, allow?}` or a manifest |
+| `POST /api/runs`, `GET /api/runs`, `GET /api/runs/{id}` | start, list, one run with its tree |
+| `POST /api/runs/{id}/signals` | `{agent?, signal, message?}` |
+| `GET /api/runs/{id}/invocations`, `/history`, `/events` | calls; changes; server-sent events |
+| `GET /api/questions`, `POST /api/questions/{id}/answer` | people's answers |
+| `POST /api/invocations/{id}/resolve` | settle an unknown outcome |
+| `/api/workspaces`, `/{id}/grants`, `/{id}/files`, `/{id}/file` | create, share, browse |
+| `GET /api/artifacts?run=` | published artifacts |
+| `/api/auth/tokens`, `/api/maintenance` | tokens; maintenance mode |
+| `POST /api/runtime` | a Runtime Manager attaches (admin) |
 
-## 17. Open points
+`GET /api/capabilities`:
 
-- The OpenAPI document is generated from the Python engine's route table
-  (`entelia/server/openapi.py`, served at `/openapi.json`, `/v1` included); the Rust engine
-  serves the same `/v1` routes and the client routes the conformance suite uses.
-- Batching several effect intents of one state in one request.
-- How long operation results are kept on a busy engine (a size bound).
-- The header and argument names that carry `workspace_id` to tool servers.
-- Workspace lifecycle operations (create, attach, end, retain) in the API.
-- MCP over stdio and per-run sessions (`session_header`) on the Rust engine (it speaks
-  streamable HTTP with one session per server).
-- Lifecycle states for MCP server versions (agent types have them).
+```json
+{"engine": "entelia-engine", "engine_version": "0.0.3", "api_version": "v1", "protocol": ["2"],
+ "store": "sqlite", "workspace": {"provider": "local", "methods": ["path"]},
+ "runtime": null,
+ "capabilities": {"process_management": false, "worker_registration": true,
+                  "workspace_management": true, "tokens": true}}
+```
+
+`process_management` is true while a Runtime Manager is attached; `runtime` then carries its URL
+and the console calls its API (`/runtime/processes…`).
+
+## 14. Conformance
+
+`tests/conformance` exercises this document against the engine with raw HTTP workers (no SDK),
+on SQLite and PostgreSQL, local and S3 storage. Every route above has a case; `docs/openapi.json`
+lists exactly the routes the engine serves.
