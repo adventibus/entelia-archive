@@ -85,7 +85,7 @@ def test_a_bad_policy_is_refused_when_loaded(policy) -> None:
     ("config", "where"),
     [
         ({"store": {"provider": "cassandra", "url": "x"}}, "store.provider"),
-        ({"workspace": {"provider": "s3", "bucket": "b"}}, "workspace.provider"),
+        ({"workspace": {"provider": "ftp", "host": "b"}}, "workspace.provider"),
         ({"store": {"provider": "sqlite", "pth": "x.db"}}, "store"),
         ({"runtime": {"concurency": 4}}, "runtime"),
         ({"runtime": {"drain": "soon"}}, "runtime.drain"),

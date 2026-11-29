@@ -1,0 +1,19 @@
+# The entelia stack's configuration: one PostgreSQL store and one S3 bucket shared by every
+# server, worker and console. The agents here are the survey sample (examples/ is mounted at
+# /app/examples); put your own agents and providers in their place.
+store: {provider: postgres, dsn: "${ENTELIA_PG_DSN}", schema: entelia}
+workspace: {provider: s3, bucket: "${S3_BUCKET}", prefix: workspaces, endpoint: "${S3_ENDPOINT}"}
+runtime: {lease_ttl: 5, beat: 1}
+effect_providers:
+  python: {provider: python, module: examples.survey.tools}
+agents:
+  survey:
+    entry: examples.survey.agents:Survey
+    input: {type: object, required: [sites]}
+    spawns: [inspect]
+    reads: [finding]
+    writes: [survey_report]
+  inspect:
+    entry: examples.survey.agents:Inspect
+    tools: [survey.measure]
+    writes: [finding]

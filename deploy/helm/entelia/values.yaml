@@ -1,0 +1,58 @@
+# The image: entelia itself, or an image built `FROM entelia` with your agents under /app.
+image:
+  repository: entelia
+  tag: local
+  pullPolicy: IfNotPresent
+
+# The API and console token (required). Give `value`, or the name of a Secret with key `token`.
+token:
+  value: ""
+  existingSecret: ""
+
+# The runtime's configuration (entelia.yaml). The store and workspace below are filled in by the
+# chart from `postgres` and `s3`; give the rest (agents, effect providers, plugins) here.
+config: |
+  runtime: {lease_ttl: 10, beat: 2}
+  agents: {}
+
+api:
+  replicas: 1
+  service: {type: ClusterIP, port: 8080}
+  resources: {}
+workers:
+  replicas: 1
+  resources: {}
+console:
+  enabled: true
+  service: {type: ClusterIP, port: 8790}
+  resources: {}
+
+# The state store. `bundled`: a single PostgreSQL pod (for trying it out); otherwise `dsn`, or a
+# Secret with key `dsn` (`existingSecret`).
+postgres:
+  bundled: true
+  image: postgres:16-alpine
+  password: entelia
+  storage: 1Gi
+  dsn: ""
+  existingSecret: ""
+  schema: entelia
+
+# The workspaces. `bundled`: a single SeaweedFS pod; otherwise an S3 endpoint (empty for AWS),
+# bucket and credentials (a Secret with keys AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY).
+s3:
+  bundled: true
+  image: chrislusf/seaweedfs:4.55
+  storage: 1Gi
+  endpoint: ""
+  bucket: entelia
+  prefix: workspaces
+  region: us-east-1
+  createBucket: true
+  existingSecret: ""
+  accessKey: entelia
+  secretKey: entelia
+
+podLabels: {}
+nodeSelector: {}
+tolerations: []

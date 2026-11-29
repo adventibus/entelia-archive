@@ -188,6 +188,20 @@ def _provider(cfg: Any, kinds: dict[str, tuple[str, ...]], where: str) -> tuple[
     return kind, _known(cfg, ("provider", *kinds[kind]), f"{where} ({kind})")
 
 
+def _from_plugin(find: Any, given: dict[str, Any], base: Path, where: str) -> Any:
+    """A store or workspace provider built by an installed package's factory; an unknown kind
+    or a setting the factory does not take is a configuration error naming it."""
+    settings = {k: v for k, v in given.items() if k != "provider"}
+    try:
+        factory = find(str(given["provider"]))
+    except (LookupError, ImportError, AttributeError) as exc:
+        raise ConfigError(f"{where}.provider: {exc}") from exc
+    try:
+        return factory(settings, base)
+    except (TypeError, ValueError) as exc:
+        raise ConfigError(f"{where} ({given['provider']}): {exc}") from exc
+
+
 def runtime_from_config(config: str | Path | dict[str, Any], **overrides: Any) -> Any:
     from ..providers.stores import MemoryStore, SqliteStore
     from ..providers.workspaces import LocalWorkspace, MemoryWorkspace
@@ -197,15 +211,7 @@ def runtime_from_config(config: str | Path | dict[str, Any], **overrides: Any) -
     given = data.get("store")
     if isinstance(given, dict) and given.get("provider") not in (None, *STORES):
         # a store kind offered by a package (`entelia.stores`), e.g. postgres
-        settings = {k: v for k, v in given.items() if k != "provider"}
-        try:
-            factory = plugins.store_factory(str(given["provider"]))
-        except (LookupError, ImportError, AttributeError) as exc:
-            raise ConfigError(f"store.provider: {exc}") from exc
-        try:
-            store: Any = factory(settings, base)
-        except TypeError as exc:
-            raise ConfigError(f"store ({given['provider']}): {exc}") from exc
+        store: Any = _from_plugin(plugins.store_factory, given, base, "store")
         kind = "plugin"
     else:
         kind, store_cfg = _provider(given, STORES, "store")
@@ -219,13 +225,18 @@ def runtime_from_config(config: str | Path | dict[str, Any], **overrides: Any) -
         store = SqliteStore(path, **extra)
     else:
         store = MemoryStore()
-    kind, ws_cfg = _provider(data.get("workspace"), WORKSPACES, "workspace")
-    if kind == "local":
-        workspace: Any = LocalWorkspace(
-            _path(base, ws_cfg.get("root", "workspaces"), "workspace.root")
-        )
+    given = data.get("workspace")
+    if isinstance(given, dict) and given.get("provider") not in (None, *WORKSPACES):
+        # a workspace provider offered by a package (`entelia.workspaces`), e.g. s3
+        workspace: Any = _from_plugin(plugins.workspace_factory, given, base, "workspace")
     else:
-        workspace = MemoryWorkspace()
+        kind, ws_cfg = _provider(given, WORKSPACES, "workspace")
+        if kind == "local":
+            workspace = LocalWorkspace(
+                _path(base, ws_cfg.get("root", "workspaces"), "workspace.root")
+            )
+        else:
+            workspace = MemoryWorkspace()
     options = runtime_options(data.get("runtime"))
     runtime = Runtime(store=store, workspace=workspace, **{**options, **overrides})
     configure(runtime.registrar, data, base)

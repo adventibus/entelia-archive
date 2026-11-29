@@ -46,6 +46,7 @@ Until 1.0 every package is released in lockstep and requires the same minor vers
 | entelia-console | entelia 0.0.x, starlette, uvicorn |
 | entelia-opensandbox | entelia 0.0.x, an OpenSandbox server (tested with 1.2.1) |
 | entelia-postgres | entelia 0.0.x, PostgreSQL (tested with 16), psycopg 3.1+ |
+| entelia-s3 | entelia 0.0.x, boto3 1.35+, an S3 store honouring `If-None-Match` (tested with SeaweedFS 4.55) |
 | entelia-coding | entelia 0.0.x, entelia-agentic 0.0.x |
 
 Development versions (0.0.x) are GitHub releases only: install the wheels attached to a

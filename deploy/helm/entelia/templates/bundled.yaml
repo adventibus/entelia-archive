@@ -1,0 +1,86 @@
+{{- if .Values.postgres.bundled }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "entelia.name" . }}-postgres
+  labels: {{- include "entelia.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ include "entelia.name" . }}-postgres
+  replicas: 1
+  selector:
+    matchLabels: {{- include "entelia.selector" . | nindent 6 }}
+      app.kubernetes.io/component: postgres
+  template:
+    metadata:
+      labels: {{- include "entelia.selector" . | nindent 8 }}
+        app.kubernetes.io/component: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: {{ .Values.postgres.image }}
+          env:
+            - {name: POSTGRES_USER, value: entelia}
+            - {name: POSTGRES_DB, value: entelia}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ include "entelia.pgSecret" . }}, key: password}}
+          ports: [{containerPort: 5432}]
+          readinessProbe: {exec: {command: ["pg_isready", "-U", "entelia"]}, periodSeconds: 2}
+          volumeMounts: [{name: data, mountPath: /var/lib/postgresql/data}]
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: {{ .Values.postgres.storage }}}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "entelia.name" . }}-postgres
+  labels: {{- include "entelia.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "entelia.selector" . | nindent 4 }}
+    app.kubernetes.io/component: postgres
+  ports: [{port: 5432}]
+{{- end }}
+{{- if .Values.s3.bundled }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "entelia.name" . }}-seaweedfs
+  labels: {{- include "entelia.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ include "entelia.name" . }}-seaweedfs
+  replicas: 1
+  selector:
+    matchLabels: {{- include "entelia.selector" . | nindent 6 }}
+      app.kubernetes.io/component: seaweedfs
+  template:
+    metadata:
+      labels: {{- include "entelia.selector" . | nindent 8 }}
+        app.kubernetes.io/component: seaweedfs
+    spec:
+      containers:
+        - name: seaweedfs
+          image: {{ .Values.s3.image }}
+          args: ["server", "-s3", "-dir=/data"]
+          ports: [{containerPort: 8333}]
+          readinessProbe: {tcpSocket: {port: 8333}, periodSeconds: 2}
+          volumeMounts: [{name: data, mountPath: /data}]
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: {{ .Values.s3.storage }}}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "entelia.name" . }}-seaweedfs
+  labels: {{- include "entelia.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "entelia.selector" . | nindent 4 }}
+    app.kubernetes.io/component: seaweedfs
+  ports: [{port: 8333}]
+{{- end }}

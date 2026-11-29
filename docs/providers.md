@@ -53,5 +53,12 @@ A workspace provider opens `Files` (`get`, `put`, `create` (create-only), `exist
 workspace and may declare `mountable` (`host_path`), `internal_links` and `collectable`
 (`remove`, `modified`, `prune`: what garbage collection needs).
 
+Offer it to configuration with an entry point:
+
+```toml
+[project.entry-points."entelia.workspaces"]
+myfiles = "my_package:from_config"      # from_config(settings, base_folder) -> provider
+```
+
 Conformance: `entelia.testing.workspace_contract` (a `workspace` or `files` fixture; each
-capability's tests when declared).
+capability's tests when declared). `entelia-s3` runs it unchanged against SeaweedFS.

@@ -238,8 +238,23 @@ def _serve(args: argparse.Namespace) -> int:
     overrides = {} if args.executors is None else {"executors": args.executors}
     runtime = Runtime.from_config(args.config, **overrides)
     app = server_app(runtime, manage=True, token=token, hosts=args.allow_host or (), tokens=tokens)
+    print(_serving(runtime, args.host, args.port, token, tokens), file=sys.stderr, flush=True)
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
     return 0
+
+
+def _serving(runtime: Any, host: str, port: int, token: str | None, tokens: Any) -> str:
+    """The one line a server prints when it starts (uvicorn itself only reports warnings): what
+    it serves and on what, never the token itself."""
+    from importlib.metadata import version
+
+    auth = "named tokens" if tokens else "a bearer token" if token else "no token (loopback)"
+    return (
+        f"entelia {version('entelia')} serving on http://{host}:{port} with {auth}; "
+        f"store {type(runtime.store).__name__}, "
+        f"workspace {type(runtime.workspaces.provider).__name__}, "
+        f"executors {runtime.executor_count}"
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

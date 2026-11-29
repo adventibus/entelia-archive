@@ -39,15 +39,38 @@ def load(name: str) -> Any:
 STORES = "entelia.stores"
 
 
-def store_factory(kind: str) -> Any:
-    """The factory of an installed store kind (`entelia.stores`), or `module:function`."""
-    found = {ep.name: ep for ep in entry_points(group=STORES)}
+#: Workspace providers offered by packages: `workspace: {provider: <name>, ...}` builds the
+#: provider with the entry point's `factory(settings, base_folder)` (e.g. `entelia-s3`).
+WORKSPACES = "entelia.workspaces"
+
+
+def _factory(group: str, what: str, kind: str) -> Any:
+    found = {ep.name: ep for ep in entry_points(group=group)}
     if kind in found:
         return found[kind].load()
     module, sep, attr = kind.partition(":")
     if not sep:
-        raise LookupError(f"no store kind {kind!r}; installed: {sorted(found)}")
+        raise LookupError(f"no {what} kind {kind!r}; installed: {sorted(found)}")
     return getattr(importlib.import_module(module), attr)
 
 
-__all__ = ["GROUP", "STORES", "installed", "load", "store_factory"]
+def store_factory(kind: str) -> Any:
+    """The factory of an installed store kind (`entelia.stores`), or `module:function`."""
+    return _factory(STORES, "store", kind)
+
+
+def workspace_factory(kind: str) -> Any:
+    """The factory of an installed workspace provider (`entelia.workspaces`), or
+    `module:function`."""
+    return _factory(WORKSPACES, "workspace", kind)
+
+
+__all__ = [
+    "GROUP",
+    "STORES",
+    "WORKSPACES",
+    "installed",
+    "load",
+    "store_factory",
+    "workspace_factory",
+]

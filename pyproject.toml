@@ -39,6 +39,7 @@ include = ["entelia*"]
 testpaths = ["tests", "packages/entelia-agentic/tests", "packages/entelia-mcp/tests",
              "packages/entelia-console/tests", "packages/entelia-opensandbox/tests",
              "packages/entelia-postgres/tests", "packages/entelia-coding/tests",
+             "packages/entelia-s3/tests",
              "examples"]
 addopts = "--import-mode=importlib"
 asyncio_mode = "auto"

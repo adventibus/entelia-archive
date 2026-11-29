@@ -148,6 +148,7 @@ scripted or a real model), recovery (a killed process resumes), and a plugin pac
 | `entelia-console` (`packages/`) | the web console over the runtime API |
 | `entelia-opensandbox` (`packages/`) | shell commands in OpenSandbox sandboxes as a durable effect |
 | `entelia-postgres` (`packages/`) | the state store on PostgreSQL, for executors on several hosts |
+| `entelia-s3` (`packages/`) | workspaces on S3-compatible object storage, for executors on several hosts |
 | `entelia-coding` (`packages/`) | a coding agent and a durable terminal session |
 
 What is and is not exactly once: [docs/guarantees.md](docs/guarantees.md). Writing providers:
@@ -159,7 +160,8 @@ What is and is not exactly once: [docs/guarantees.md](docs/guarantees.md). Writi
 ```bash
 python -m pip install -e ".[dev]" -e packages/entelia-agentic -e packages/entelia-mcp \
   -e packages/entelia-console -e packages/entelia-opensandbox \
-  -e packages/entelia-postgres -e packages/entelia-coding -e examples/notes_plugin
+  -e packages/entelia-postgres -e packages/entelia-coding -e packages/entelia-s3 \
+  -e examples/notes_plugin
 python -m pytest -q
 ```
 

@@ -1,0 +1,22 @@
+# The survey sample on this machine: SQLite store, workspaces in a local folder.
+#   entelia run survey --config examples/survey/entelia.yaml --root s1 \
+#     --input '{"sites": ["north", "harbor", "ridge"]}'
+#   entelia questions --config examples/survey/entelia.yaml        (it asks a person)
+#   entelia answer QUESTION_ID approve --config examples/survey/entelia.yaml
+#   entelia resume s1 --config examples/survey/entelia.yaml
+store: {provider: sqlite, path: .entelia/survey.db}
+workspace: {provider: local, root: .entelia/survey}
+runtime: {lease_ttl: 2, beat: 0.2, scan_every: 0.05}
+effect_providers:
+  python: {provider: python, module: examples.survey.tools}
+agents:
+  survey:
+    entry: examples.survey.agents:Survey
+    input: {type: object, required: [sites]}
+    spawns: [inspect]
+    reads: [finding]
+    writes: [survey_report]
+  inspect:
+    entry: examples.survey.agents:Inspect
+    tools: [survey.measure]
+    writes: [finding]
