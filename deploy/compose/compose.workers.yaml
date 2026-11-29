@@ -1,0 +1,37 @@
+# Agents outside the engine: the engine (api) and the console run no agent code; workers speak
+# the execution protocol (docs/protocol.md) to the api and serve the agent types and tools they
+# register. Use it over compose.yaml:
+#
+#   ENTELIA_TOKEN=$(openssl rand -hex 16) docker compose -f deploy/compose/compose.yaml \
+#     -f deploy/compose/compose.workers.yaml up -d --wait
+#
+# ENTELIA_WORKER_CONFIG is the worker's file (default: the survey's examples/survey/worker.yaml,
+# inside the mounted application); ENTELIA_AGENT_WORKERS how many run (default 2). A worker in
+# another language is another service with its own image that runs its SDK's worker against
+# http://api:8080 with the same token.
+services:
+  api:
+    volumes:
+      - ${ENTELIA_APP:-../../examples}:/app/${ENTELIA_APP_NAME:-examples}:ro
+      - ./engine.yaml:/etc/entelia/entelia.yaml:ro
+
+  workers:
+    deploy: {replicas: 0}  # executors on the store are the api's; agent code is in the workers
+
+  console:
+    volumes:
+      - ${ENTELIA_APP:-../../examples}:/app/${ENTELIA_APP_NAME:-examples}:ro
+      - ./engine.yaml:/etc/entelia/entelia.yaml:ro
+
+  agent-worker:
+    image: ${ENTELIA_IMAGE:-ghcr.io/kimgreg/entelia:latest}
+    restart: unless-stopped
+    command: ["worker", "--url", "http://api:8080",
+              "--config", "${ENTELIA_WORKER_CONFIG:-/app/examples/survey/worker.yaml}"]
+    environment:
+      ENTELIA_TOKEN: ${ENTELIA_TOKEN:?set ENTELIA_TOKEN}
+    volumes:
+      - ${ENTELIA_APP:-../../examples}:/app/${ENTELIA_APP_NAME:-examples}:ro
+    deploy: {replicas: "${ENTELIA_AGENT_WORKERS:-2}"}
+    depends_on:
+      api: {condition: service_healthy}

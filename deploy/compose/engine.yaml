@@ -1,0 +1,5 @@
+# The engine's configuration when agents run in workers (compose.workers.yaml): the same store
+# and bucket as entelia.yaml, and no agents or tools of its own; workers register theirs.
+store: {provider: postgres, dsn: "${ENTELIA_PG_DSN}", schema: entelia}
+workspace: {provider: s3, bucket: "${S3_BUCKET}", prefix: workspaces, endpoint: "${S3_ENDPOINT}"}
+runtime: {lease_ttl: 5, beat: 1}
