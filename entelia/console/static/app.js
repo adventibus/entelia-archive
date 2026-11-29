@@ -251,6 +251,11 @@ async function showRegistry(selected) {
   else detail.append(h("h2", {}, "Registry"),
     h("table", {}, h("tr", {}, h("th", {}, "feature"), h("th", {}, "package"), h("th", {}, "agents"), h("th", {}, "skills")),
       reg.features.map((f) => h("tr", {}, h("td", {}, f.name), h("td", {}, h("code", {}, f.package)), h("td", {}, f.agents.length), h("td", {}, f.skills.length)))),
+    h("h3", {}, "Workers"),
+    (reg.workers || []).length
+      ? h("table", {}, h("tr", {}, h("th", {}, "worker"), h("th", {}, "language"), h("th", {}, "sdk"), h("th", {}, "serves"), h("th", {}, "attempts")),
+          reg.workers.map((w) => h("tr", {}, h("td", {}, w.worker_id), h("td", {}, w.language), h("td", {}, h("code", {}, w.sdk)), h("td", {}, chips(w.serves)), h("td", {}, w.attempts))))
+      : h("div", { class: "dim" }, "no protocol worker is connected to this process"),
     h("h3", {}, "Problems the registry reports"),
     problems.length ? h("pre", {}, problems.join("\n")) : h("div", { class: "dim" }, "none"));
   fill(main, h("div", { class: "split" }, h("div", { class: "panel" }, filter, list), detail));
@@ -264,6 +269,11 @@ function agentDefinition(a, walked) {
   const box = h("div", {});
   box.append(h("h2", {}, a.ref, " ", kindTag(a.kind)));
   if (a.description) box.append(h("p", {}, a.description));
+  box.append(h("div", { class: "chips" },
+    h("span", { class: "tag" }, `version ${a.version || "?"}`),
+    a.language ? h("span", { class: "tag" }, a.language) : null,
+    a.lifecycle && a.lifecycle !== "active" ? h("span", { class: "tag v-terminated" }, a.lifecycle) : h("span", { class: "tag" }, "active")));
+  if (a.states) box.append(h("p", {}, h("span", { class: "dim" }, "states (run by a worker): "), chips(a.states)));
   if (a.load_error) box.append(h("pre", { class: "v-terminated" }, a.load_error));
   box.append(h("table", {},
     h("tr", {}, h("th", {}, "reads"), h("td", {}, chips(a.reads)), h("th", {}, "writes"), h("td", {}, chips(a.writes))),

@@ -77,11 +77,17 @@ def _kind(cls: type | None, definition: dict[str, Any]) -> str:
 
 def describe(runtime: Any, name: str) -> dict[str, Any]:
     d = runtime.registry.describe_agent(name)
-    cls = runtime.registry.agents[name].cls
+    definition = runtime.registry.agents[name]
+    cls = definition.cls
+    remote = bool(definition.meta.get("remote"))
+    hub = getattr(runtime, "remote", None)
     return {
         "ref": name,
         "id": name.rpartition(":")[2],
-        "kind": _kind(cls, d),
+        "kind": "remote" if remote else _kind(cls, d),
+        "language": definition.meta.get("language") if remote else "python",
+        "lifecycle": hub.lifecycle(name, definition.version) if hub is not None else "active",
+        "states": list(definition.meta.get("states") or []) if remote else None,
         "description": d["description"],
         "version": d["version"],
         "code": d["code"],
@@ -114,7 +120,24 @@ def registry(runtime: Any) -> dict[str, Any]:
         "builtins": [],
         "warnings": list(runtime.warnings),
         "lint": runtime.registry.lint(),
+        "workers": workers(runtime),
     }
+
+
+def workers(runtime: Any) -> list[dict[str, Any]]:
+    """Protocol workers with a live session on this process's engine (a console beside the
+    engine, not in it, sees none: its engine is the one workers connect to)."""
+    hub = getattr(runtime, "remote", None)
+    return [
+        {
+            "worker_id": s.worker_id,
+            "language": s.language,
+            "sdk": s.sdk,
+            "serves": sorted(s.serves),
+            "attempts": len(s.held),
+        }
+        for s in (hub.sessions.values() if hub is not None else ())
+    ]
 
 
 def graph(runtime: Any) -> dict[str, Any]:

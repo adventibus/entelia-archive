@@ -6,7 +6,8 @@ What must hold
     after the engine authorized it, artifacts staged through the engine and published by the
     commit, files written in the workspace, a person's answer;
   * a step of a type no worker serves is not leased; it runs once a worker serves it;
-  * the registry lists the type, its version and digest, and the live worker.
+  * the registry lists the type, its version and digest, and the live worker; so does the
+    console's registry view (kind remote, language, lifecycle, states, workers).
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import asyncio
 import httpx
 
 from entelia import Runtime
+from entelia.console import model as console_model
 from entelia.providers.store import SqliteStore
 from entelia.providers.workspace import LocalWorkspace
 from entelia.server import server_app
@@ -100,6 +102,13 @@ async def test_the_survey_runs_in_a_worker(tmp_path) -> None:
             assert types["survey"]["version"] == "1.0.0" and types["survey"]["live"]
             assert types["inspect"]["digest"].startswith("sha256:")
             assert listed["workers"][0]["language"] == "python"
+            shown = console_model.registry(runtime)  # the console's registry view
+            agents = [a for f in shown["features"] for a in f["agents"]]
+            inspect = next(a for a in agents if a["id"] == "inspect")
+            assert (inspect["kind"], inspect["language"], inspect["lifecycle"]) == (
+                "remote", "python", "active",
+            )  # fmt: skip
+            assert inspect["states"] and shown["workers"][0]["serves"] == ["inspect", "survey"]
         finally:
             stop.set()
             await serving
