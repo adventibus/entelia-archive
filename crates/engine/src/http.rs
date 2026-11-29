@@ -100,6 +100,7 @@ pub fn router(app: App) -> Router {
         .route("/api/runs/{id}/agents/{*agent}", get(agent_detail))
         .route("/api/questions", get(questions))
         .route("/api/questions/{*rest}", post(answer))
+        .route("/api/invocations", get(all_invocations))
         .route("/api/invocations/{id}/resolve", post(resolve_invocation))
         .route("/api/invocations/{id}/result", get(invocation_result))
         .route("/api/workspaces", get(workspaces).post(create_workspace))
@@ -108,10 +109,13 @@ pub fn router(app: App) -> Router {
         .route("/api/workspaces/{id}/files", get(workspace_files))
         .route("/api/workspaces/{id}/file", get(workspace_file))
         .route("/api/artifacts", get(artifacts))
+        .route("/api/artifacts/{sha}", get(artifact_content))
         .route("/api/auth/tokens", get(tokens).post(add_token))
         .route("/api/auth/tokens/{name}", delete(revoke_token))
         .route("/api/maintenance", get(maintenance).post(set_maintenance))
         .route("/api/runtime", post(attach_runtime))
+        .route("/api/runtime/processes", get(processes))
+        .route("/api/runtime/processes/{*rest}", any(process_action))
         .route("/v2/sessions", post(hello))
         .route("/v2/sessions/{s}/definitions", post(definitions))
         .route("/v2/sessions/{s}/beat", post(beat))
@@ -281,7 +285,7 @@ async fn run_events(State(app): State<App>, Extension(p): Extension<Principal>, 
         .or_else(|| headers.get("last-event-id").and_then(|v| v.to_str().ok()).map(String::from))
         .and_then(|s| s.parse::<i64>().ok())
         .unwrap_or(0);
-    let follow = q.get("follow").map(String::as_str) != Some("0");
+    let follow = !matches!(q.get("follow").map(String::as_str), Some("0" | "false"));
     let engine = app.engine.clone();
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<String, std::io::Error>>(64);
     tokio::spawn(async move {
@@ -327,6 +331,27 @@ async fn answer(State(app): State<App>, Extension(p): Extension<Principal>, Path
         app.engine.answer(question, &answer, &by)
     });
     done(result, |_| StatusCode::NO_CONTENT.into_response())
+}
+
+/// Invocations across runs, newest first; `?status=` keeps one status (e.g. `indeterminate`, the
+/// ones an operator must resolve), `?run=` one run, `?limit=` (default 200).
+async fn all_invocations(State(app): State<App>, Extension(p): Extension<Principal>, Query(q): Q) -> Response {
+    if let Err(e) = need(&p, "read") {
+        return fail(e);
+    }
+    let mut rows: Vec<Value> = app
+        .engine
+        .store
+        .docs("invocation", "")
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|i| q.get("status").is_none_or(|s| i["status"] == json!(s)))
+        .filter(|i| q.get("run").is_none_or(|r| i["run"] == json!(r)))
+        .filter(|i| p.owns(i["run"].as_str().unwrap_or("")))
+        .collect();
+    rows.sort_by(|a, b| b["created"].as_f64().unwrap_or(0.0).total_cmp(&a["created"].as_f64().unwrap_or(0.0)));
+    rows.truncate(q.get("limit").and_then(|l| l.parse().ok()).unwrap_or(200));
+    ok(json!(rows))
 }
 
 async fn resolve_invocation(State(app): State<App>, Extension(p): Extension<Principal>, Path(id): Path<String>, bytes: Bytes) -> Response {
@@ -400,6 +425,66 @@ async fn set_maintenance(State(app): State<App>, Extension(p): Extension<Princip
 
 async fn attach_runtime(State(app): State<App>, Extension(p): Extension<Principal>, bytes: Bytes) -> Response {
     done(need(&p, "admin").and_then(|_| body_of(&bytes)).and_then(|b| app.engine.attach_runtime(&b)), ok)
+}
+
+/// An artifact's bytes by its digest (content-addressed: `objects/artifacts/<sha256>`).
+async fn artifact_content(State(app): State<App>, Extension(p): Extension<Principal>, Path(sha): Path<String>) -> Response {
+    if let Err(e) = need(&p, "read") {
+        return fail(e);
+    }
+    if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return fail(refused(400, "an artifact is named by its sha256"));
+    }
+    match app.engine.files.get("objects", &format!("artifacts/{}", sha.to_ascii_lowercase())) {
+        Ok(bytes) => ([("content-type", "application/octet-stream")], bytes).into_response(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => fail(refused(404, "no such artifact")),
+        Err(e) => fail(refused(500, e.to_string())),
+    }
+}
+
+/// The attached Runtime Manager's process API, through the engine: the console talks to one
+/// origin, and the engine's tokens guard it (reading needs `read`, actions need `admin`).
+async fn processes(State(app): State<App>, Extension(p): Extension<Principal>) -> Response {
+    proxy(app, p, Method::GET, String::new(), Bytes::new()).await
+}
+
+async fn process_action(State(app): State<App>, Extension(p): Extension<Principal>, method: Method, Path(rest): Path<String>, bytes: Bytes) -> Response {
+    proxy(app, p, method, rest, bytes).await
+}
+
+async fn proxy(app: App, p: Principal, method: Method, rest: String, bytes: Bytes) -> Response {
+    let scope = if method == Method::GET { "read" } else { "admin" };
+    if let Err(e) = need(&p, scope) {
+        return fail(e);
+    }
+    let Some(base) = app.engine.runtime_url() else {
+        return fail(refused(404, "no Runtime Manager is attached (process management is off)"));
+    };
+    if rest.split('/').any(|s| s == ".." || s.is_empty()) && !rest.is_empty() {
+        return fail(refused(400, "bad process path"));
+    }
+    let url = if rest.is_empty() { format!("{base}/runtime/processes") } else { format!("{base}/runtime/processes/{rest}") };
+    let found = tokio::task::spawn_blocking(move || {
+        let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(30)).build();
+        let request = agent.request(method.as_str(), &url).set("content-type", "application/json");
+        let answer = if bytes.is_empty() { request.call() } else { request.send_bytes(&bytes) };
+        match answer {
+            Ok(r) | Err(ureq::Error::Status(_, r)) => {
+                let status = r.status();
+                Ok((status, r.into_string().unwrap_or_default()))
+            }
+            Err(e) => Err(e.to_string()),
+        }
+    })
+    .await;
+    match found {
+        Ok(Ok((status, text))) => {
+            let status = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
+            (status, [("content-type", "application/json")], text).into_response()
+        }
+        Ok(Err(e)) => fail(refused(502, format!("the Runtime Manager did not answer: {e}"))),
+        Err(e) => fail(refused(500, e.to_string())),
+    }
 }
 
 // ---- worker protocol -----------------------------------------------------------------------

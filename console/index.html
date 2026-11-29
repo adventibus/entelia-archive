@@ -1,1 +1,35 @@
-<!doctype html><title>entelia Console</title><p>console</p>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>entelia console</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Ccircle cx=%228%22 cy=%228%22 r=%227%22 fill=%22%232459c7%22/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="console/style.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="#/">entelia</a>
+    <span class="engine" id="engine-line"></span>
+    <span class="spacer"></span>
+    <span class="badge warn" id="maintenance-badge" hidden>maintenance</span>
+    <a class="who" href="#/settings" id="who">token: none</a>
+  </header>
+  <div class="layout">
+    <nav class="side" id="nav">
+      <a href="#/" data-route="overview">Overview</a>
+      <a href="#/runs" data-route="runs">Runs</a>
+      <a href="#/questions" data-route="questions">Questions <span class="count" id="question-count"></span></a>
+      <a href="#/invocations" data-route="invocations">Invocations <span class="count" id="unknown-count"></span></a>
+      <a href="#/registry" data-route="registry">Registry</a>
+      <a href="#/workers" data-route="workers">Workers</a>
+      <a href="#/workspaces" data-route="workspaces">Workspaces</a>
+      <a href="#/processes" data-route="processes" id="nav-processes" hidden>Processes</a>
+      <a href="#/settings" data-route="settings">Settings</a>
+    </nav>
+    <main id="main" aria-live="polite"></main>
+  </div>
+  <div class="toast" id="toast" hidden></div>
+  <script src="console/app.js"></script>
+</body>
+</html>
