@@ -1,6 +1,6 @@
 # The entelia execution protocol
 
-Status: **draft 0** (phase 0 of the plan). This document is the contract between an entelia
+Status: **draft 1** (phase 0 of the plan). This document is the contract between an entelia
 engine and the processes that run agent code. It is written so that a second engine (Rust) and
 SDKs in other languages can be built and checked against it; the current Python engine is its
 reference implementation. Where this document and the code disagree, the disagreement is a bug
@@ -30,9 +30,22 @@ handling or effect policy; it only expresses agent code and speaks this protocol
 | states an effect intent | authorizes it, answers it from the journal, or refuses it |
 | reports an effect's outcome | journals it, or records the outcome as unknown |
 
+### Three primitives
+
+entelia has three primitives, and the protocol adds no others:
+
+| Primitive | Is | Guarantee |
+|---|---|---|
+| **Execution** | agents, their states, leases, signals, spawns, joins, answers | durable: committed steps are final, transactions are ACID |
+| **Workspace** | the shared working environment of a tree: files that agents, tools and sandboxes use directly | native file-system semantics; published artifacts are committed with their step (section 9) |
+| **Effect** | every interaction with the world outside the engine: tools, MCP servers, models, shells, APIs | journaled, repeated only by policy |
+
+Shells, browsers and sandboxes are not primitives: they are effect providers. A shell provider
+creates, keeps and ends its sandboxes; the engine sees only the effect calls and their outcomes.
+
 ## 2. What entelia guarantees
 
-These hold on every engine, every store and every SDK; the conformance suite (section 14) tests
+These hold on every engine, every store and every SDK; the conformance suite (section 15) tests
 each one.
 
 1. **One owner per step.** At any time at most one lease epoch may commit an agent's step; a
@@ -79,7 +92,7 @@ Every request that changes something carries identifiers that make a repeat of i
 | `lease_epoch` | engine | the agent | the ownership generation; increases on every new lease |
 | `session_id` | engine | the engine | one worker connection (hello to close or expiry) |
 | `worker_id` | worker | the engine | a stable name of a worker process across reconnects |
-| `operation_id` | the requester | the requester's session | makes a changing request idempotent (section 10) |
+| `operation_id` | the requester | the requester's session | makes a changing request idempotent (section 11) |
 | `effect_key` | engine (`effect_key(...)`) or agent (named key) | the agent | the identity of one effect call across attempts |
 
 `step` and `attempt` are different on purpose: one logical step can be executed by several
@@ -122,7 +135,7 @@ A task is one leased step:
 
 ```
 {agent_id, root_id, type, version, state, step, attempt, lease_epoch, lease_expires,
- input, data, wake, workspace: {id, mode}, bindings: {effect name: binding}}
+ input, data, wake, workspace: {id, mode, areas}, bindings: {effect name: binding}}
 ```
 
 - `wake` says why the state runs: the first run, an answer, joined children's results, faults to
@@ -207,7 +220,99 @@ report  → {session_id, operation_id, call_id, outcome: completed | failed | un
 - A provider that can find out what happened (capability `reconcile`) is asked first; its answer
   (`completed`, `failed`, `absent`, `running`) settles the entry.
 
-## 9. Client operations
+## 9. Workspaces
+
+A workspace is the shared working environment of a tree. Agents, tool servers and sandboxes use
+it directly, with their own language's file functions; data moves between them as files, and
+calls carry references, not contents.
+
+### 9.1 Logical identity
+
+The protocol never carries a physical path. A file is named by a workspace id and a relative,
+clean path (no `..`, `/` separated):
+
+```json
+{"workspace_id": "survey-7", "path": "shared/sites/north.json"}
+```
+
+Each party maps the id to its own mount: a Python worker at `/mnt/workspaces/survey-7`, a
+sandbox at `/workspace`, a tool server at `/data/survey-7`, a Windows worker at
+`D:\workspaces\survey-7`. Tasks carry `workspace: {id, mode, areas}`; effect arguments refer to
+files by `{workspace_id, path}`.
+
+### 9.2 Two zones
+
+| Zone | Paths | Semantics |
+|---|---|---|
+| **working tree** | `shared/` (the tree), `home/<agent>/private/` | native file-system semantics, no transactions: a change stays even if the step that made it does not commit; concurrent writers are the application's concern (locks, permissions, separate folders) |
+| **objects** | `home/<agent>/staging/<step>/<attempt>/`, `home/<agent>/objects/` | published artifacts: written to the attempt's staging, made create-only and content-addressed, visible only through the step's commit. An artifact and its step appear together or not at all |
+
+Fencing stops a stale attempt from committing; it does not stop a stale worker writing to the
+working tree. That is the price of a non-transactional working tree, and it is stated as a limit,
+not hidden.
+
+### 9.3 Access
+
+Access is decided by what is mounted, not by an engine proxy on every read and write. For an
+agent the engine grants a scope; the provider mounts accordingly:
+
+| Area | Mounted at (convention) | Mode |
+|---|---|---|
+| `shared/` | `/workspace` | the agent's grant: read-write, or read-only for an attached run |
+| the agent's own `private/` | `/home/agent` | read-write |
+| other agents' private and staging, the runtime's own folders | never mounted | none |
+
+A party that cannot mount the workspace uses the engine's file API instead (the same paths and
+rules, slower); the console uses it to show files.
+
+### 9.4 Workspace providers
+
+A workspace provider creates workspaces, identifies them, attaches or mounts them for the parties
+that need them, checks that a party can reach them, and ends them. It does not mediate every file
+operation, make file changes transactional, roll them back, or manage the processes inside a
+sandbox.
+
+| Deployment | Working tree | Objects |
+|---|---|---|
+| one machine | a local folder | the same folder (create-only files) |
+| Compose | a shared volume mounted by workers, tool servers and sandboxes | the volume, or S3 |
+| Kubernetes | a ReadWriteMany volume (a CSI driver) mounted by the same pods | the volume, or S3 |
+| object storage only | not native (S3 is not POSIX): an S3-backed file system mount, or the engine's file API | S3 with conditional writes |
+
+### 9.5 Tools and the workspace
+
+An MCP server or other effect provider that reads or writes files declares it at registration:
+
+```yaml
+mcp:
+  geo:
+    url: http://geo-mcp:8080/mcp
+    version: 1.0.0
+    workspace: {required: true, access: read-write}
+  search:
+    url: http://search-mcp:8080/mcp
+    version: 1.0.0
+    workspace: {required: false}
+```
+
+A call to such a tool carries the calling agent's `workspace_id` (and, over HTTP, a header the
+provider reads); the provider maps it to its own mount. The check of section 13 verifies that a
+tool declaring `required: true` can actually reach the workspaces of its callers (a probe file
+written by the engine and read back by the tool).
+
+### 9.6 What survives what
+
+| Failure | Handled by |
+|---|---|
+| a worker dies | the engine: the step runs again; files it wrote stay |
+| the engine restarts | the store: everything committed survives |
+| a shell call's outcome is lost | the effect policy (section 8.2) |
+| a sandbox ends | its provider; the workspace stays and is mounted into a new sandbox. Processes, memory and shell state inside a sandbox are not recovered |
+| a step fails after changing files | the files keep the changes; only published artifacts are tied to the commit |
+| the workspace storage fails | the storage's own recovery |
+| several tools change one file at once | file-system semantics and the application |
+
+## 10. Client operations
 
 Clients use the same API, each changing request with an `operation_id`:
 
@@ -219,7 +324,7 @@ Clients use the same API, each changing request with an `operation_id`:
 | `resolve {effect_key, completed \| failed \| replay, result?}` | an operator settles an indeterminate call |
 | reads | runs, trees, records, history, events (resumable by sequence), artifacts, files, questions |
 
-## 10. Failure contract
+## 11. Failure contract
 
 | Situation | Guarantee |
 |---|---|
@@ -231,17 +336,18 @@ Clients use the same API, each changing request with an `operation_id`:
 | a lease expires mid-attempt | the attempt's later requests are `fenced`; its staged artifacts are discarded; its `started` calls are resolved by policy before the step is leased again |
 | the engine restarts | everything committed survives; sessions reconnect; leases expire and are taken again |
 | two engines share a store | fencing is checked in the commit's own transaction (one epoch wins) |
+| a stale worker writes files after losing its lease | its writes to the working tree stay (no transactions there); its staged artifacts are never published |
 
 Every changing request carries an `operation_id`; the engine keeps each operation's result long
 enough for its repeats (at least until the agent's next commit, and at least the session's
 heartbeat window).
 
-## 11. The registry
+## 12. The registry
 
 | Record | Fields |
 |---|---|
 | agent type | name, version (SemVer), digest (of code and declaration), language, input and output schema, states, spawns, reads, writes, effects used, lifecycle |
-| MCP server | name, version, transport and URL, tools (name, schema, hints, the policy set by configuration), digest of the tool list, health, lifecycle |
+| MCP server | name, version, transport and URL, tools (name, schema, hints, the policy set by configuration), digest of the tool list, workspace contract (`required`, `access`), health, lifecycle |
 | worker | worker_id, sessions, language, SDK and protocol versions, types served, permission grants |
 
 Lifecycle of agent type versions and MCP server versions:
@@ -257,7 +363,7 @@ A version that any run references is never deleted; retiring it keeps a tombston
 record of what ran stays readable. A changed digest under the same version is refused at
 registration.
 
-## 12. Manifest and check
+## 13. Manifest and check
 
 An application states what it needs; the engine checks it.
 
@@ -273,19 +379,19 @@ mcp:
 `check` reports per entry: `missing`, `version` (outside the range), `contract` (incompatible
 schema change, or digest change without a version), `unreachable` (an MCP server does not answer
 or its tool list changed), `unrunnable` (no live session serves the type in C ∩ P ∩ V), `lifecycle`
-(deprecated, draining or retired).
+(deprecated, draining or retired), `workspace` (a tool that requires the workspace cannot reach it).
 
-## 13. Embedded use
+## 14. Embedded use
 
 Embedded use runs the same protocol in one process: the Python engine and the Python SDK talk
 over an in-memory transport, so there is one execution path. With the Rust engine, embedded use
 starts a local engine process and connects to it (localhost or a Unix socket / named pipe); a
 native binding (PyO3) is a later option, never a requirement.
 
-## 14. Conformance and migration
+## 15. Conformance and migration
 
 **Conformance suite** (`tests/conformance/`): language-neutral cases (JSON in, JSON out) for each
-guarantee of section 2 and each row of section 10, run against an engine through the protocol.
+guarantee of section 2 and each row of section 11, run against an engine through the protocol.
 An SDK suite checks that an SDK follows the exchange and decides nothing itself. A second engine
 is also checked by **differential runs**: the same scripted inputs on both engines must give the
 same records, events and journal.
@@ -304,9 +410,10 @@ engine applies decisions with conditional updates in one transaction.
 | both engines on one store | not supported; one engine kind per store at a time |
 | SDK | unchanged: the SDK speaks the protocol, not an engine |
 
-## 15. Open points (to settle in phase 1)
+## 16. Open points (to settle in phase 1)
 
 - The exact HTTP paths and the OpenAPI document (`docs/protocol.openapi.yaml`).
 - Batching several effect intents of one state in one request.
 - How long operation results are kept on a busy engine (a size bound).
-- Scoped storage credentials for large workspace files (after the workspace API).
+- The header and argument names that carry `workspace_id` to tool servers.
+- Workspace lifecycle operations (create, attach, end, retain) in the API.
