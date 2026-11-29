@@ -446,6 +446,15 @@ lifecycle TYPE STATE`) sets it; the registry lists each type's `lifecycle`. A re
 400; a child spawn of a closed version faults the parent's step; a step of an instance pinned to a
 retired version is not leased (setting it active again lets the run go on).
 
+`POST /v1/mcp` `{"name", "url", "version"?, "trusted"?, "session_header"?, "policies"?,
+"workspace"?}` (admin) registers an MCP server: the engine connects, lists its tools as
+`<name>.<tool>` with the operator's policies (unset and untrusted: `non_repeatable`), and keeps the
+registration in the store (opened again at start; an unreachable server is a warning). Agents bind
+its tools like any other and the engine executes them, so a worker's call reaches the server
+through the engine's policy and journal. An unreachable server is 502; a stated version the server
+contradicts, or the same version with another tool list, is 409. `GET /v1/registry` lists the
+servers under `mcp`.
+
 A version that any run references is never deleted; retiring it keeps a tombstone so that the
 record of what ran stays readable. A changed digest under the same version is refused at
 registration.
@@ -520,5 +529,5 @@ engine applies decisions with conditional updates in one transaction.
 - How long operation results are kept on a busy engine (a size bound).
 - The header and argument names that carry `workspace_id` to tool servers.
 - Workspace lifecycle operations (create, attach, end, retain) in the API.
-- MCP servers registered through the API (today: configured on the Python engine, reported by
-  `check`; the Rust engine has none yet).
+- MCP servers on the Rust engine (`POST /v1/mcp` answers 501 there; the Python engine has them).
+- Lifecycle states for MCP server versions (agent types have them).

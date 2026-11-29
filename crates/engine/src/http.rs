@@ -59,6 +59,7 @@ pub fn router(app: App) -> Router {
         .route("/v1/registry", get(registry))
         .route("/v1/registry/agents/{name}/lifecycle", post(set_lifecycle))
         .route("/v1/check", post(check))
+        .route("/v1/mcp", post(register_mcp))
         .route("/agents", get(runs).post(spawn))
         .route("/agents/{*rest}", any(agent_route))
         .route("/questions", get(questions))
@@ -133,6 +134,10 @@ async fn registry(State(app): State<App>) -> Response {
 
 async fn set_lifecycle(State(app): State<App>, Path(name): Path<String>, bytes: Bytes) -> Response {
     body_of(&bytes).and_then(|b| app.engine.set_lifecycle(&name, &b)).map(ok).unwrap_or_else(fail)
+}
+
+async fn register_mcp() -> Response {
+    fail(refused(501, "this engine has no MCP support yet (the Python engine has it)"))
 }
 
 async fn check(State(app): State<App>, bytes: Bytes) -> Response {

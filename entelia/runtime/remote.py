@@ -35,6 +35,8 @@ from ..kernel.process import Fault, Lease, Record, Transition
 from ..sdk.effect import EffectDefinition
 from .check import CLOSED, LIFECYCLES
 from .check import check as check_manifest
+from .refusal import ProtocolError
+from .servers import Servers
 
 PROTOCOL = "1"
 PROTOCOLS = (PROTOCOL,)
@@ -50,14 +52,6 @@ PROVIDER = "worker"
 _current_intent: contextvars.ContextVar[Any] = contextvars.ContextVar(
     "entelia_remote_intent", default=None
 )
-
-
-class ProtocolError(ValueError):
-    """A request the protocol refuses; `status` is its HTTP status."""
-
-    def __init__(self, message: str, status: int = 400) -> None:
-        super().__init__(message)
-        self.status = status
 
 
 @dataclass
@@ -187,6 +181,8 @@ class RemoteHub:
         self.changed = asyncio.Condition()
         self.declarations: dict[str, dict[str, Any]] = {}
         self.lifecycles: dict[str, str] = {}
+        #: MCP servers registered through the API (`servers.py`)
+        self.servers = Servers(runtime)
         self._watch: asyncio.Task[None] | None = None
         self.clock = time.monotonic
 
@@ -195,6 +191,7 @@ class RemoteHub:
         """Registrations kept in the store: runs keep their pins while no worker is connected."""
         saved = await self.runtime.store.setting(REGISTRY_SETTING) or {}
         self.lifecycles = dict(await self.runtime.store.setting(LIFECYCLE_SETTING) or {})
+        self.runtime.warnings.extend(await self.servers.restore())
         for declaration in saved.values():
             self._register(declaration["agent"], declaration.get("tools") or [], declaration)
         if self._watch is None:
@@ -328,7 +325,7 @@ class RemoteHub:
         servers = {
             name: str(getattr(p, "server_version", "") or "")
             for name, p in self.runtime.registry.providers.items()
-            if hasattr(p, "server_version")
+            if hasattr(p, "server_version") and name not in self.runtime.registry.unreachable
         }
         return check_manifest(
             manifest,

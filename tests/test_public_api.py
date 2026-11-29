@@ -91,6 +91,7 @@ ADMIN = {
     ("/calls/{key}/resolve", "post"),
     ("/maintenance", "post"),
     ("/v1/registry/agents/{name}/lifecycle", "post"),
+    ("/v1/mcp", "post"),
 }
 
 

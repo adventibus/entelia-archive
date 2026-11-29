@@ -439,7 +439,7 @@ impl Engine {
                        "serves": serves, "attempts": s.held.len()})
             })
             .collect();
-        json!({"protocol": PROTOCOL, "engine": "rust", "agents": agents, "workers": workers})
+        json!({"protocol": PROTOCOL, "engine": "rust", "agents": agents, "workers": workers, "mcp": []})
     }
 
     fn lifecycles(&self) -> Map<String, Value> {

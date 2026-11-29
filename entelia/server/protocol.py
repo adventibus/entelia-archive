@@ -17,6 +17,8 @@
     GET    /v1/registry                              agent types, tools and live workers
     POST   /v1/registry/agents/{type}/lifecycle      {state, version?}: active, deprecated,
                                                       draining (no new runs), retired (none run)
+    POST   /v1/mcp                                   {name, url, version?, trusted?, policies?,
+                                                      workspace?}: register an MCP server
     POST   /v1/check                                 an application's manifest: what is missing,
                                                       outside its range, unrunnable or closed
 
@@ -236,14 +238,28 @@ def protocol_routes(runtime: Any) -> list[Route]:
                     }
                     for s in hub.sessions.values()
                 ],
+                "mcp": hub.servers.listing(),
             }
         )
 
-    async def set_lifecycle(request: Request) -> Response:
+    def admin_refusal(request: Request) -> Response | None:
         principal = request.scope.get("state", {}).get("principal")
         principal = principal if isinstance(principal, Principal) else OPERATOR
         if not principal.allows("admin"):
             return json_response({"error": f"{principal.name} may not admin"}, 403)
+        return None
+
+    async def register_mcp(request: Request) -> Response:
+        if (refusal := admin_refusal(request)) is not None:
+            return refusal
+        try:
+            return json_response(await hub.servers.register(await read_json(request)), 201)
+        except ProtocolError as exc:
+            return refused(exc)
+
+    async def set_lifecycle(request: Request) -> Response:
+        if (refusal := admin_refusal(request)) is not None:
+            return refusal
         try:
             body = await read_json(request)
             version = body.get("version")
@@ -280,6 +296,7 @@ def protocol_routes(runtime: Any) -> list[Route]:
         Route("/v1/registry", registry),
         Route("/v1/registry/agents/{name}/lifecycle", set_lifecycle, methods=["POST"]),
         Route("/v1/check", check, methods=["POST"]),
+        Route("/v1/mcp", register_mcp, methods=["POST"]),
     ]
 
 

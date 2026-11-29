@@ -319,6 +319,27 @@ PATHS: dict[str, dict[str, Any]] = {
             params=[_path("name")],
         )
     },
+    "/v1/mcp": {
+        "post": _op(
+            "Register an MCP server: its tools become <name>.<tool>, executed by the engine",
+            "admin",
+            body={
+                "type": "object",
+                "required": ["name", "url"],
+                "properties": {
+                    "name": {"type": "string"},
+                    "url": {"type": "string"},
+                    "version": {"type": "string"},
+                    "trusted": {"type": "boolean"},
+                    "session_header": {"type": "string"},
+                    "timeout": {"type": "number"},
+                    "policies": {"type": "object"},
+                    "workspace": {"type": "object"},
+                },
+            },
+            status="201",
+        )
+    },
     "/v1/check": {
         "post": _op(
             "Check an application's manifest against this engine",
