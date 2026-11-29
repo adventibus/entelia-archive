@@ -121,6 +121,8 @@ class Executor:
         self.concurrency = concurrency
         #: agent id -> the task that waits for a slot and runs its step
         self.running: dict[str, asyncio.Task[None]] = {}
+        #: set by `tick` when it skipped a record leased by another executor (see `tick`)
+        self.deferred = False
         #: agent id -> (the state's work task, its lease) while a step holds a lease
         self._work: dict[str, tuple[asyncio.Task[Any], Lease]] = {}
         self.stopping = False
@@ -206,6 +208,9 @@ class Executor:
     async def tick(self) -> bool:
         """One pass over every record with work left. True if anything changed or started."""
         moved = False
+        #: a record skipped this pass because another executor's lease was valid: work that is
+        #: not quiet, even if that lease has expired by the time someone asks
+        self.deferred = False
         #: maintenance mode (store-wide): messages, signals and intents are still applied,
         #: running steps finish, no new step starts
         self.held = bool(await self.store.setting("maintenance"))
@@ -228,6 +233,7 @@ class Executor:
         await self.env.prepare(record.id)
         lease = await self.store.lease(record.id)
         if lease is not None and lease.valid(self.now()):
+            self.deferred = True
             return False  # another executor runs its step
         before = record.revision
         record = await self._apply_inbox(record)

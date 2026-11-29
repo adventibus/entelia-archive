@@ -1,0 +1,4 @@
+# The toolchain CI and local builds use (clippy lints change between releases).
+[toolchain]
+channel = "1.93.1"
+components = ["clippy", "rustfmt"]

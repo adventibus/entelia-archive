@@ -664,22 +664,18 @@ pub fn resolve_wait(record: &Record, children: &BTreeMap<String, ChildView>, now
                     None,
                 );
             }
-            "sleep" => {
-                if reason.get("until").and_then(Value::as_f64).is_some_and(|u| now >= u) {
-                    return clear(record, reason, json!({"kind": "sleep"}), None);
-                }
+            "sleep" if reason.get("until").and_then(Value::as_f64).is_some_and(|u| now >= u) => {
+                return clear(record, reason, json!({"kind": "sleep"}), None);
             }
-            "answer" => {
-                if reason.get("deadline").and_then(Value::as_f64).is_some_and(|d| now >= d) {
-                    return clear(
-                        record,
-                        reason,
-                        json!({"kind": "answer", "question_id": reason["question_id"],
-                               "name": reason["name"], "answer": reason["default"],
-                               "by": "timeout"}),
-                        None,
-                    );
-                }
+            "answer" if reason.get("deadline").and_then(Value::as_f64).is_some_and(|d| now >= d) => {
+                return clear(
+                    record,
+                    reason,
+                    json!({"kind": "answer", "question_id": reason["question_id"],
+                           "name": reason["name"], "answer": reason["default"],
+                           "by": "timeout"}),
+                    None,
+                );
             }
             _ => {}
         }

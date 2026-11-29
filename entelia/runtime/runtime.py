@@ -947,7 +947,9 @@ class Runtime:
             while True:
                 self.wakeup.clear()
                 moved = await own.tick() if own is not None else False
-                busy = bool(own.running) if own is not None else await self._busy(root)
+                busy = (
+                    bool(own.running or own.deferred) if own is not None else await self._busy(root)
+                )
                 # quiet only if nothing happened since this pass began (a step that ended
                 # during the pass notifies; its agent may have work the pass did not see)
                 if (
