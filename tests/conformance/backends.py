@@ -92,7 +92,10 @@ def postgres() -> Iterator[str]:
 @contextlib.contextmanager
 def seaweedfs() -> Iterator[str]:
     port = free_port()
-    with container(SEAWEEDFS, port, 8333, "server", "-s3", "-dir=/data"):
+    # one container: every component on loopback, so none advertises an address it cannot reach
+    with container(
+        SEAWEEDFS, port, 8333, "server", "-s3", "-dir=/data", "-ip=127.0.0.1", "-ip.bind=0.0.0.0"
+    ):
         endpoint = f"http://127.0.0.1:{port}"
         deadline = time.monotonic() + 90
         while True:
@@ -109,6 +112,7 @@ def seaweedfs() -> Iterator[str]:
 def make_bucket(endpoint: str, wait: float = 90) -> str:
     bucket = f"entelia-{uuid.uuid4().hex[:8]}"
     deadline = time.monotonic() + wait
+    last = ""
     while True:
         try:
             if httpx.put(f"{endpoint}/{bucket}", timeout=5).status_code in (200, 409):
@@ -116,10 +120,11 @@ def make_bucket(endpoint: str, wait: float = 90) -> str:
                 probe = httpx.put(f"{endpoint}/{bucket}/.ready", content=b"1", timeout=5)
                 if probe.status_code == 200:
                     return bucket
-        except httpx.HTTPError:
-            pass
+                last = f"object write: {probe.status_code} {probe.text[:300]}"
+        except httpx.HTTPError as exc:
+            last = repr(exc)
         if time.monotonic() > deadline:
-            raise TimeoutError("SeaweedFS made no bucket")
+            raise TimeoutError(f"SeaweedFS made no bucket ({last})")
         time.sleep(0.5)
 
 
