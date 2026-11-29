@@ -1,6 +1,6 @@
 # The entelia execution protocol
 
-Status: **draft 1** (phase 0 of the plan). This document is the contract between an entelia
+Status: **draft 2** (phase 0 of the plan). This document is the contract between an entelia
 engine and the processes that run agent code. It is written so that a second engine (Rust) and
 SDKs in other languages can be built and checked against it; the current Python engine is its
 reference implementation. Where this document and the code disagree, the disagreement is a bug
@@ -42,10 +42,12 @@ entelia has three primitives, and the protocol adds no others:
 
 Shells, browsers and sandboxes are not primitives: they are effect providers. A shell provider
 creates, keeps and ends its sandboxes; the engine sees only the effect calls and their outcomes.
+Identity and access (section 10) are not a fourth primitive: they are the engine's rules over the
+three.
 
 ## 2. What entelia guarantees
 
-These hold on every engine, every store and every SDK; the conformance suite (section 15) tests
+These hold on every engine, every store and every SDK; the conformance suite (section 16) tests
 each one.
 
 1. **One owner per step.** At any time at most one lease epoch may commit an agent's step; a
@@ -92,7 +94,7 @@ Every request that changes something carries identifiers that make a repeat of i
 | `lease_epoch` | engine | the agent | the ownership generation; increases on every new lease |
 | `session_id` | engine | the engine | one worker connection (hello to close or expiry) |
 | `worker_id` | worker | the engine | a stable name of a worker process across reconnects |
-| `operation_id` | the requester | the requester's session | makes a changing request idempotent (section 11) |
+| `operation_id` | the requester | the requester's session | makes a changing request idempotent (section 12) |
 | `effect_key` | engine (`effect_key(...)`) or agent (named key) | the agent | the identity of one effect call across attempts |
 
 `step` and `attempt` are different on purpose: one logical step can be executed by several
@@ -103,7 +105,8 @@ attempts after crashes, and the journal and diagnostics are kept per attempt.
 A worker opens a session before it receives work.
 
 ```
-hello   → {worker_id, language, sdk, sdk_version, protocol: ["1"], serves: [{type, version, digest}]}
+hello   → {worker_id, language, sdk, sdk_version, protocol: ["1"], serves: [{type, version, digest}],
+           workspaces: {mounted: [workspace_id or "*granted"], file_api: true | false}}
         ← {session_id, protocol: "1", heartbeat: seconds, refused: [{type, version, why}]}
 beat    → {session_id}                     ← {ok, leases: [{agent_id, lease_epoch}]}
 close   → {session_id}                     ← {ok}
@@ -113,8 +116,9 @@ close   → {session_id}                     ← {ok}
   refused and says which versions the engine speaks.
 - **Capability is not permission.** `serves` is what the worker says it can run (capability
   *C*). What it may run is granted by an operator to its token (permission *P*). Each served type
-  must match a registered agent type version and digest (compatibility *V*). The engine hands a
-  session only tasks of types in **C ∩ P ∩ V**; the rest are listed in `refused`.
+  must match a registered agent type version and digest (compatibility *V*), and the worker must
+  reach the task's workspaces (*W*). The engine hands a session only tasks in **C ∩ P ∩ V ∩ W**
+  (section 10.3); types outside C ∩ P ∩ V are listed in `refused`.
 - A session that misses its heartbeats past `heartbeat × 3` expires. Its leases are not revoked
   early: they expire by their own time, after which another session may take the steps. A
   reconnecting worker opens a new session; the old session's leases remain the old session's
@@ -135,7 +139,8 @@ A task is one leased step:
 
 ```
 {agent_id, root_id, type, version, state, step, attempt, lease_epoch, lease_expires,
- input, data, wake, workspace: {id, mode, areas}, bindings: {effect name: binding}}
+ input, data, wake, workspace: {id, mode, areas}, bindings: {effect name: binding},
+ credential, workspace_grants, allowed_effects}
 ```
 
 - `wake` says why the state runs: the first run, an answer, joined children's results, faults to
@@ -222,7 +227,9 @@ report  → {session_id, operation_id, call_id, outcome: completed | failed | un
 
 ## 9. Workspaces
 
-A workspace is the shared working environment of a tree. Agents, tool servers and sandboxes use
+A workspace is a persistent, selectively shareable working environment. By default a root run
+gets a new workspace that its whole tree shares; a workspace may also outlive its run and be
+shared with other runs by an explicit grant (section 10). Agents, tool servers and sandboxes use
 it directly, with their own language's file functions; data moves between them as files, and
 calls carry references, not contents.
 
@@ -260,6 +267,8 @@ agent the engine grants a scope; the provider mounts accordingly:
 |---|---|---|
 | `shared/` | `/workspace` | the agent's grant: read-write, or read-only for an attached run |
 | the agent's own `private/` | `/home/agent` | read-write |
+| the attempt's own staging (`staging/<step>/<attempt>/`) | through the SDK | write, for that attempt only |
+| published objects | through the SDK | read-only: no agent changes a published object |
 | other agents' private and staging, the runtime's own folders | never mounted | none |
 
 A party that cannot mount the workspace uses the engine's file API instead (the same paths and
@@ -296,9 +305,10 @@ mcp:
 ```
 
 A call to such a tool carries the calling agent's `workspace_id` (and, over HTTP, a header the
-provider reads); the provider maps it to its own mount. The check of section 13 verifies that a
+provider reads); the provider maps it to its own mount. The check of section 14 verifies that a
 tool declaring `required: true` can actually reach the workspaces of its callers (a probe file
-written by the engine and read back by the tool).
+written by the engine and read back by the tool). The probe shows reachability, not isolation:
+whether the tool can reach workspaces it should not is a matter of its mounts (section 10.4).
 
 ### 9.6 What survives what
 
@@ -312,7 +322,78 @@ written by the engine and read back by the tool).
 | the workspace storage fails | the storage's own recovery |
 | several tools change one file at once | file-system semantics and the application |
 
-## 10. Client operations
+## 10. Identity and access
+
+The engine decides who may do what; the execution environment and the providers enforce it. This
+is a minimal contract for one administrative trust domain, not an identity platform.
+
+### 10.1 Identities and credentials
+
+| Identity | Credential | May |
+|---|---|---|
+| application (or person) | an operator-issued token, scoped `read` or `control` and to root prefixes | spawn, read, signal, answer, resolve, within its scope |
+| worker | an operator-issued worker token, granted agent types and workspaces | open sessions, receive tasks in **C ∩ P ∩ V ∩ W**, renew its leases |
+| agent execution | an **execution credential** the engine issues with each task, bound to the agent, the attempt and the lease epoch; it expires with the lease | report effects, commit, use the file API, within the task's grants |
+| effect invocation | the invocation scope the engine passes with an authorized intent | the workspace areas that call needs, and nothing else |
+
+Nobody creates credentials per run by hand: the engine issues the execution credential and the
+invocation scope itself. Credentials are opaque tokens the engine issues and checks; an engine
+MAY use signed tokens, the protocol does not require them. A credential is never placed in
+records, events, artifacts or logs.
+
+### 10.2 Grants and scope
+
+A task carries the grants its credential allows:
+
+```json
+{"agent_id": "survey-7/site2", "root_id": "survey-7", "lease_epoch": 7,
+ "workspace_grants": [{"workspace_id": "survey-7", "areas": ["shared", "private"],
+                        "access": "read-write"}],
+ "allowed_effects": ["survey.measure", "files.read_file"]}
+```
+
+- **Knowing a workspace id grants nothing.** Without a grant, access is refused (default deny).
+- A root run is granted the workspace it creates. A child is granted at most what its parent
+  holds; a spawn that asks for more is refused. Nobody expands their own grants.
+- Sharing a workspace with another run is explicit: an operator or an application with `control`
+  grants it (read-only by default, read-write only when granted so), and the grant is recorded in
+  the event log of both runs.
+- An agent may call only the effects its agent type declares and its binding pins.
+- The agent cannot change its grants: the engine checks every request against the grants of the
+  credential it carries, not against what the request says.
+
+### 10.3 Eligible tasks
+
+A session receives a task only when all four hold: the worker serves the type (**C**apability),
+its token is granted the type (**P**ermission), the registered version and digest match
+(**V**ersion), and the worker can reach every workspace the task needs (**W**orkspace). Each worker
+declares the workspaces it has mounted (or that it uses the file API) at hello.
+
+### 10.4 Enforcement by environment
+
+A worker process is the unit of physical isolation: what it has mounted, its agents can reach,
+whatever an SDK checks. Agent code calling ordinary file functions cannot be stopped by an SDK.
+
+| Environment | Isolation |
+|---|---|
+| embedded, local worker | trusted code, one operating-system user: the SDK checks paths against the grants; this is not isolation and is documented as such |
+| Docker | the worker's container bind-mounts only the workspaces it is granted |
+| Kubernetes | the worker's pod mounts only the granted volume or sub-paths; no pod gets the parent volume or the right to mount arbitrary volumes |
+| shell sandbox | the provider mounts only the invocation scope's areas; it builds the mounts from the scope, never from the agent's request |
+| MCP server | a trusted server with limited mounts, or an entelia adapter that applies the invocation scope |
+| file API | the engine checks the execution credential and its grants on every request |
+
+Strong isolation between agents of different trust runs them in different workers, or inside a
+sandboxing effect provider.
+
+### 10.5 Out of scope for now
+
+Role- or attribute-based access control, OAuth / OIDC / SSO, mutual TLS between services, workload
+identity systems, external secret managers, a separate policy engine, hostile multi-tenant
+isolation, network policy. The initial model assumes trusted workers, trusted providers and one
+administrative domain; a malicious worker or host administrator is not defended against.
+
+## 11. Client operations
 
 Clients use the same API, each changing request with an `operation_id`:
 
@@ -324,7 +405,7 @@ Clients use the same API, each changing request with an `operation_id`:
 | `resolve {effect_key, completed \| failed \| replay, result?}` | an operator settles an indeterminate call |
 | reads | runs, trees, records, history, events (resumable by sequence), artifacts, files, questions |
 
-## 11. Failure contract
+## 12. Failure contract
 
 | Situation | Guarantee |
 |---|---|
@@ -337,12 +418,13 @@ Clients use the same API, each changing request with an `operation_id`:
 | the engine restarts | everything committed survives; sessions reconnect; leases expire and are taken again |
 | two engines share a store | fencing is checked in the commit's own transaction (one epoch wins) |
 | a stale worker writes files after losing its lease | its writes to the working tree stay (no transactions there); its staged artifacts are never published |
+| an execution credential is used after its lease ended | refused by the engine (effects, commits, the file API); native mounts are the worker's and are not revoked per task (section 10.4) |
 
 Every changing request carries an `operation_id`; the engine keeps each operation's result long
 enough for its repeats (at least until the agent's next commit, and at least the session's
 heartbeat window).
 
-## 12. The registry
+## 13. The registry
 
 | Record | Fields |
 |---|---|
@@ -363,7 +445,7 @@ A version that any run references is never deleted; retiring it keeps a tombston
 record of what ran stays readable. A changed digest under the same version is refused at
 registration.
 
-## 13. Manifest and check
+## 14. Manifest and check
 
 An application states what it needs; the engine checks it.
 
@@ -381,17 +463,20 @@ schema change, or digest change without a version), `unreachable` (an MCP server
 or its tool list changed), `unrunnable` (no live session serves the type in C ∩ P ∩ V), `lifecycle`
 (deprecated, draining or retired), `workspace` (a tool that requires the workspace cannot reach it).
 
-## 14. Embedded use
+## 15. Embedded use
 
 Embedded use runs the same protocol in one process: the Python engine and the Python SDK talk
 over an in-memory transport, so there is one execution path. With the Rust engine, embedded use
 starts a local engine process and connects to it (localhost or a Unix socket / named pipe); a
 native binding (PyO3) is a later option, never a requirement.
 
-## 15. Conformance and migration
+## 16. Conformance and migration
 
 **Conformance suite** (`tests/conformance/`): language-neutral cases (JSON in, JSON out) for each
-guarantee of section 2 and each row of section 11, run against an engine through the protocol.
+guarantee of section 2 and each row of section 12, run against an engine through the protocol.
+Access cases are part of it: a workspace without a grant is refused, an explicitly shared one is
+reachable with its mode, a child cannot widen its grants, a wrong or expired credential is
+refused, an effect gets only its invocation scope, a published object cannot be changed.
 An SDK suite checks that an SDK follows the exchange and decides nothing itself. A second engine
 is also checked by **differential runs**: the same scripted inputs on both engines must give the
 same records, events and journal.
@@ -410,7 +495,7 @@ engine applies decisions with conditional updates in one transaction.
 | both engines on one store | not supported; one engine kind per store at a time |
 | SDK | unchanged: the SDK speaks the protocol, not an engine |
 
-## 16. Open points (to settle in phase 1)
+## 17. Open points (to settle in phase 1)
 
 - The exact HTTP paths and the OpenAPI document (`docs/protocol.openapi.yaml`).
 - Batching several effect intents of one state in one request.
