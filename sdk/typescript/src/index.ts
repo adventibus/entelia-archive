@@ -409,7 +409,7 @@ export class Selection {
   readonly joined: JoinedFilter;
   readonly ids: string[] | null;
   constructor(label: string | null, kind: KindFilter | null = null, joined: JoinedFilter = "any", ids: string[] | null = null) {
-    if (label === null && ids === null) throw new Error("a selection names a label or ids");
+    if (label === null && (ids === null || ids.length === 0)) throw new Error("a selection names a label or at least one id");
     this.label = label;
     this.kind = kind;
     this.joined = joined;
@@ -616,7 +616,7 @@ export class Promises implements Iterable<PromiseView> {
   }
   selection(): Selection {
     const ids = this.narrowed ? this.ids : null;
-    if (this.label === null && ids === null) throw new Error("a selection names a label or ids: ctx.promises(label) or ctx.promises(null, ids)");
+    if (this.label === null && (ids === null || ids.length === 0)) throw new Error("a selection names a label or ids: ctx.promises(label) or ctx.promises(null, ids)");
     return new Selection(this.label, this.kind, this.joinedFilter, ids);
   }
   [Symbol.iterator](): Iterator<PromiseView> {
