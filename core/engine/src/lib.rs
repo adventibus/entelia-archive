@@ -1,36 +1,26 @@
-//! entelia's engine as a library: the control plane of protocol 2 (docs/protocol.md) over the
+//! entelia's engine as a library: the control plane of protocol 3 (docs/protocol.md) over the
 //! store and workspace ports only. It names no provider: a distribution (the `entelia-engine`
 //! crate) registers the providers it links, and the configuration chooses among them by name.
 //!
 //!   entelia-engine serve [--config FILE | --data-dir DIR] [--host H] [--port P] [--token T]
-//!   entelia-engine token add NAME (--scope S… | --worker) [--prefix P] [--config FILE | --data-dir DIR]
 //!   entelia-engine providers | probe [--port PORT] | --version
 
-pub mod core;
-pub mod http;
-mod identity;
-mod invoke;
-mod operate;
-mod registry;
-mod scheduler;
-mod schema;
+pub mod exec;
+pub mod service;
 mod versions;
-mod workspaces;
 
-pub use invoke::{sign, verify};
 
 use entelia_store::{Store, StoreFactory};
 use entelia_workspace::{Workspace, WorkspaceFactory};
 use std::collections::BTreeMap;
 
-use crate::core::{now, Config, Engine};
 use serde_json::Map;
 use serde_json::Value;
 use std::net::SocketAddr;
 use std::path::Path;
 
 fn usage() -> ! {
-    eprintln!("usage: entelia-engine serve [--config FILE | --data-dir DIR] [--host HOST] [--port PORT] [--token TOKEN]\n       entelia-engine token add NAME (--scope read|control|admin ... | --worker) [--prefix P] [--config FILE | --data-dir DIR]\n       entelia-engine providers | probe [--port PORT] | --version");
+    eprintln!("usage: entelia-engine serve [--config FILE | --data-dir DIR] [--host HOST] [--port PORT] [--token TOKEN]\n       entelia-engine providers | probe [--port PORT] | --version");
     std::process::exit(2)
 }
 
@@ -109,12 +99,6 @@ fn section(doc: &Value, name: &str, defaults: &Map<String, Value>) -> (String, M
     }
 }
 
-fn number(v: &Value, key: &str, default: f64) -> f64 {
-    v.get(key).and_then(Value::as_f64).unwrap_or(default)
-}
-
-/// `${NAME}` in a string is the environment variable (an unset one is an error) and
-/// `${NAME:-default}` names a default.
 fn expand(value: &mut Value) -> Result<(), String> {
     match value {
         Value::String(text) => {
@@ -146,7 +130,6 @@ fn expand(value: &mut Value) -> Result<(), String> {
 }
 
 struct Opened {
-    doc: Value,
     store: Store,
     files: Box<dyn Workspace>,
     store_kind: String,
@@ -201,24 +184,15 @@ fn open(args: &[String], providers: &Providers) -> Opened {
         eprintln!("cannot open the {workspace_kind} workspace: {e}");
         std::process::exit(1)
     });
-    Opened { doc, store, files, store_kind, workspace_kind }
+    Opened { store, files, store_kind, workspace_kind }
 }
 
-fn config_of(doc: &Value) -> Config {
-    let rt = &doc["runtime"];
-    Config {
-        lease_ttl: number(rt, "lease_ttl", 30.0),
-        beat: number(rt, "beat", 10.0),
-        scan_every: number(rt, "scan_every", 0.5),
-        heartbeat: std::env::var("ENTELIA_HEARTBEAT").ok().and_then(|v| v.parse().ok()).unwrap_or_else(|| number(rt, "heartbeat", 5.0)),
-        pickup: number(rt, "pickup", 30.0),
-        grace: number(rt, "invocation_grace", 30.0),
-    }
-}
-
-/// The command line of a distribution: `serve`, `token`, `providers`, `probe`, `--version`.
+/// The command line of a distribution: `serve`, `providers`, `probe`, `--version`.
 pub fn main_with(providers: Providers) {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        usage();
+    }
     match args.first().map(String::as_str) {
         Some("providers") => {
             println!("{}", providers.listing());
@@ -229,22 +203,6 @@ pub fn main_with(providers: Providers) {
             println!("entelia-engine {}", env!("CARGO_PKG_VERSION"));
             return;
         }
-        Some("token") if args.get(1).map(String::as_str) == Some("add") => {
-            let Some(name) = args.get(2).filter(|n| !n.starts_with("--")) else { usage() };
-            let scopes: Vec<String> = args.windows(2).filter(|w| w[0] == "--scope").map(|w| w[1].clone()).collect();
-            let opened = open(&args, &providers);
-            let engine = Engine::new(config_of(&opened.doc), opened.store, opened.files, &opened.store_kind, &opened.workspace_kind);
-            let body = serde_json::json!({"name": name, "scopes": scopes, "worker": args.iter().any(|a| a == "--worker"),
-                                          "prefix": flag(&args, "--prefix"), "secret": flag(&args, "--secret")});
-            match engine.add_token(&body) {
-                Ok(made) => println!("{}", made["token"].as_str().unwrap_or("")),
-                Err(e) => {
-                    eprintln!("{}", e.message);
-                    std::process::exit(1)
-                }
-            }
-            return;
-        }
         Some("serve") => {}
         _ => usage(),
     }
@@ -253,13 +211,10 @@ pub fn main_with(providers: Providers) {
     let token = flag(&args, "--token").or_else(|| std::env::var("ENTELIA_TOKEN").ok().filter(|t| !t.is_empty()));
     let opened = open(&args, &providers);
     let described = format!("store {}, workspace {}", opened.store.describe(), opened.files.describe());
-    let cfg = config_of(&opened.doc);
     let runtime = tokio::runtime::Runtime::new().expect("a tokio runtime");
     runtime.block_on(async move {
-        let engine = Engine::new(cfg, opened.store, opened.files, &opened.store_kind, &opened.workspace_kind);
-        tokio::spawn(engine.clone().executor());
-        tokio::spawn(engine.clone().expire_loop());
-        let app = http::App { engine, token, started: now() };
+        let svc = service::Service::new(opened.store, opened.files, token, &opened.store_kind, &opened.workspace_kind);
+        tokio::spawn(service::scheduler(svc.clone()));
         let addr: SocketAddr = format!("{host}:{port}").parse().unwrap_or_else(|_| usage());
         let listener = tokio::net::TcpListener::bind(addr).await.unwrap_or_else(|e| {
             eprintln!("cannot listen on {addr}: {e}");
@@ -269,7 +224,7 @@ pub fn main_with(providers: Providers) {
         println!("entelia-engine {} serving on http://{bound} ({described})", env!("CARGO_PKG_VERSION"));
         use std::io::Write as _;
         let _ = std::io::stdout().flush();
-        let router = http::router(app).into_make_service_with_connect_info::<SocketAddr>();
+        let router = service::api::router(svc).into_make_service_with_connect_info::<SocketAddr>();
         axum::serve(listener, router).with_graceful_shutdown(stopped()).await.expect("serve");
     });
 }

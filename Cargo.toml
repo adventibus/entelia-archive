@@ -10,11 +10,20 @@ members = ["core/kernel", "core/store", "core/workspace", "core/engine", "core/b
            "sdk/rust", "examples/survey/rust"]
 
 [workspace.package]
-version = "0.0.3"
+version = "0.0.5"
 edition = "2021"
 license = "UNLICENSED"
 publish = false
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+
+# The conformance tests (core/kernel/tests/exec_conformance.rs, core/engine/tests/exec_conformance.rs)
+# walk every state of the formal models, up to about 4 million: unoptimised they take ~6 times
+# longer. Optimise the kernel and the engine (and their tests) in dev and test builds too.
+[profile.dev.package.entelia-kernel]
+opt-level = 3
+
+[profile.dev.package.entelia-engine-core]
+opt-level = 3

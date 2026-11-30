@@ -290,11 +290,14 @@ impl Store {
         slot.ok_or_else(|| StoreError::Db("the backend did not run the operation".into()))
     }
 
-    fn write<T: Send>(&self, body: impl Fn(&mut dyn Tx) -> Result<T> + Send + Sync) -> Result<T> {
+    /// One write transaction. The body may run again (a retry on a serialisation conflict), so it
+    /// must depend only on `tx` and on values captured before the call.
+    pub fn write<T: Send>(&self, body: impl Fn(&mut dyn Tx) -> Result<T> + Send + Sync) -> Result<T> {
         self.run(true, body)
     }
 
-    fn read<T: Send>(&self, body: impl Fn(&mut dyn Tx) -> Result<T> + Send + Sync) -> Result<T> {
+    /// One read transaction.
+    pub fn read<T: Send>(&self, body: impl Fn(&mut dyn Tx) -> Result<T> + Send + Sync) -> Result<T> {
         self.run(false, body)
     }
 

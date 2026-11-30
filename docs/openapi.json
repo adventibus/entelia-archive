@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "entelia-engine",
-    "version": "0.0.3",
-    "description": "The engine's HTTP API: /api (management, docs/protocol.md section 13) and /v2 (workers, sections 6 to 10)."
+    "version": "0.0.5",
+    "description": "The engine's HTTP API: /api (management, docs/protocol.md section 7) and /v3 (workers, section 4)."
   },
   "components": {
     "securitySchemes": {
@@ -47,115 +47,6 @@
         }
       }
     },
-    "/api/agents/{name}": {
-      "get": {
-        "operationId": "agent",
-        "tags": [
-          "management"
-        ],
-        "parameters": [
-          {
-            "name": "name",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/artifacts": {
-      "get": {
-        "operationId": "artifacts",
-        "tags": [
-          "management"
-        ],
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/artifacts/{sha}": {
-      "get": {
-        "operationId": "artifact_content",
-        "tags": [
-          "management"
-        ],
-        "parameters": [
-          {
-            "name": "sha",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/auth/tokens": {
-      "get": {
-        "operationId": "tokens",
-        "tags": [
-          "management"
-        ],
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      },
-      "post": {
-        "operationId": "add_token",
-        "tags": [
-          "management"
-        ],
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/auth/tokens/{name}": {
-      "delete": {
-        "operationId": "revoke_token",
-        "tags": [
-          "management"
-        ],
-        "parameters": [
-          {
-            "name": "name",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
     "/api/capabilities": {
       "get": {
         "operationId": "capabilities",
@@ -170,9 +61,9 @@
         }
       }
     },
-    "/api/check": {
+    "/api/compile": {
       "post": {
-        "operationId": "check",
+        "operationId": "compile",
         "tags": [
           "management"
         ],
@@ -184,9 +75,23 @@
         }
       }
     },
-    "/api/definitions/{kind}/{name}/{version}/lifecycle": {
+    "/api/definitions": {
       "post": {
-        "operationId": "lifecycle",
+        "operationId": "publish",
+        "tags": [
+          "management"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/definitions/{kind}/{name}/{version}": {
+      "get": {
+        "operationId": "definition",
         "tags": [
           "management"
         ],
@@ -237,22 +142,13 @@
         }
       }
     },
-    "/api/effects/{name}": {
+    "/api/events": {
       "get": {
-        "operationId": "effect",
+        "operationId": "events",
         "tags": [
           "management"
         ],
-        "parameters": [
-          {
-            "name": "name",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
+        "parameters": [],
         "responses": {
           "200": {
             "description": "OK"
@@ -276,7 +172,7 @@
     },
     "/api/invocations": {
       "get": {
-        "operationId": "all_invocations",
+        "operationId": "invocations",
         "tags": [
           "management"
         ],
@@ -288,122 +184,13 @@
         }
       }
     },
-    "/api/invocations/{id}/resolve": {
-      "post": {
-        "operationId": "resolve_invocation",
-        "tags": [
-          "management"
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/invocations/{id}/result": {
+    "/api/objects": {
       "get": {
-        "operationId": "invocation_result",
-        "tags": [
-          "management"
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/maintenance": {
-      "get": {
-        "operationId": "maintenance",
+        "operationId": "object",
         "tags": [
           "management"
         ],
         "parameters": [],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      },
-      "post": {
-        "operationId": "set_maintenance",
-        "tags": [
-          "management"
-        ],
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/metrics": {
-      "get": {
-        "operationId": "metrics",
-        "tags": [
-          "management"
-        ],
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/questions": {
-      "get": {
-        "operationId": "questions",
-        "tags": [
-          "management"
-        ],
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/questions/{rest}": {
-      "post": {
-        "operationId": "answer",
-        "tags": [
-          "management"
-        ],
-        "parameters": [
-          {
-            "name": "rest",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "description": "OK"
@@ -425,7 +212,7 @@
         }
       },
       "post": {
-        "operationId": "start_run",
+        "operationId": "start",
         "tags": [
           "management"
         ],
@@ -437,7 +224,7 @@
         }
       }
     },
-    "/api/runs/{id}": {
+    "/api/runs/{run}": {
       "get": {
         "operationId": "run",
         "tags": [
@@ -445,7 +232,7 @@
         ],
         "parameters": [
           {
-            "name": "id",
+            "name": "run",
             "in": "path",
             "required": true,
             "schema": {
@@ -460,23 +247,15 @@
         }
       }
     },
-    "/api/runs/{id}/agents/{agent}": {
-      "get": {
-        "operationId": "agent_detail",
+    "/api/runs/{run}/answer": {
+      "post": {
+        "operationId": "answer",
         "tags": [
           "management"
         ],
         "parameters": [
           {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "agent",
+            "name": "run",
             "in": "path",
             "required": true,
             "schema": {
@@ -491,15 +270,15 @@
         }
       }
     },
-    "/api/runs/{id}/events": {
-      "get": {
-        "operationId": "run_events",
+    "/api/runs/{run}/decide": {
+      "post": {
+        "operationId": "decide",
         "tags": [
           "management"
         ],
         "parameters": [
           {
-            "name": "id",
+            "name": "run",
             "in": "path",
             "required": true,
             "schema": {
@@ -514,15 +293,15 @@
         }
       }
     },
-    "/api/runs/{id}/history": {
+    "/api/runs/{run}/promises": {
       "get": {
-        "operationId": "run_history",
+        "operationId": "promises",
         "tags": [
           "management"
         ],
         "parameters": [
           {
-            "name": "id",
+            "name": "run",
             "in": "path",
             "required": true,
             "schema": {
@@ -537,30 +316,7 @@
         }
       }
     },
-    "/api/runs/{id}/invocations": {
-      "get": {
-        "operationId": "run_invocations",
-        "tags": [
-          "management"
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/runs/{id}/signals": {
+    "/api/runs/{run}/signals": {
       "post": {
         "operationId": "signal",
         "tags": [
@@ -568,7 +324,30 @@
         ],
         "parameters": [
           {
-            "name": "id",
+            "name": "run",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/runs/{run}/steps": {
+      "get": {
+        "operationId": "steps",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "run",
             "in": "path",
             "required": true,
             "schema": {
@@ -655,6 +434,20 @@
         }
       }
     },
+    "/api/tasks": {
+      "get": {
+        "operationId": "tasks",
+        "tags": [
+          "management"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
     "/api/workers": {
       "get": {
         "operationId": "workers",
@@ -669,139 +462,13 @@
         }
       }
     },
-    "/api/workers/{id}": {
-      "delete": {
-        "operationId": "disconnect",
-        "tags": [
-          "management"
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/workspaces": {
-      "get": {
-        "operationId": "workspaces",
-        "tags": [
-          "management"
-        ],
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      },
+    "/v3/runs/{run}/complete": {
       "post": {
-        "operationId": "create_workspace",
+        "operationId": "complete",
         "tags": [
-          "management"
-        ],
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/workspaces/{id}/file": {
-      "get": {
-        "operationId": "workspace_file",
-        "tags": [
-          "management"
+          "worker"
         ],
         "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/workspaces/{id}/files": {
-      "get": {
-        "operationId": "workspace_files",
-        "tags": [
-          "management"
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/workspaces/{id}/grants": {
-      "post": {
-        "operationId": "grant",
-        "tags": [
-          "management"
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/workspaces/{id}/grants/{run}": {
-      "delete": {
-        "operationId": "revoke_grant",
-        "tags": [
-          "management"
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
           {
             "name": "run",
             "in": "path",
@@ -818,36 +485,15 @@
         }
       }
     },
-    "/v2/attempts/{rest}": {
-      "get": {
-        "operationId": "attempt_route_get",
-        "tags": [
-          "worker"
-        ],
-        "parameters": [
-          {
-            "name": "rest",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      },
+    "/v3/runs/{run}/progress": {
       "post": {
-        "operationId": "attempt_route_post",
+        "operationId": "progress",
         "tags": [
           "worker"
         ],
         "parameters": [
           {
-            "name": "rest",
+            "name": "run",
             "in": "path",
             "required": true,
             "schema": {
@@ -862,46 +508,15 @@
         }
       }
     },
-    "/v2/invocations/{id}": {
-      "get": {
-        "operationId": "invocation_status",
-        "tags": [
-          "worker"
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/v2/invocations/{id}/{action}": {
+    "/v3/runs/{run}/reconciled": {
       "post": {
-        "operationId": "invocation_action",
+        "operationId": "reconciled",
         "tags": [
           "worker"
         ],
         "parameters": [
           {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "action",
+            "name": "run",
             "in": "path",
             "required": true,
             "schema": {
@@ -916,7 +531,30 @@
         }
       }
     },
-    "/v2/sessions": {
+    "/v3/runs/{run}/report": {
+      "post": {
+        "operationId": "report",
+        "tags": [
+          "worker"
+        ],
+        "parameters": [
+          {
+            "name": "run",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v3/sessions": {
       "post": {
         "operationId": "hello",
         "tags": [
@@ -930,9 +568,9 @@
         }
       }
     },
-    "/v2/sessions/{s}": {
+    "/v3/sessions/{s}": {
       "delete": {
-        "operationId": "close",
+        "operationId": "bye",
         "tags": [
           "worker"
         ],
@@ -953,7 +591,7 @@
         }
       }
     },
-    "/v2/sessions/{s}/beat": {
+    "/v3/sessions/{s}/beat": {
       "post": {
         "operationId": "beat",
         "tags": [
@@ -976,30 +614,7 @@
         }
       }
     },
-    "/v2/sessions/{s}/definitions": {
-      "post": {
-        "operationId": "definitions",
-        "tags": [
-          "worker"
-        ],
-        "parameters": [
-          {
-            "name": "s",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/v2/sessions/{s}/poll": {
+    "/v3/sessions/{s}/poll": {
       "post": {
         "operationId": "poll",
         "tags": [

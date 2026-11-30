@@ -1,4 +1,4 @@
-"""docs/openapi.json from the engine's routes (core/engine/src/http.rs): every served path and
+"""docs/openapi.json from the engine's routes (core/engine/src/service/api.rs): every served path and
 method, so the reference cannot drift from the router. `python scripts/openapi.py` rewrites it;
 tests/test_openapi.py checks it is current."""
 
@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-ROUTES = ROOT / "core" / "engine" / "src" / "http.rs"
+ROUTES = ROOT / "core" / "engine" / "src" / "service" / "api.rs"
 TARGET = ROOT / "docs" / "openapi.json"
 METHODS = ("get", "post", "delete", "put", "patch")
 
@@ -22,13 +22,13 @@ def spec() -> dict:
     for path, handlers in re.findall(r'\.route\("([^"]+)",\s*(.+?)\)\s*$', text, re.M):
         openapi_path = re.sub(r"\{\*?([a-z_]+)\}", r"{\1}", path)
         operations = paths.setdefault(openapi_path, {})
-        for method, handler in re.findall(r"\b(get|post|delete|put|patch|any)\((\w+)\)", handlers):
+        for method, handler in re.findall(r"\b(get|post|delete|put|patch|any)\(([a-z_]+)\)", handlers):
             for m in METHODS if method == "any" else (method,):
                 if method == "any" and m not in ("get", "post"):
                     continue
                 tag = (
                     "worker"
-                    if path.startswith("/v2")
+                    if path.startswith("/v3")
                     else "engine"
                     if not path.startswith("/api")
                     else "management"
@@ -47,7 +47,7 @@ def spec() -> dict:
         "info": {
             "title": "entelia-engine",
             "version": version,
-            "description": "The engine's HTTP API: /api (management, docs/protocol.md section 13) and /v2 (workers, sections 6 to 10).",
+            "description": "The engine's HTTP API: /api (management, docs/protocol.md section 7) and /v3 (workers, section 4).",
         },
         "components": {"securitySchemes": {"bearer": {"type": "http", "scheme": "bearer"}}},
         "security": [{"bearer": []}],

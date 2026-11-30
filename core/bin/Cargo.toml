@@ -29,3 +29,8 @@ store-sqlite = ["dep:entelia-store-sqlite"]
 store-postgres = ["dep:entelia-store-postgres"]
 workspace-fs = ["dep:entelia-workspace-fs"]
 workspace-s3 = ["dep:entelia-workspace-s3"]
+
+[dev-dependencies]
+entelia-kernel = { path = "../kernel" }
+sha2 = "0.10"
+hex = "0.4"

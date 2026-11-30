@@ -4,6 +4,8 @@
 //! A record serializes to one stable JSON form, field for field and in a fixed order: that form
 //! is the store format every backend reads and writes.
 
+pub mod exec;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;

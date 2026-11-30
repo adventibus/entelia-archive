@@ -17,4 +17,4 @@ def test_the_api_reference_is_current():
     )
     paths = module.spec()["paths"]
     assert "/api/runs" in paths and "post" in paths["/api/runs"]
-    assert "/v2/invocations/{id}/{action}" in paths
+    assert "/v3/runs/{run}/complete" in paths and "/v3/sessions/{s}/poll" in paths

@@ -274,19 +274,22 @@ dependencies = [
 
 [[package]]
 name = "entelia-engine"
-version = "0.0.3"
+version = "0.0.5"
 dependencies = [
  "entelia-engine-core",
+ "entelia-kernel",
  "entelia-store-postgres",
  "entelia-store-sqlite",
  "entelia-workspace-fs",
  "entelia-workspace-s3",
+ "hex",
  "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]
 name = "entelia-engine-core"
-version = "0.0.3"
+version = "0.0.5"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -308,7 +311,7 @@ dependencies = [
 
 [[package]]
 name = "entelia-kernel"
-version = "0.0.3"
+version = "0.0.5"
 dependencies = [
  "serde",
  "serde_json",
@@ -316,9 +319,8 @@ dependencies = [
 
 [[package]]
 name = "entelia-sdk"
-version = "0.0.3"
+version = "0.0.5"
 dependencies = [
- "base64 0.22.1",
  "hex",
  "hmac 0.12.1",
  "reqwest",
@@ -330,7 +332,7 @@ dependencies = [
 
 [[package]]
 name = "entelia-store"
-version = "0.0.3"
+version = "0.0.5"
 dependencies = [
  "entelia-kernel",
  "hex",
@@ -340,7 +342,7 @@ dependencies = [
 
 [[package]]
 name = "entelia-store-postgres"
-version = "0.0.3"
+version = "0.0.5"
 dependencies = [
  "entelia-kernel",
  "entelia-store",
@@ -351,7 +353,7 @@ dependencies = [
 
 [[package]]
 name = "entelia-store-sqlite"
-version = "0.0.3"
+version = "0.0.5"
 dependencies = [
  "entelia-kernel",
  "entelia-store",
@@ -361,14 +363,14 @@ dependencies = [
 
 [[package]]
 name = "entelia-workspace"
-version = "0.0.3"
+version = "0.0.5"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "entelia-workspace-fs"
-version = "0.0.3"
+version = "0.0.5"
 dependencies = [
  "entelia-workspace",
  "serde_json",
@@ -377,7 +379,7 @@ dependencies = [
 
 [[package]]
 name = "entelia-workspace-s3"
-version = "0.0.3"
+version = "0.0.5"
 dependencies = [
  "entelia-workspace",
  "hex",
@@ -1444,7 +1446,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "survey-inspect"
-version = "0.0.3"
+version = "0.0.5"
 dependencies = [
  "entelia-sdk",
  "serde_json",
