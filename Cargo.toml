@@ -4,7 +4,7 @@
 # under sdk/.
 [workspace]
 resolver = "2"
-members = ["core/kernel", "core/store", "core/workspace", "core/engine", "core/entelia-engine",
+members = ["core/kernel", "core/store", "core/workspace", "core/engine", "core/bin",
            "core/extensions/store-sqlite", "core/extensions/store-postgres",
            "core/extensions/workspace-fs", "core/extensions/workspace-s3",
            "sdk/rust", "examples/survey/rust"]

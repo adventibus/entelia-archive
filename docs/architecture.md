@@ -83,7 +83,7 @@ shows process controls only then. The desktop app supervises its own process gro
 | `core/store`, `store-sqlite`, `store-postgres` | the store trait and its providers |
 | `core/workspace`, `workspace-fs`, `workspace-s3` | the workspace trait, grants, and its providers |
 | `core/engine` | the engine: registry, scheduler, invocations, workspaces, identity, HTTP |
-| `core/entelia-engine` | the binary: links providers by feature (`standalone`, `server`) |
+| `core/bin` | the binary: links providers by feature (`standalone`, `server`) |
 | `sdk/python/` | the Python SDK (`entelia` on PyPI): CLI, Runtime Manager and extensions |
 | `sdk/typescript`, `sdk/rust` | the TypeScript and Rust SDKs |
 | `deploy/` | images, Compose and the Helm chart |

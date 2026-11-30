@@ -631,7 +631,7 @@ The code is laid out in layers (see [architecture.md](architecture.md)):
 core/
   kernel/          the pure transition rules
   engine/          scheduler, HTTP API, effect journal, tokens, recovery
-  entelia-engine/  the binary (standalone and server builds)
+  bin/             the entelia-engine binary: the engine and the extensions it links (standalone, server)
   store/           the store contract
   workspace/       the workspace contract
   extensions/      the default extensions: store-sqlite, store-postgres, workspace-fs, workspace-s3
