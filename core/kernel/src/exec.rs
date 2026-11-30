@@ -326,7 +326,9 @@ pub enum JoinedFilter {
 /// A selection: a label filtered by kind and joined, optionally narrowed to ids.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Selection {
-    pub label: String,
+    /// The label to select from; none selects by `ids` alone, across the agent's labels.
+    #[serde(default)]
+    pub label: Option<String>,
     #[serde(default)]
     pub kind: Option<Kind>,
     #[serde(default)]
@@ -401,7 +403,13 @@ pub struct Cond {
 
 /// The members of a selection now.
 pub fn select(v: &impl KView, a: &str, s: &Selection) -> BTreeSet<Pid> {
-    v.label(a, &s.label)
+    let candidates: BTreeSet<Pid> = match (&s.label, &s.ids) {
+        (Some(l), _) => v.label(a, l),
+        // by ids alone: those the agent owns and that are still in their label
+        (None, Some(ids)) => ids.iter().filter(|p| visible(v, a, p)).cloned().collect(),
+        (None, None) => BTreeSet::new(),
+    };
+    candidates
         .into_iter()
         .filter(|p| s.ids.as_ref().is_none_or(|ids| ids.contains(p)))
         .filter(|p| {
@@ -414,6 +422,30 @@ pub fn select(v: &impl KView, a: &str, s: &Selection) -> BTreeSet<Pid> {
                 }
         })
         .collect()
+}
+
+/// A promise the agent can select: its own, and still a member of its label.
+fn visible(v: &impl KView, a: &str, p: &Pid) -> bool {
+    v.promise(p).is_some_and(|r| r.owner == a && v.label(a, &r.label).contains(p))
+}
+
+/// A selection a transition may use: it names a label or ids, and every id it names is one of
+/// the agent's own promises in that label (or in its label, without one). An unknown, foreign or
+/// dropped id is refused rather than ignored, so that it cannot empty a selection unseen.
+pub fn check_selection(v: &impl KView, a: &str, s: &Selection) -> Result<(), Refused> {
+    if s.label.is_none() && s.ids.as_ref().is_none_or(|ids| ids.is_empty()) {
+        return Err(Refused("a selection names a label or at least one id".into()));
+    }
+    for p in s.ids.iter().flatten() {
+        let ok = match &s.label {
+            Some(l) => v.promise(p).is_some_and(|r| r.owner == a) && v.label(a, l).contains(p),
+            None => visible(v, a, p),
+        };
+        if !ok {
+            return Err(Refused(format!("the selection names {p}, which is not a promise of {a} in it")));
+        }
+    }
+    Ok(())
 }
 
 fn set_at(r: &Promise, m: u64) -> bool {

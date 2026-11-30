@@ -398,3 +398,58 @@ fn a_worker_reconnecting_after_a_restart_keeps_its_leases_and_beats_renew_them()
     // and it reports normally
     assert_eq!(run_effect(&svc, &inv, Some(json!("charged")))["recorded"], true);
 }
+
+#[test]
+fn a_selection_by_ids_is_checked_never_emptied() {
+    let d = dir("ids");
+    let svc = service(&d);
+    publish_basics(&svc);
+    let w = session(&svc, &["t:sum@1.0.0"], &["math:add@1.0.0"]);
+    let join_ids = |label: Value, ids: Value| json!({"kind": "join", "cond": {"comb": "and", "rules": [{"op": "all", "sel": {"label": label, "ids": ids}}]}});
+    for (run, label, ids, want) in [
+        ("i1", json!(null), json!(["i1/0.1", "i1/0.2"]), "committed"), // ids alone
+        ("i2", json!("jobs"), json!(["i2/0.1", "i2/9.9"]), "invalid"), // an id that does not exist
+        ("i3", json!(null), json!(["i1/0.1"]), "invalid"),             // another run's promise
+        ("i4", json!(null), json!([]), "invalid"),                     // no label and no id: names nothing
+        ("i5", json!("jobs"), json!([]), "committed"),                 // a label narrowed to nothing: All of nothing
+    ] {
+        svc.start(&json!({"agent": "t:sum", "run": run, "input": {}})).unwrap();
+        let mine = |kind: &str| take(&svc, &w, &[kind]).into_iter().filter(|t| t["run"] == run).collect::<Vec<Value>>();
+        let t = &mine("step")[0];
+        let items = json!([{"kind": "effect", "import": "add", "args": {"a": 1}}, {"kind": "effect", "import": "add", "args": {"a": 2}}]);
+        assert_eq!(complete(&svc, t, go("gather", json!({"kind": "emit", "label": "jobs", "items": items}), json!({})))["receipt"], "committed");
+        let entered = &mine("step")[0]; // gather runs on entry: nothing resolved yet
+        assert_eq!(complete(&svc, entered, json!({"kind": "pending"}))["receipt"], "pending");
+        for inv in mine("invoke") {
+            run_effect(&svc, &inv, Some(json!(1)));
+        }
+        let t = &mine("step")[0];
+        let got = complete(&svc, t, go("done", join_ids(label, ids), json!({})));
+        assert_eq!(got["receipt"], want, "{run}: {got}");
+    }
+}
+
+#[test]
+fn the_workspace_chain_never_widens() {
+    let d = dir("wschain");
+    let svc = service(&d);
+    svc.publish(&json!({"kind": "effect", "name": "fs:write", "version": "1.0.0", "policy": "idempotent", "workspace": "write"})).unwrap();
+    let agent = |name: &str, ws: &str, imports: Value| {
+        json!({"kind": "agent", "name": name, "version": "1.0.0", "workspace": ws, "imports": imports, "start": "s",
+               "states": {"s": {"to": ["finish"]}}})
+    };
+    let bad = svc.publish(&json!({"kind": "effect", "name": "fs:odd", "version": "1.0.0", "policy": "read_only", "workspace": "Write"}));
+    assert!(bad.is_err(), "an unknown workspace access is refused at publish");
+    let writes = json!({"w": {"effect": "fs:write", "range": "^1"}});
+    svc.publish(&agent("t:reader", "read", writes.clone())).unwrap(); // imports more than it allows
+    svc.publish(&agent("t:writer", "write", writes)).unwrap();
+    svc.publish(&agent("t:narrow", "read", json!({"c": {"agent": "t:writer", "range": "^1"}}))).unwrap(); // a child wider than its parent
+    svc.publish(&agent("t:wide", "write", json!({"c": {"agent": "t:writer", "range": "^1"}}))).unwrap();
+    for (a, ok) in [("t:reader", false), ("t:narrow", false), ("t:writer", true), ("t:wide", true)] {
+        let got = svc.start(&json!({"agent": a, "run": format!("w-{}", &a[2..]), "input": {}}));
+        assert_eq!(got.is_ok(), ok, "{a}");
+        if let Err(f) = got {
+            assert_eq!((f.status, &*f.code), (409, "workspace"), "{a}: {}", f.message);
+        }
+    }
+}

@@ -138,6 +138,7 @@ pub fn compile_agent(d: &Value) -> (Option<Def>, Vec<String>) {
             }
         }
     }
+    workspace_ok(d, &mut problems);
     let states_v = d["states"].as_object().cloned().unwrap_or_default();
     if states_v.is_empty() {
         problems.push("states: an agent has at least one state".into());
@@ -232,6 +233,15 @@ pub fn analyse(def: &Def) -> Value {
 }
 
 /// Check an effect definition; its run-time info.
+/// `workspace` is absent (none) or one of none, read, write.
+fn workspace_ok(d: &Value, problems: &mut Vec<String>) {
+    match &d["workspace"] {
+        Value::Null => {}
+        Value::String(w) if ["none", "read", "write"].contains(&w.as_str()) => {}
+        other => problems.push(format!("workspace {other} is not none, read or write")),
+    }
+}
+
 pub fn compile_effect(d: &Value) -> Result<EffectInfo, Vec<String>> {
     let mut problems = vec![];
     if !names_ok(d["name"].as_str().unwrap_or("")) {
@@ -250,6 +260,7 @@ pub fn compile_effect(d: &Value) -> Result<EffectInfo, Vec<String>> {
             Policy::NonRepeatable
         }
     };
+    workspace_ok(d, &mut problems);
     if !problems.is_empty() {
         return Err(problems);
     }

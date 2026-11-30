@@ -277,6 +277,15 @@ pub struct Service {
 
 pub type Svc = Arc<Service>;
 
+/// Workspace access, ordered: none < read < write.
+fn access(a: &str) -> u8 {
+    match a {
+        "write" => 2,
+        "read" => 1,
+        _ => 0,
+    }
+}
+
 /// A run or workspace id: one path segment, 1 to 128 of A-Z a-z 0-9 . _ -, not only dots.
 fn id_ok(id: &str) -> bool {
     !id.is_empty() && id.len() <= 128 && id.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) && !id.chars().all(|c| c == '.')
@@ -416,6 +425,8 @@ impl Service {
             let (n, ver) = id.split_once('@').unwrap_or((&id, ""));
             let row = self.definition("agent", n, ver)?;
             let mut def: Def = serde_json::from_value(row["compiled"].clone()).map_err(|e| fail(500, "store", e.to_string()))?;
+            // the workspace chain: run (write) -> agent -> child agent -> effect, never widening
+            let allows = row["definition"]["workspace"].as_str().unwrap_or("none").to_string();
             let specs = row["definition"]["imports"].clone();
             for (alias, imp) in def.imports.iter_mut() {
                 let range = specs[alias]["range"].as_str().unwrap_or("*");
@@ -424,6 +435,12 @@ impl Service {
                         let tv = defs::pick(&self.versions_of("agent", target)?, range)
                             .ok_or_else(|| fail(409, "unlinked", format!("{id} imports {alias}: no agent {target} matches {range}")))?;
                         let tid = defs::id_of(target, &tv);
+                        let (cn, cv) = tid.split_once('@').unwrap_or((&tid, ""));
+                        let child = self.definition("agent", cn, cv)?;
+                        let wants = child["definition"]["workspace"].as_str().unwrap_or("none");
+                        if access(wants) > access(&allows) {
+                            return Err(fail(409, "workspace", format!("{tid} needs workspace {wants}; {id}, which spawns it, allows {allows}")));
+                        }
                         *target = tid.clone();
                         todo.push(tid);
                     }
@@ -437,7 +454,11 @@ impl Service {
                                 return Err(fail(409, "unlinked", format!("{effect} links to {prev} and {ev} in one run")));
                             }
                         }
-                        needs.insert(effect.clone(), erow["definition"]["workspace"].as_str().unwrap_or("none").to_string());
+                        let need = erow["definition"]["workspace"].as_str().unwrap_or("none").to_string();
+                        if access(&need) > access(&allows) {
+                            return Err(fail(409, "workspace", format!("{effect}@{ev} needs workspace {need}; {id}, which imports it, allows {allows}")));
+                        }
+                        needs.insert(effect.clone(), need);
                         cfg.link.insert(effect.clone(), ev);
                         cfg.effects.insert(effect.clone(), info);
                     }
@@ -832,6 +853,13 @@ impl Service {
             })
             .collect();
         let messages: Vec<Value> = snap.msgs.iter().map(|(m, b)| json!({"id": m, "body": b})).collect();
+        // what activated this run: the resolutions since the last run the agent handled (by event
+        // number); a run with none was activated by entering its state, a message or CONT
+        let handled = d.state.handled.get(a).copied().unwrap_or(0);
+        let mut resolved: Vec<(u64, &Pid, &entelia_kernel::exec::Obs)> =
+            snap.obs.iter().filter(|(_, o)| o.st.settled() && o.rs > handled && o.rs <= snap.seq).map(|(p, o)| (o.rs, p, &o.st)).collect();
+        resolved.sort();
+        let events: Vec<Value> = resolved.iter().map(|(rs, p, st)| json!({"kind": "resolved", "promise": p, "status": st, "seq": rs})).collect();
         let def = &d.defs[&x.def];
         let imports: BTreeMap<&String, Value> = def
             .imports
@@ -857,7 +885,7 @@ impl Service {
         json!({"kind": "step", "run": d.id, "agent": a, "ep": task.ep, "step": task.step, "credential": credential,
                "definition": {"name": def_name, "version": def_version}, "state": task.state,
                "input": d.input_of(a), "data": x.ctx,
-               "snapshot": {"seq": snap.seq, "promises": promises, "labels": labels, "messages": messages},
+               "snapshot": {"seq": snap.seq, "handled": handled, "events": events, "promises": promises, "labels": labels, "messages": messages},
                "imports": imports, "workspace": d.workspace, "declaration": def.states.get(&task.state), "lease": self.step_ttl})
     }
 

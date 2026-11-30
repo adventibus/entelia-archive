@@ -342,6 +342,15 @@ pub fn valid(defs: &impl Defs, st: &impl State, a: &str, t: &Transition, snap: &
         need(holds, "the join's condition does not hold on the run's snapshot")?;
     }
     need(t.consume.iter().all(|m| snap.msgs.contains_key(m)), "consumes a message the run did not see")?;
+    // every selection names promises the agent owns and can see; a wrong id is refused, never ignored
+    let sels: Vec<&k::Selection> = match &t.action {
+        k::Action::Join { cond } => cond.rules.iter().map(|r| &r.sel).collect(),
+        k::Action::Cancel { sel } | k::Action::Signal { sel, .. } | k::Action::Drop { sel } => vec![sel],
+        _ => vec![],
+    };
+    for s in sels {
+        k::check_selection(st, a, s)?;
+    }
     Ok(())
 }
 

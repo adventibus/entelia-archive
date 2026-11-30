@@ -53,16 +53,16 @@ impl Env for Instance {
 }
 
 pub fn sel(l: &str) -> Selection {
-    Selection { label: l.into(), kind: None, joined: JoinedFilter::Any, ids: None }
+    Selection { label: Some(l.into()), kind: None, joined: JoinedFilter::Any, ids: None }
 }
 pub fn sel_e(l: &str) -> Selection {
-    Selection { label: l.into(), kind: Some(Kind::Effect), joined: JoinedFilter::Any, ids: None }
+    Selection { label: Some(l.into()), kind: Some(Kind::Effect), joined: JoinedFilter::Any, ids: None }
 }
 pub fn sel_u(l: &str) -> Selection {
-    Selection { label: l.into(), kind: None, joined: JoinedFilter::Unjoined, ids: None }
+    Selection { label: Some(l.into()), kind: None, joined: JoinedFilter::Unjoined, ids: None }
 }
 pub fn sel_eu(l: &str) -> Selection {
-    Selection { label: l.into(), kind: Some(Kind::Effect), joined: JoinedFilter::Unjoined, ids: None }
+    Selection { label: Some(l.into()), kind: Some(Kind::Effect), joined: JoinedFilter::Unjoined, ids: None }
 }
 pub fn only(op: RuleOp, s: Selection) -> Cond {
     Cond { comb: Comb::And, rules: vec![Rule { op, sel: s }] }
@@ -156,7 +156,7 @@ pub fn instance(name: &str, join_op: RuleOp) -> Instance {
                 ("late", vec![S::Join("f", only(RuleOp::All, sel_eu("x"))), S::Finish,
                     S::Join("f", Cond { comb: Comb::Or, rules: vec![
                         Rule { op: RuleOp::First, sel: sel_eu("x") },
-                        Rule { op: RuleOp::All, sel: Selection { label: "x".into(), kind: Some(Kind::Timer), joined: JoinedFilter::Any, ids: None } }] })]),
+                        Rule { op: RuleOp::All, sel: Selection { label: Some("x".into()), kind: Some(Kind::Timer), joined: JoinedFilter::Any, ids: None } }] })]),
                 ("f", vec![S::Finish])])],
                 vec![], vec![("J", "p")], vec![]),
         "L" => (vec![("LP", vec![
@@ -170,7 +170,7 @@ pub fn instance(name: &str, join_op: RuleOp) -> Instance {
                 ("o", vec![S::Emit("w", "x", vec![e("e1"), I::Timer])]),
                 ("w", vec![S::Join("w2", only(RuleOp::Any, sel_u("x"))), S::Go("w2"), S::Finish]),
                 ("w2", vec![S::Go("w"), S::Join("w", only(RuleOp::All, sel("x"))),
-                    S::Drop("w", Selection { label: "x".into(), kind: None, joined: JoinedFilter::Joined, ids: None }), S::Finish])])],
+                    S::Drop("w", Selection { label: Some("x".into()), kind: None, joined: JoinedFilter::Joined, ids: None }), S::Finish])])],
                 vec![], vec![("P", "o")], vec![]),
         "D" => (vec![("DP", vec![
                 ("p0", vec![S::Spawn("p1", "kid", 1, 1)]),
