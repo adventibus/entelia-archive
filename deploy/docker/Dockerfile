@@ -7,8 +7,7 @@
 #     worker --path /opt/entelia/examples --agents quickstart --effects quickstart
 FROM python:3.12-slim
 WORKDIR /opt/entelia
-COPY pyproject.toml README.md ./
-COPY entelia ./entelia
+COPY sdk/python ./
 RUN pip install --no-cache-dir ".[all]" && rm -rf /root/.cache
 COPY examples/quickstart.py ./examples/quickstart.py
 RUN useradd --uid 10001 --create-home entelia && mkdir -p /app && chown entelia /app

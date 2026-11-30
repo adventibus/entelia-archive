@@ -8,7 +8,7 @@ files), serves the given agents and effects from this process, and talks to the 
         row = await rt.wait(run)
 
 `RuntimeManager` runs a whole standalone deployment from a file: the engine and worker processes,
-restarted when they exit, with an HTTP API the console uses to list, start, stop and restart them
+restarted when they exit, with an HTTP API the app uses to list, start, stop and restart them
 (`GET /runtime/processes`, `POST /runtime/processes/{name}/{start|stop|restart}`,
 `GET /runtime/processes/{name}/logs`).
 
@@ -115,7 +115,7 @@ class Process:
         self.name = name
         self.kind = kind
         self.command = command
-        #: the command as the configuration gave it (what the console shows), before the local
+        #: the command as the configuration gave it (what the app shows), before the local
         #: interpreter and binary paths were filled in
         self.shown = shown or command
         self.env = env

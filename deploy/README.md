@@ -1,15 +1,15 @@
 # Deploying entelia
 
-Every deployment is the same shape: **one engine** (with its console) on a store and a
+Every deployment is the same shape: **one engine** on a store and a
 workspace provider, and **workers** anywhere that can reach it.
 
 | | What | Test |
 |---|---|---|
-| one process | `entelia.Runtime(folder, agents=..., effects=...)`: a standalone engine and a worker | `tests/sdk`, `examples/tests` |
-| one machine | `entelia runtime --config runtime.yaml`: the Runtime Manager supervises the engine and workers; the console shows them | `tests/sdk`, `tests/console` |
-| [docker](docker) | `entelia-engine` (engine and console, server build) and `entelia` (Python workers with the standard extensions) | built for the others |
-| [compose](compose) | engine, PostgreSQL, SeaweedFS and a Python worker | `deploy/tests/test_compose.py` |
-| [helm](helm/entelia) | one engine, workers from values, bundled or external PostgreSQL and S3 | `deploy/tests/test_helm.py` (rendering, and an install on kind) |
+| one process | `entelia.Runtime(folder, agents=..., effects=...)`: a standalone engine and a worker | `sdk/python/tests`, `examples/tests` |
+| one machine | `entelia runtime --config runtime.yaml`: the Runtime Manager supervises the engine and workers (the entelia desktop app does the same with a window) | `sdk/python/tests` |
+| [docker](docker) | `entelia-engine` (the engine, server build) and `entelia` (Python workers with the standard extensions) | built for the others |
+| [compose](compose) | engine, PostgreSQL, SeaweedFS, a Python worker, and the entelia app (profile `app`) | `deploy/tests/test_compose.py` |
+| [helm](helm/entelia) | one engine, workers from values, bundled or external PostgreSQL and S3, the entelia app (`app.enabled`) | `deploy/tests/test_helm.py` (rendering, and an install on kind) |
 
 ## The engine
 
@@ -49,7 +49,8 @@ ENTELIA_TOKEN=$(openssl rand -hex 16) ENTELIA_ENGINE_IMAGE=entelia-engine:local 
 
 ```bash
 helm install e deploy/helm/entelia --set token.value=$(openssl rand -hex 16)
-kubectl port-forward svc/e-entelia-engine 8080:8080      # the console at http://127.0.0.1:8080/
+kubectl port-forward svc/e-entelia-engine 8080:8080      # the API at http://127.0.0.1:8080/api
+helm upgrade e deploy/helm/entelia --reuse-values --set app.enabled=true   # the UI as a pod (entelia-app)
 ```
 
 Workers are a list in values. Each entry is any image (any language), with its arguments,

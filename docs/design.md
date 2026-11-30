@@ -628,17 +628,21 @@ it. A web deployment is a small HTTP gateway (control calls, events out) and exe
 The code is laid out in layers (see [architecture.md](architecture.md)):
 
 ```
-entelia/
-  kernel/      process.py transitions.py store.py executor.py effects.py files.py
-  sdk/         agent.py (Agent, @state, Spawn, Wait, Done) context.py effect.py contracts.py
-  providers/   stores/ (memory, sqlite), workspaces.py, python_effects.py
-  runtime/     runtime.py registry.py effects.py context.py workspace.py config.py plugins.py
-  server/ client/ cli/ testing/
+crates/
+  kernel/          the pure transition rules
+  engine/          scheduler, HTTP API, effect journal, tokens, recovery
+  entelia-engine/  the binary (standalone and server builds)
+  store/ store-sqlite/ store-postgres/        the store contract and its backends
+  workspace/ workspace-fs/ workspace-s3/      the workspace contract and its backends
+sdk/
+  python/          the Python SDK, CLI, Runtime and extensions (`entelia` on PyPI)
+  typescript/      the TypeScript SDK (`@entelia/sdk`)
+  rust/            the Rust SDK
 ```
 
-`kernel/transitions.py` and `kernel/process.py` hold the pure rules; `kernel/executor.py` runs
-steps; `kernel/store.py` defines the contract. The model loop (`AgenticAgent`) is the
-`entelia.agents.llm` extension.
+The kernel holds the pure rules; the engine runs steps and owns all state; the SDKs only declare
+agents and effects and run them as workers. The model loop is the `entelia.agents.llm` extension
+of the Python SDK.
 
 ## 11. Workspace layout (logical)
 

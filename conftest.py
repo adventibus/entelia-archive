@@ -1,12 +1,12 @@
-"""Tests run the engine this repository builds (`cargo build -p entelia-engine`) unless
-ENTELIA_ENGINE_BIN names another."""
+"""Every test (engine conformance, SDK, examples) runs the engine this repository builds
+(`cargo build -p entelia-engine`) unless ENTELIA_ENGINE_BIN names another."""
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parent
 
 if not os.environ.get("ENTELIA_ENGINE_BIN"):
     built = [

@@ -1,11 +1,12 @@
 # Architecture
 
-entelia is one engine, workers in any language, and a console. The engine holds every piece of
+entelia is one engine, workers in any language, and an app (the UI). The engine holds every piece of
 durable state and makes every decision. Workers carry out what it decides: they run one agent
-state at a time and serve effects. The console is a client of the engine's management API.
+state at a time and serve effects. The app (entelia-app, a separate repository: a desktop app or a server pod)
+is a client of the engine's management API.
 
 ```
-            console (static page, /api only)          clients (SDK Client, CLI)
+            entelia-app (desktop or pod, /api only)    clients (SDK Client, CLI)
                           \                                  /
                            +---------- /api (management) ---+
                                             |
@@ -70,8 +71,9 @@ state at a time and serve effects. The console is a client of the engine's manag
 
 `entelia runtime` supervises the engine and worker processes on one machine, restarting them when
 they exit. It attaches to the engine (`POST /api/runtime`), and the engine then offers
-`process_management` among its capabilities and forwards `/api/runtime/processes`. The console
-shows the Processes page only then. On Kubernetes, the cluster is the process manager instead.
+`process_management` among its capabilities and forwards `/api/runtime/processes`. The app
+shows process controls only then. The desktop app supervises its own process group and answers
+`/api/runtime/processes` itself. On Kubernetes, the cluster is the process manager instead.
 
 ## Code
 
@@ -82,7 +84,6 @@ shows the Processes page only then. On Kubernetes, the cluster is the process ma
 | `crates/workspace`, `workspace-fs`, `workspace-s3` | the workspace trait, grants, and its providers |
 | `crates/engine` | the engine: registry, scheduler, invocations, workspaces, identity, HTTP |
 | `crates/entelia-engine` | the binary: links providers by feature (`standalone`, `server`) |
-| `console/` | the console (embedded in the binary) |
-| `entelia/` | the Python SDK, CLI, Runtime Manager and extensions |
+| `sdk/python/` | the Python SDK (`entelia` on PyPI): CLI, Runtime Manager and extensions |
 | `sdk/typescript`, `sdk/rust` | the TypeScript and Rust SDKs |
 | `deploy/` | images, Compose and the Helm chart |

@@ -7,6 +7,7 @@ import os
 import sys
 from pathlib import Path
 
+import demo
 import pytest
 
 from entelia import Agent, Done, EffectError, state
@@ -15,8 +16,6 @@ from entelia.effects import llm, sandbox, workspace
 from entelia.effects.llm import FakeModel
 from entelia.effects.mcp import McpEffects
 from entelia.testing import engine_available, runtime
-
-from ..sdk import demo
 
 pytestmark = pytest.mark.skipif(not engine_available(), reason="build the engine first")
 HERE = Path(__file__).parent

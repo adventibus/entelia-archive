@@ -6,10 +6,10 @@ What entelia promises, and what it does not. Each row names the test that holds 
 
 | What | Guarantee | Held by |
 |---|---|---|
-| a step | commits at most once; a step that did not commit runs again | `tests/conformance` (restart), `tests/sdk` (a killed worker) |
+| a step | commits at most once; a step that did not commit runs again | `tests/conformance` (restart), `sdk/python/tests` (a killed worker) |
 | fencing | only the attempt holding the current lease and credential commits; a stale attempt's calls are refused | `tests/conformance`, kernel tests |
 | spawns, signals, answers | carried out once, with the commit that made them | `tests/conformance` (spawn, join, answer, signals) |
-| artifacts | content-addressed, create-only objects named by a commit | `tests/sdk` (publish and read) |
+| artifacts | content-addressed, create-only objects named by a commit | `sdk/python/tests` (publish and read) |
 | a run across languages | one durable tree whatever language each worker is in | `tests/cross/test_survey.py` |
 
 A worker that dies loses its session at heartbeat expiry. Its attempts are released, and their

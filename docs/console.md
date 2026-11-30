@@ -1,18 +1,15 @@
-# Console
+# The app
 
-The engine serves the console at `/`: a static page that only calls the management API (`/api`).
-It shows what the engine's capabilities allow:
+The engine serves no UI. The UI is **entelia-app** ([github.com/kimGreg/entelia-app](https://github.com/kimGreg/entelia-app)),
+one app in two packagings:
 
-| Page | What |
-|---|---|
-| Overview | metrics, capabilities, maintenance (pause new work) |
-| Runs | start a run; a run's tree with signals (stop, continue, terminate, message), invocations, artifacts, history, workspace files |
-| Questions | open questions, answered by schema |
-| Invocations | unknown invocations to settle (it ran, it did not, send again) |
-| Registry | agents and effects by version, with live workers and requirements; lifecycle (activate, deprecate, disable) |
-| Workers | live sessions, what they serve, their data plane; disconnect |
-| Workspaces | files of each workspace |
-| Processes | with a Runtime Manager attached: engine and worker processes, start, stop, restart, logs |
-| Settings | the API token (kept in the browser); tokens (admin) |
+- **Desktop**: an application for your machine. It starts the engine and your workers as one
+  process group, restarts them when they exit, shows their logs, and stops them all when it quits.
+  It reads the same `runtime.yaml` as `entelia runtime`.
+- **Server**: a container image (`ghcr.io/kimgreg/entelia-app`) that serves the UI and proxies
+  `/api` to the engine. The Helm chart runs it with `app.enabled=true`; Compose with
+  `--profile app`.
 
-`tests/console/test_console.py` drives it in a browser against a standalone deployment.
+The app only calls the management API (`/api`, see [openapi.json](openapi.json)) and follows
+`/api/capabilities`: process management appears only where something manages processes (the
+desktop app, or an attached Runtime Manager). `GET /` on the engine answers where the API is.

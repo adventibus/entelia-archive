@@ -1,6 +1,17 @@
-The entelia engine runs at {{ include "entelia.engineUrl" . }} (console at /, API at /api).
+The entelia engine runs at {{ include "entelia.engineUrl" . }} (API at /api).
+{{- if .Values.app.enabled }}
+
+The entelia app (the UI):
+
+  kubectl port-forward svc/{{ include "entelia.fullname" . }}-app 8790:{{ .Values.app.service.port }}
+  open http://127.0.0.1:8790/   and paste the token (Secret {{ include "entelia.tokenSecret" . }}) in Settings
+{{- else }}
 
   kubectl port-forward svc/{{ include "entelia.fullname" . }}-engine 8080:{{ .Values.engine.service.port }}
-  open http://127.0.0.1:8080/   and paste the token (Secret {{ include "entelia.tokenSecret" . }}) in Settings
+  curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/runs   (token: Secret {{ include "entelia.tokenSecret" . }})
+
+For a UI, set app.enabled=true, or point the entelia desktop app at the engine
+(https://github.com/kimGreg/entelia-app).
+{{- end }}
 
 Workers: {{ range .Values.workers }}{{ .name }} ({{ .replicas | default 1 }}) {{ end }}

@@ -1,6 +1,6 @@
 [package]
 name = "entelia-store"
-description = "entelia's state store rules over a backend's table operations (format 3, shared with the Python engine)"
+description = "entelia's state store rules over a backend's table operations (store format 3)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

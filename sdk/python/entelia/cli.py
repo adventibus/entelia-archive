@@ -77,7 +77,7 @@ def main(argv: list[str] | None = None) -> int:
         "--ipc", nargs="?", const=True, default=None, help="serve effects on a Unix socket"
     )
     w.add_argument("--path", action="append", default=[], help="add to sys.path first")
-    w.add_argument("--worker-id", default=None, help="how the engine and console name this worker")
+    w.add_argument("--worker-id", default=None, help="how the engine and the app name this worker")
     w.add_argument("--mcp", default=None, help="a YAML file of MCP servers whose tools to serve")
 
     r = sub.add_parser("runtime", help="run a standalone deployment (engine and workers)")

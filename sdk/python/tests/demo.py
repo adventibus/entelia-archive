@@ -1,5 +1,5 @@
 """Agents and effects the SDK tests run, in this process or in worker processes
-(`entelia worker --agents tests.sdk.demo --effects tests.sdk.demo`)."""
+(`entelia worker --agents demo --effects demo`)."""
 
 from __future__ import annotations
 

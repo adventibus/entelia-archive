@@ -39,25 +39,3 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 include = ["entelia*"]
-
-[tool.pytest.ini_options]
-testpaths = ["tests", "examples", "deploy/tests"]
-addopts = "--import-mode=importlib"
-asyncio_mode = "auto"
-asyncio_default_fixture_loop_scope = "function"
-timeout = 180  # a test that hangs fails (a lease never released, an unbounded retry)
-
-[tool.ruff]
-line-length = 100
-target-version = "py311"
-
-[tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
-ignore = ["RUF001", "RUF002", "RUF003", "RUF012"]  # RUF012: agents declare class attributes
-
-[tool.ruff.lint.per-file-ignores]
-"entelia/**" = ["E501"]
-"tests/**" = ["E501"]
-"examples/**" = ["E501"]
-"deploy/**" = ["E501"]
-"scripts/**" = ["E501"]

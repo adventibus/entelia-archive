@@ -21,9 +21,9 @@
   "paths": {
     "/": {
       "get": {
-        "operationId": "console_index",
+        "operationId": "root",
         "tags": [
-          "console"
+          "engine"
         ],
         "parameters": [],
         "responses": {
@@ -804,29 +804,6 @@
           },
           {
             "name": "run",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/console/{file}": {
-      "get": {
-        "operationId": "console_file",
-        "tags": [
-          "console"
-        ],
-        "parameters": [
-          {
-            "name": "file",
             "in": "path",
             "required": true,
             "schema": {

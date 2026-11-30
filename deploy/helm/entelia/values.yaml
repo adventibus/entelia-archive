@@ -1,5 +1,5 @@
 # The engine: one process (it keeps worker sessions in memory); PostgreSQL holds the state, so a
-# restarted engine resumes every run. It serves the console at / and the API at /api.
+# restarted engine resumes every run. It serves the API at /api (and the protocol at /v2).
 engine:
   image:
     repository: ghcr.io/kimgreg/entelia-engine
@@ -69,3 +69,14 @@ workers:
 podLabels: {}
 nodeSelector: {}
 tolerations: []
+
+# The entelia app: the UI as its own pod, serving the bundle and proxying /api to the engine Service.
+# Off by default; the desktop app (or any client) can use the engine's API directly instead.
+app:
+  enabled: false
+  image:
+    repository: ghcr.io/kimgreg/entelia-app
+    tag: "0.0.1"
+    pullPolicy: IfNotPresent
+  service: {type: ClusterIP, port: 8790}
+  resources: {}

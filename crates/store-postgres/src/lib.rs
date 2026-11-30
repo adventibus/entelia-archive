@@ -15,7 +15,7 @@ use std::sync::Mutex;
 /// How many times a write runs again after a serialization conflict.
 const RETRIES: u32 = 40;
 
-/// The same tables as the Python `PostgresStore` (entelia/providers/store/postgres).
+/// The PostgreSQL tables of the store.
 const POSTGRES_SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS agents  (id TEXT PRIMARY KEY, work BOOLEAN NOT NULL, body TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS agents_work ON agents(work) WHERE work;

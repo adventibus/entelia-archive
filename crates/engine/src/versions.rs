@@ -1,5 +1,5 @@
-//! Versions and version ranges: the same rules as `entelia/runtime/versions.py`; both run
-//! `tests/protocol/cases/versions.json`.
+//! Versions and version ranges: the rules every SDK follows; the shared cases are
+//! `tests/conformance/cases/versions.json`.
 
 use std::cmp::Ordering;
 

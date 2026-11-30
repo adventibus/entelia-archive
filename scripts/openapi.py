@@ -29,7 +29,7 @@ def spec() -> dict:
                 tag = (
                     "worker"
                     if path.startswith("/v2")
-                    else "console"
+                    else "engine"
                     if not path.startswith("/api")
                     else "management"
                 )

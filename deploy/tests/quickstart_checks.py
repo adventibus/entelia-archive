@@ -40,6 +40,6 @@ def run_the_quickstart(client, run: str) -> dict:
     row = client.wait(run, 120, stop_on=("fault",))
     assert row["status"] == "succeeded" and row["result"] == {"total": 100}, row
     assert {i["status"] for i in client.invocations(run)} == {"completed"}
-    page = client.http.get("/")
-    assert page.status_code == 200 and "entelia console" in page.text
+    root = client.http.get("/")
+    assert root.status_code == 200 and root.json()["api"] == "/api"
     return row

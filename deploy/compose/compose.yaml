@@ -1,11 +1,13 @@
-# The server deployment on one machine: the engine (with its console), PostgreSQL, S3
-# (SeaweedFS), and a Python worker serving the quickstart's agents and effects.
+# The server deployment on one machine: the engine, PostgreSQL, S3 (SeaweedFS), a Python worker
+# serving the quickstart's agents and effects, and (profile `app`) the entelia app, the UI.
 #
-#   ENTELIA_TOKEN=$(openssl rand -hex 16) docker compose -f deploy/compose/compose.yaml up -d --wait
-#   open http://127.0.0.1:8080/  (the console; paste the token in Settings)
+#   ENTELIA_TOKEN=$(openssl rand -hex 16) docker compose -f deploy/compose/compose.yaml --profile app up -d --wait
+#   open http://127.0.0.1:8790/  (the entelia app; paste the token in Settings)
+#   curl -H "Authorization: Bearer $ENTELIA_TOKEN" http://127.0.0.1:8080/api/runs   (the API)
 #
-# Images: ENTELIA_ENGINE_IMAGE (default ghcr.io/kimgreg/entelia-engine:latest) and
-# ENTELIA_IMAGE (default ghcr.io/kimgreg/entelia:latest), or build them (deploy/docker).
+# Images: ENTELIA_ENGINE_IMAGE (default ghcr.io/kimgreg/entelia-engine:latest),
+# ENTELIA_IMAGE (default ghcr.io/kimgreg/entelia:latest), or build them (deploy/docker); and
+# ENTELIA_APP_IMAGE (default ghcr.io/kimgreg/entelia-app:0.0.1, from the entelia-app repository).
 x-s3-credentials: &s3
   AWS_ACCESS_KEY_ID: entelia
   AWS_SECRET_ACCESS_KEY: entelia
@@ -66,6 +68,15 @@ services:
       <<: *s3
       ENTELIA_URL: http://engine:8080
       ENTELIA_TOKEN: ${ENTELIA_TOKEN:?set ENTELIA_TOKEN}
+    depends_on: {engine: {condition: service_healthy}}
+    restart: unless-stopped
+
+  app:
+    profiles: [app]
+    image: ${ENTELIA_APP_IMAGE:-ghcr.io/kimgreg/entelia-app:0.0.1}
+    environment:
+      ENTELIA_URL: http://engine:8080
+    ports: ["${ENTELIA_APP_PORT:-8790}:8790"]
     depends_on: {engine: {condition: service_healthy}}
     restart: unless-stopped
 

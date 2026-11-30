@@ -226,14 +226,14 @@ methods it supports: `path` (a filesystem root on the worker's host), `mount`, `
  "endpoint": "http://seaweedfs:8333", "bucket": "entelia", "prefix": "workspaces/ws-run-7/files/"}
 ```
 
-Agents never receive grants; they hold `{id, access}` only. The console browses files through a
+Agents never receive grants; they hold `{id, access}` only. The app browses files through a
 read-only management route.
 
 ## 11. Identity
 
 | Who | Credential | Scope |
 |---|---|---|
-| Operator, console, application | named token | `read`, `control`, `admin`; optional run prefix |
+| Operator, the app, an application | named token | `read`, `control`, `admin`; optional run prefix |
 | Worker | worker token | register (all or listed names), take tasks |
 | Agent attempt | per-attempt credential | that attempt's routes until it ends |
 | Effect invocation | signed token | one invocation |
@@ -280,7 +280,7 @@ sandboxes with only the granted mount). The effect-only rule is a contract, not 
 
 `process_management` is true while a Runtime Manager is attached (it attaches again every 10 s;
 an attachment lapses after 30 s). `runtime` then carries its URL, and the engine forwards
-`/api/runtime/processes…` to it, so the console talks to one origin under the engine's tokens.
+`/api/runtime/processes…` to it, so the app talks to one origin under the engine's tokens.
 
 ## 14. Conformance
 

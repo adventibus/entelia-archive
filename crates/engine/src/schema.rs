@@ -1,6 +1,6 @@
 //! The subset of JSON Schema entelia relies on for agent inputs and tool arguments: `type`,
 //! `required`, `properties`, `items`, `enum`, `additionalProperties: false`. Other keywords
-//! are accepted and not enforced (the Python engine enforces full JSON Schema).
+//! are accepted and not enforced.
 
 use serde_json::Value;
 

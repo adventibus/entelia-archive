@@ -1,9 +1,9 @@
 """The Helm chart (deploy/helm/entelia).
 
 What must hold: the chart lints and refuses to render without a token; it renders one engine
-(Recreate, the console and API on one Service), workers that reach it with the token and
-advertise their pod's address, and bundled or external storage; installed on a kind cluster, the
-quickstart runs to the end and the console is served.
+(Recreate, the API on one Service), workers that reach it with the token and advertise their
+pod's address, bundled or external storage, and the app pod only when enabled; installed on a kind
+cluster, the quickstart runs to the end and `/` points to the API.
 The install needs Docker, kind, kubectl, helm and the images `entelia-engine:local`,
 `entelia:local`, `postgres:16-alpine`, `chrislusf/seaweedfs:4.55`; it is skipped without. On a
 host with few inotify instances, kube-proxy runs without its config-file watcher. The cluster is made for the test, with its own kubeconfig, and deleted after.
@@ -87,6 +87,26 @@ def test_the_chart_renders_an_engine_and_workers():
     assert env["ENTELIA_TOKEN"]["valueFrom"]["secretKeyRef"]["name"] == "t-entelia-token"
     assert env["POD_IP"]["valueFrom"]["fieldRef"]["fieldPath"] == "status.podIP"
     assert "http://$(POD_IP):9000" in worker["spec"]["template"]["spec"]["containers"][0]["args"]
+
+
+def test_the_chart_renders_the_app_when_enabled():
+    names = {(d["kind"], d["metadata"]["name"]) for d in render("--set", "token.value=x")}
+    assert not any(name.endswith("-app") for _, name in names)
+    docs = render("--set", "token.value=x", "--set", "app.enabled=true")
+    app = next(
+        d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "t-entelia-app"
+    )
+    service = next(
+        d for d in docs if d["kind"] == "Service" and d["metadata"]["name"] == "t-entelia-app"
+    )
+    container = app["spec"]["template"]["spec"]["containers"][0]
+    env = {e["name"]: e["value"] for e in container["env"]}
+    assert container["image"] == "ghcr.io/kimgreg/entelia-app:0.0.1"
+    assert env == {"ENTELIA_URL": "http://t-entelia-engine:8080", "HOST": "0.0.0.0", "PORT": "8790"}
+    assert container["readinessProbe"]["httpGet"]["path"] == "/healthz"
+    assert container["securityContext"]["readOnlyRootFilesystem"] is True
+    assert app["spec"]["template"]["spec"]["securityContext"]["runAsNonRoot"] is True
+    assert service["spec"]["ports"][0]["port"] == 8790
 
 
 def test_external_storage_renders_without_bundled_pods():

@@ -11,6 +11,7 @@ import sys
 import time
 from pathlib import Path
 
+import demo
 import httpx
 import pytest
 
@@ -18,10 +19,8 @@ from entelia import Client, Worker
 from entelia.engine import EngineProcess
 from entelia.testing import engine_available, runtime
 
-from . import demo
-
 pytestmark = pytest.mark.skipif(not engine_available(), reason="build the engine first")
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parent  # where `demo` is importable
 EVERYTHING = dict(
     agents=[demo.Add, demo.Total, demo.Writer, demo.Careful, demo.Keys],
     effects=[demo.add, demo.note, demo.fail, demo.key],
@@ -101,10 +100,8 @@ def test_a_killed_worker_s_step_reruns_and_reuses_the_recorded_effect(tmp_path):
     counts.mkdir()
     env = {"DEMO_COUNTS": str(counts)}
     with EngineProcess(tmp_path / "data", env={"ENTELIA_HEARTBEAT": "0.3"}) as engine:
-        effects = _worker(engine.url, "--effects", "tests.sdk.demo:count", env=env)
-        hanging = _worker(
-            engine.url, "--agents", "tests.sdk.demo:Counter", env={**env, "DEMO_HANG": "1"}
-        )
+        effects = _worker(engine.url, "--effects", "demo:count", env=env)
+        hanging = _worker(engine.url, "--agents", "demo:Counter", env={**env, "DEMO_HANG": "1"})
         try:
             client = Client(engine.url)
             deadline = time.monotonic() + 30
@@ -119,7 +116,7 @@ def test_a_killed_worker_s_step_reruns_and_reuses_the_recorded_effect(tmp_path):
                 time.sleep(0.1)
             hanging.kill()
             hanging.wait()
-            healthy = _worker(engine.url, "--agents", "tests.sdk.demo:Counter", env=env)
+            healthy = _worker(engine.url, "--agents", "demo:Counter", env=env)
             try:
                 row = client.wait(run, 60)
                 assert row["status"] == "succeeded" and row["result"] == 1
@@ -138,7 +135,7 @@ def test_the_runtime_manager_runs_and_restarts_processes(tmp_path):
         "engine": {"data_dir": "data", "port": port, "binary": os.environ["ENTELIA_ENGINE_BIN"]},
         "api": {"port": api},
         "workers": [{"name": "all", "command": [sys.executable, "-m", "entelia", "--url", f"http://127.0.0.1:{port}",
-                     "worker", "--path", str(ROOT), "--agents", "tests.sdk.demo:Add", "--effects", "tests.sdk.demo:add"]}],
+                     "worker", "--path", str(ROOT), "--agents", "demo:Add", "--effects", "demo:add"]}],
     }))  # fmt: skip
     manager = subprocess.Popen([sys.executable, "-m", "entelia", "runtime", "--config", "runtime.yaml"],
                                cwd=tmp_path, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)  # fmt: skip
@@ -185,9 +182,7 @@ def test_the_runtime_manager_runs_and_restarts_processes(tmp_path):
 
 def test_the_cli_starts_and_waits(tmp_path):
     with EngineProcess(tmp_path / "data") as engine:
-        worker = _worker(
-            engine.url, "--agents", "tests.sdk.demo:Add", "--effects", "tests.sdk.demo:add", env={}
-        )
+        worker = _worker(engine.url, "--agents", "demo:Add", "--effects", "demo:add", env={})
         try:
             client = Client(engine.url)
             deadline = time.monotonic() + 30

@@ -114,7 +114,7 @@ fn number(v: &Value, key: &str, default: f64) -> f64 {
 }
 
 /// `${NAME}` in a string is the environment variable (an unset one is an error) and
-/// `${NAME:-default}` names a default: the Python engine's configuration rule.
+/// `${NAME:-default}` names a default.
 fn expand(value: &mut Value) -> Result<(), String> {
     match value {
         Value::String(text) => {

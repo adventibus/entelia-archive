@@ -1,5 +1,6 @@
-//! The engine's HTTP surface: the worker protocol (`/v2`), the management API (`/api`) and the
-//! console's files (`/`). A guard turns the bearer token into a principal; with no token
+//! The engine's HTTP surface: the worker protocol (`/v2`) and the management API (`/api`). The UI
+//! is a separate application (entelia-app: a desktop app, or a server pod in front of the engine);
+//! `/` only points to the API. A guard turns the bearer token into a principal; with no token
 //! configured only loopback callers are served, as the operator.
 
 use crate::core::*;
@@ -78,8 +79,7 @@ fn owns(p: &Principal, run: &str) -> Result<(), Refused> {
 
 pub fn router(app: App) -> Router {
     Router::new()
-        .route("/", get(console_index))
-        .route("/console/{file}", get(console_file))
+        .route("/", get(root))
         .route("/api/health", get(health))
         .route("/api/capabilities", get(capabilities))
         .route("/api/metrics", get(metrics))
@@ -130,7 +130,7 @@ pub fn router(app: App) -> Router {
 
 async fn guard(State(app): State<App>, ConnectInfo(peer): ConnectInfo<SocketAddr>, mut request: Request, next: Next) -> Response {
     let path = request.uri().path().to_string();
-    if path == "/" || path.starts_with("/console/") || path == "/api/health" {
+    if path == "/" || path == "/api/health" {
         return next.run(request).await;
     }
     let given = request.headers().get("authorization").and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).map(String::from);
@@ -150,17 +150,16 @@ async fn guard(State(app): State<App>, ConnectInfo(peer): ConnectInfo<SocketAddr
     }
 }
 
-// ---- console -------------------------------------------------------------------------------
-async fn console_index() -> Response {
-    ([("content-type", "text/html; charset=utf-8")], include_str!("../../../console/index.html")).into_response()
-}
-
-async fn console_file(Path(file): Path<String>) -> Response {
-    match file.as_str() {
-        "app.js" => ([("content-type", "text/javascript; charset=utf-8")], include_str!("../../../console/app.js")).into_response(),
-        "style.css" => ([("content-type", "text/css; charset=utf-8")], include_str!("../../../console/style.css")).into_response(),
-        _ => fail(refused(404, "no such file")),
-    }
+// ---- root ----------------------------------------------------------------------------------
+/// What answers at `/`: where the API is, and where the UI lives.
+async fn root() -> Response {
+    ok(json!({
+        "engine": "entelia-engine",
+        "version": env!("CARGO_PKG_VERSION"),
+        "api": "/api",
+        "health": "/api/health",
+        "app": "https://github.com/kimGreg/entelia-app",
+    }))
 }
 
 // ---- management ----------------------------------------------------------------------------
@@ -442,7 +441,7 @@ async fn artifact_content(State(app): State<App>, Extension(p): Extension<Princi
     }
 }
 
-/// The attached Runtime Manager's process API, through the engine: the console talks to one
+/// The attached Runtime Manager's process API, through the engine: the app talks to one
 /// origin, and the engine's tokens guard it (reading needs `read`, actions need `admin`).
 async fn processes(State(app): State<App>, Extension(p): Extension<Principal>) -> Response {
     proxy(app, p, Method::GET, String::new(), Bytes::new()).await

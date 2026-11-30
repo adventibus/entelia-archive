@@ -1,5 +1,5 @@
-# The engine (server build: SQLite or PostgreSQL, a local folder or S3) with its console. It runs
-# no agent code: workers in any language connect to it.
+# The engine (server build: SQLite or PostgreSQL, a local folder or S3). It runs no agent code:
+# workers in any language connect to it. The UI is the entelia-app image (ghcr.io/kimgreg/entelia-app).
 #
 #   docker build -f deploy/docker/Dockerfile.engine -t entelia-engine:local .
 #   docker run -p 8080:8080 -e ENTELIA_TOKEN=... entelia-engine:local                  # standalone
@@ -9,7 +9,6 @@ FROM rust:1.93.1-slim-bookworm AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates ./crates
-COPY console ./console
 COPY sdk/rust ./sdk/rust
 COPY examples/survey/rust ./examples/survey/rust
 RUN cargo build --release --locked -p entelia-engine --features server

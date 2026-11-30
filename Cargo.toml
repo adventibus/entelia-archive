@@ -1,6 +1,5 @@
-# entelia's Rust engine (docs/protocol.md): the kernel's pure rules and the engine that serves
-# the execution protocol. The Python engine is the reference implementation it is checked
-# against (tests/protocol).
+# entelia's engine (docs/protocol.md): the kernel's pure rules and the engine that serves the
+# execution protocol, checked by the conformance suite (tests/conformance). The SDKs are under sdk/.
 [workspace]
 resolver = "2"
 members = ["crates/kernel", "crates/store", "crates/store-sqlite", "crates/store-postgres", "crates/workspace", "crates/workspace-fs", "crates/workspace-s3", "crates/engine", "crates/entelia-engine", "sdk/rust", "examples/survey/rust"]

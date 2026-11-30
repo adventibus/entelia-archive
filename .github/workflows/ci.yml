@@ -1,5 +1,5 @@
 # Tests on every push to main and every pull request: the engine conformance suite, the Python
-# SDK and extensions, the console in a browser, the cross-language survey, the Rust crates, the
+# SDK and extensions, the cross-language survey, the Rust crates, the
 # TypeScript SDK, and the Helm chart's rendering. Tests that need images (PostgreSQL, S3, the
 # entelia images) or a cluster skip where those are missing.
 name: ci
@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v6
-      - run: uv venv --python 3.12 && uv pip install -e ".[dev]" playwright
+      - run: uv venv --python 3.12 && uv pip install -e "./sdk/python[dev]"
       - run: uvx ruff@0.17.6 check . && uvx ruff@0.17.6 format --check .
       - uses: actions/setup-node@v5
         with: {node-version: 24}
@@ -21,7 +21,7 @@ jobs:
       - run: cargo build -p entelia-engine -p survey-inspect
       - run: cargo build -p entelia-engine --features server --target-dir target/server
       - run: docker pull -q postgres:16-alpine && docker pull -q chrislusf/seaweedfs:4.55
-      - run: .venv/bin/python -m pytest -q tests examples deploy/tests
+      - run: .venv/bin/python -m pytest -q tests sdk/python/tests examples deploy/tests
   rust:
     runs-on: ubuntu-latest
     steps:

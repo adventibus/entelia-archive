@@ -1,6 +1,6 @@
 apiVersion: v2
 name: entelia
-description: The entelia engine (with its console) and workers, on PostgreSQL and S3
+description: The entelia engine, its workers and optionally the entelia app, on PostgreSQL and S3
 type: application
 version: 0.0.3
 appVersion: "0.0.3"

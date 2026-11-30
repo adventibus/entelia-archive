@@ -6,7 +6,7 @@ an unfinished state runs again. Agents spawn and join children, ask people quest
 signals. Everything they do to the outside world goes through **effects**: the engine journals
 each call and decides, from the effect's declared policy, whether a repeat may be sent.
 
-**One engine, one console, one protocol.**
+**One engine, one app, one protocol.**
 
 - **The engine** (`entelia-engine`, Rust) owns all state: runs, agent records, the effect
   journal, workspaces and grants. It schedules states, signs invocation tokens and recovers after
@@ -16,9 +16,11 @@ each call and decides, from the effect's declared policy, whether a repeat may b
   [protocol](docs/protocol.md). The control plane goes through the engine. On the data plane,
   agent workers call effect workers directly (HTTP, or IPC on one host) with tokens the engine
   signed. Results are objects in storage, by reference.
-- **The console** is a static page the engine serves. It uses only the management API (`/api`):
-  runs, questions, invocations to resolve, the registry, workers, workspaces, processes and
-  tokens.
+- **The app** ([entelia-app](https://github.com/kimGreg/entelia-app)) is the UI, in its own
+  repository: a desktop application that also runs the engine and workers on your machine, or a
+  server pod beside the engine. It uses only the management API (`/api`): runs, questions,
+  invocations to resolve, the registry, workers, workspaces, processes and tokens. The engine
+  serves no UI; `/` answers where the API is.
 
 The guarantee covers the agents (pure state). An effect is exactly as safe as its policy:
 `read_only`, `idempotent`, `deduplicated` or `non_repeatable`. A non-repeatable call is sent at
@@ -93,7 +95,7 @@ async with Runtime(".entelia", agents=[Add, Total], effects=[add]) as rt:  # eng
 
 ## Demos (0.0.3)
 
-Recorded in the console of a standalone deployment (`scripts/record_demos.py`):
+Recorded in the console of a standalone deployment (0.0.3; demos now come from entelia-app):
 
 - [Quickstart](https://github.com/kimGreg/entelia/releases/download/v0.0.3/entelia-quickstart.mp4): a run that spawns, joins, asks a person and finishes; the effect journal, the registry, workers and processes.
 - [One run, three languages](https://github.com/kimGreg/entelia/releases/download/v0.0.3/entelia-survey-three-languages.mp4): Python, TypeScript and Rust workers; the Rust worker dies mid-state, the Runtime Manager restarts it, the run completes.
@@ -104,11 +106,11 @@ Recorded in the console of a standalone deployment (`scripts/record_demos.py`):
 | | How |
 |---|---|
 | one machine, one process | `Runtime(folder, agents=..., effects=...)`: starts a standalone engine and serves your agents from your process |
-| one machine, several processes | `entelia runtime --config runtime.yaml`: the Runtime Manager supervises the engine and workers and shows them in the console |
+| one machine, several processes | `entelia runtime --config runtime.yaml`: the Runtime Manager supervises the engine and workers (headless; on a desktop, the entelia app does this) |
 | servers | the `server` engine on PostgreSQL and S3 with workers anywhere: [Compose](deploy/compose), [Helm](deploy/helm/entelia) |
 
 ```bash
-entelia-engine serve --port 8080 --data-dir .entelia     # the standalone engine; console at /
+entelia-engine serve --port 8080 --data-dir .entelia     # the standalone engine; API at /api
 entelia worker --url http://127.0.0.1:8080 --agents mypkg.agents --effects mypkg.effects
 entelia run quickstart:total --wait
 ```
@@ -130,7 +132,7 @@ killed in the middle of a state and the step moves to a restarted one.
 
 [Protocol](docs/protocol.md) · [Architecture](docs/architecture.md) ·
 [Guarantees](docs/guarantees.md) · [SDKs](docs/sdk.md) · [Extensions](docs/extensions.md) ·
-[Console](docs/console.md) · [Providers](docs/providers.md) · [Deploying](deploy/README.md) ·
+[App](docs/console.md) · [Providers](docs/providers.md) · [Deploying](deploy/README.md) ·
 [Kernel semantics](docs/design.md) · [Stability](docs/stability.md)
 
 ## Development
@@ -138,12 +140,12 @@ killed in the middle of a state and the step moves to a restarted one.
 ```bash
 cargo build -p entelia-engine                     # the standalone engine (target/debug)
 cargo build -p entelia-engine --features server --target-dir target/server
-uv venv && uv pip install -e ".[dev]"
-.venv/bin/python -m pytest -q                     # engine conformance, SDK, extensions, console, cross-language
+uv venv && uv pip install -e "./sdk/python[dev]"
+.venv/bin/python -m pytest -q                     # engine conformance, SDK, extensions, cross-language
 cargo test --workspace                            # kernel, stores, engine, Rust SDK
 (cd sdk/typescript && node --test test/*.test.ts)
 ```
 
 The server tests need Docker with `postgres:16-alpine` and `chrislusf/seaweedfs:4.55`. The
-console test needs Playwright and Chrome. The Helm install test needs kind and the locally built images. Each is skipped
+UI and its browser tests live in entelia-app. The Helm install test needs kind and the locally built images. Each is skipped
 without its requirements.

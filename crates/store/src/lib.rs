@@ -1,8 +1,6 @@
 //! The state store's rules, written once over the table operations a backend offers (`Tx`), in
-//! the format the Python engine writes (format 3: the same tables, the same JSON bodies), so
-//! either engine opens a store the other wrote. Backends are separate crates, chosen by the
-//! engine's features as the Python engine's extras choose providers: `entelia-store-sqlite`,
-//! `entelia-store-postgres`.
+//! store format 3 (the same tables and JSON bodies on every backend). Backends are separate
+//! crates, chosen by the engine's features: `entelia-store-sqlite`, `entelia-store-postgres`.
 //!
 //! Every operation is one transaction; a backend may run an operation's body again from the
 //! start (a serialization conflict) because the body reads and writes only through it.
@@ -116,8 +114,7 @@ pub trait Tx {
     fn doc_list(&mut self, kind: &str, prefix: &str) -> Result<Vec<(String, String)>>;
 }
 
-/// A history delta applied to the record before it (the Python engine writes deltas between
-/// checkpoints: `{"=": value}`, `{"+": items}`, `{"-": keys, "{": {key: delta}}`).
+/// A history delta applied to the record before it (deltas between checkpoints: `{"=": value}`, `{"+": items}`, `{"-": keys, "{": {key: delta}}`).
 pub fn patch(old: &Value, delta: &Value) -> Value {
     if delta.is_null() {
         return old.clone();
@@ -537,8 +534,7 @@ impl Store {
 
     /// Journal a keyed call before it is sent, or return its existing entry; and whether it was
     /// created now. Refused when the key names another request or agent, or when the agent has
-    /// a call to the same effect with an unknown outcome under another key (the Python engine's
-    /// `begin_call`: the same entries, either engine reads them).
+    /// a call to the same effect with an unknown outcome under another key.
     pub fn begin_call(&self, agent: &str, key: &str, effect: &str, digest: &str, now: f64) -> Result<(Value, bool)> {
         self.write(|tx| {
             let existing: Option<Value> = tx.call_get(key)?.and_then(|b| serde_json::from_str(&b).ok());

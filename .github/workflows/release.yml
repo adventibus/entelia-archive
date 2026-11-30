@@ -20,7 +20,7 @@ jobs:
       - id: v
         run: |
           V="${GITHUB_REF_NAME#v}"
-          P=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          P=$(python3 -c "import tomllib; print(tomllib.load(open('sdk/python/pyproject.toml','rb'))['project']['version'])")
           T=$(node -p "require('./sdk/typescript/package.json').version")
           C=$(awk '/^version:/ {print $2}' deploy/helm/entelia/Chart.yaml)
           A=$(awk -F'"' '/^appVersion:/ {print $2}' deploy/helm/entelia/Chart.yaml)
@@ -31,9 +31,9 @@ jobs:
           test -f "docs/releases/$V.md" || { echo "no docs/releases/$V.md"; exit 1; }
           echo "version=$V" >> "$GITHUB_OUTPUT"
       - uses: astral-sh/setup-uv@v6
-      - run: uv venv --python 3.12 && uv pip install -e ".[dev]"
+      - run: uv venv --python 3.12 && uv pip install -e "./sdk/python[dev]"
       - run: cargo build -p entelia-engine -p survey-inspect
-      - run: .venv/bin/python -m pytest -q tests examples
+      - run: .venv/bin/python -m pytest -q tests sdk/python/tests examples
 
   python:
     needs: check
@@ -42,7 +42,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v6
-      - run: uv build -o dist
+      - run: uv build sdk/python -o dist
       - name: compose bundle (the stack pinned to this version's images)
         run: |
           B="bundle/entelia-compose-$V"
@@ -105,7 +105,7 @@ jobs:
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.version=${{ env.V }}
-            org.opencontainers.image.description=entelia-engine: the engine and console (server build)
+            org.opencontainers.image.description=entelia-engine: the engine (server build)
 
   engine-binaries:
     needs: check

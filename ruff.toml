@@ -1,0 +1,17 @@
+# ruff for every Python file in the repository.
+line-length = 100
+target-version = "py311"
+
+[lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003", "RUF012"]  # RUF012: agents declare class attributes
+
+[lint.per-file-ignores]
+"sdk/python/**" = ["E501"]
+"tests/**" = ["E501"]
+"examples/**" = ["E501"]
+"deploy/**" = ["E501"]
+"scripts/**" = ["E501"]
+
+[lint.isort]
+known-first-party = ["entelia"]

@@ -7,7 +7,7 @@ nav:
   - Guarantees: guarantees.md
   - SDKs: sdk.md
   - Extensions: extensions.md
-  - Console: console.md
+  - App: console.md
   - Providers: providers.md
   - Kernel semantics: design.md
   - Stability and versions: stability.md

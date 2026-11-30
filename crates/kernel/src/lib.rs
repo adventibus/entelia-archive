@@ -1,9 +1,8 @@
 //! entelia's execution rules as pure functions (docs/protocol.md, section 16): a record and a
 //! command in, a record out. No store, no network, no clock: time is passed in.
 //!
-//! This is a port of the Python reference kernel (`entelia/kernel/process.py` and
-//! `transitions.py`); a record serializes to the same JSON, field for field and in the same
-//! order, so both engines read and write one store format.
+//! A record serializes to one stable JSON form, field for field and in a fixed order: that form
+//! is the store format every backend reads and writes.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};

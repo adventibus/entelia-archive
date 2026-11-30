@@ -330,7 +330,7 @@ agent the engine grants a scope; the provider mounts accordingly:
 | other agents' private and staging, the runtime's own folders | never mounted | none |
 
 A party that cannot mount the workspace uses the engine's file API instead (the same paths and
-rules, slower); the console uses it to show files.
+rules, slower); the app uses it to show files.
 
 ### 9.4 Workspace providers
 
