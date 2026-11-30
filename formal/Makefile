@@ -1,6 +1,6 @@
 # Formal verification of the execution model (see README.md).
 #
-#   make check       TLC: safety, liveness and composition; output in results/
+#   make check       TLC: safety, liveness, composition, workspace; output in results/
 #   make mutations   every planted bug must be caught; output in results/
 #   make report      report/report.pdf (numbers taken from results/)
 #   make all         all three
@@ -16,7 +16,7 @@ SPECS := $(CURDIR)/specs
 MATRIX := bash $(SKILL_DIR)/scripts/tlc-matrix.sh
 MUTATE := python3 $(SKILL_DIR)/scripts/mutate.py
 
-.PHONY: all setup check safety liveness composition mutations numbers report clean
+.PHONY: all setup check safety liveness composition workspace mutations numbers report clean
 
 all: check mutations report
 
@@ -24,7 +24,7 @@ setup:
 	@test -n "$(SKILL_DIR)" || { echo "set SKILL_DIR to the agent-formal-verify formal-verify skill"; exit 2; }
 	bash $(SKILL_DIR)/scripts/setup.sh tla
 
-check: safety liveness composition
+check: safety liveness composition workspace
 
 safety: setup
 	$(MATRIX) $(SPECS)/Execution.matrix | tee results/Execution.matrix.txt
@@ -35,8 +35,11 @@ liveness: setup
 composition: setup
 	$(MATRIX) $(SPECS)/Composition.matrix | tee results/Composition.matrix.txt
 
+workspace: setup
+	$(MATRIX) $(SPECS)/Workspace.matrix | tee results/Workspace.matrix.txt
+
 mutations: setup
-	for m in Execution Recovery Composition; do \
+	for m in Execution Recovery Composition Workspace; do \
 	  $(MUTATE) $(SPECS)/$$m.mutations | tee results/$$m.mutations.txt; done
 
 numbers:

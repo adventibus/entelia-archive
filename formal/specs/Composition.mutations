@@ -1,28 +1,38 @@
 # Mutations for Composition.tla: plausible flattening bugs in the compiler.
 #   python3 <skill-dir>/scripts/mutate.py formal/specs/Composition.mutations
 
-mutation an exit transition drops its own actions when it is flattened
+mutation names are not scoped by the call path (a subgraph's x overwrites the caller's x)
 detects SameTrace
--     IF IsExit(t) THEN Resolve(Front(pre), pre[Len(pre)], ExitOut(t), A)
-+     IF IsExit(t) THEN Resolve(Front(pre), pre[Len(pre)], ExitOut(t), acc)
+-                               ELSE (<<A[i].sc, A[i].a.b>> :> Tok(k, A[i].a.e)) @@ f[i - 1]
++                               ELSE (<<<<>>, A[i].a.b>> :> Tok(k, A[i].a.e)) @@ f[i - 1]
 
-mutation entering a call state does not descend into the subgraph
+mutation a flattened exit puts the caller's actions before the subgraph's
+detects SameTrace
+-         A == acc \o [i \in 1..Len(Act(s, o)) |-> [a |-> Act(s, o)[i], sc |-> pre]]
++         A == [i \in 1..Len(Act(s, o)) |-> [a |-> Act(s, o)[i], sc |-> pre]] \o acc
+
+mutation entering a call does not bind its parameters
+detects SameTrace
+-              new  == {<<ns, p>> : p \in Params(Callee(r.call))}
++              new  == {}
+
+mutation a call state is not entered
 detects FlatIsPlain
-- Enter(pre, s) == IF IsCall(s) THEN Enter(Append(pre, s), Start(Callee(s))) ELSE Append(pre, s)
-+ Enter(pre, s) == Append(pre, s)
+-     IF r.to # <<>> /\ IsCall(Last(r.to))
++     IF FALSE
 
 mutation both call sites share one copy of the subgraph
 detects CallSitesDistinct
-- Enter(pre, s) == IF IsCall(s) THEN Enter(Append(pre, s), Start(Callee(s))) ELSE Append(pre, s)
-+ Enter(pre, s) == IF IsCall(s) THEN Enter(<<>>, Start(Callee(s))) ELSE Append(pre, s)
+-       THEN [to |-> Append(r.to, Start(Callee(Last(r.to)))), call |-> Last(r.to), sc |-> r.sc, acts |-> r.acts]
++       THEN [to |-> <<Start(Callee(Last(r.to)))>>, call |-> Last(r.to), sc |-> r.sc, acts |-> r.acts]
 
 mutation reaching FIN leaves the flat agent at its last state
 detects SamePosition
--     ELSE IF t = FIN THEN [to |-> FFIN, acts |-> A]
-+     ELSE IF t = FIN THEN [to |-> Append(pre, s), acts |-> A]
+-         ELSE [to |-> IF t = FIN THEN <<>> ELSE Append(pre, t), sc |-> pre, acts |-> A]
++         ELSE [to |-> IF t = FIN THEN Append(pre, s) ELSE Append(pre, t), sc |-> pre, acts |-> A]
 
 mutation an exit never unwinds more than one level
 detects reach:Unwound
--     IF IsExit(t) THEN Resolve(Front(pre), pre[Len(pre)], ExitOut(t), A)
-+     IF IsExit(t) /\ Len(pre) = 1 THEN Resolve(Front(pre), pre[Len(pre)], ExitOut(t), A)
-+     ELSE IF IsExit(t) THEN [to |-> pre, acts |-> A]
+-     IN  IF IsExit(t) THEN Resolve(Front(pre), Last(pre), ExitOut(t), A)
++     IN  IF IsExit(t) /\ Len(pre) = 1 THEN Resolve(Front(pre), Last(pre), ExitOut(t), A)
++         ELSE IF IsExit(t) THEN [to |-> pre, sc |-> Front(pre), acts |-> A]

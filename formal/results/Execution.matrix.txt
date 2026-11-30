@@ -1,10 +1,13 @@
-# Execution.matrix: each run checked with every invariant and action property (TLC 2.19, tla2tools v1.7.4)
 PASS Execution A one-agent-one-effect 82 distinct states found
-PASS Execution B loop-fanout-quorum-deadline 1041427 distinct states found
-PASS Execution B1 fanout-quorum-deadline-one-round 21352 distinct states found
-PASS Execution C1 faults-idempotent-nonrepeatable 22392 distinct states found
+PASS Execution B loop-fanout-quorum-deadline 266610 distinct states found
+PASS Execution C1 faults-idempotent-nonrepeatable 23078 distinct states found
 PASS Execution C2 faults-readonly-deduplicated 29258 distinct states found
 PASS Execution D parent-child-signals 384062 distinct states found
 PASS Execution Ds parent-child-stop-cont 192133 distinct states found
-PASS Execution D2 parent-child-faults 373554 distinct states found
+PASS Execution D2 parent-child-faults 379614 distinct states found
 PASS Execution M mutual-spawn-kill 4741 distinct states found
+PASS Execution B1 fanout-quorum-deadline-one-round 5610 distinct states found
+PASS Execution C1t term-while-invoking 54398 distinct states found
+PASS Execution C1o observe-unknown 25988 distinct states found
+PASS Execution C1to observe-unknown-term 62424 distinct states found
+SUMMARY 12 of 12 runs passed, 1427998 distinct states in total

@@ -1,0 +1,7 @@
+# TLC runs for Workspace.tla: the recovery contract for workspace writes.
+#   bash <skill-dir>/scripts/tlc-matrix.sh formal/specs/Workspace.matrix
+spec Workspace.tla
+check INVARIANTS TypeOK NoLostUpdate AppliedOnce
+reach ZombieRefused | two-faults
+run one-fault | MaxFaults=1
+run two-faults | MaxFaults=2

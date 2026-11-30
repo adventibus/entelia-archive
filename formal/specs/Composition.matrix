@@ -1,6 +1,9 @@
 # TLC runs for Composition.tla: subgraph flattening against a nested call stack.
+#   bash <skill-dir>/scripts/tlc-matrix.sh formal/specs/Composition.matrix
 spec Composition.tla
 check INVARIANTS SamePosition SameTrace FlatIsPlain CallSitesDistinct
 reach Unwound | nested
 reach SecondCall | nested
-run nested-two-calls-depth-two | MaxSteps=6
+reach Reentered | nested
+reach SubLoop | nested
+run nested-scopes-repeat-loop | MaxSteps=8

@@ -1,0 +1,18 @@
+# Mutations for Workspace.tla.
+#   python3 <skill-dir>/scripts/mutate.py formal/specs/Workspace.mutations
+
+mutation an idempotent write is applied unconditionally (no base version)
+detects NoLostUpdate
+-     /\ IF file.ver = base[w]
++     /\ IF TRUE
+
+mutation a retry re-reads the current version as its base
+detects AppliedOnce
+-     /\ UNCHANGED <<file, base, faults, applied, refused>>
++     /\ base' = [base EXCEPT ![w] = file.ver]
++     /\ UNCHANGED <<file, faults, applied, refused>>
+
+mutation W2 is recorded with an unknown status when it is emitted
+detects TypeOK
+-     /\ st' = [st EXCEPT !["w2"] = "running"]
++     /\ st' = [st EXCEPT !["w2"] = "started"]

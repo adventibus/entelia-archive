@@ -61,7 +61,9 @@ In every instance checked, all \NumSafetyProps{} safety properties hold, includi
 of an abstract kernel \code{reduce()}; liveness holds under stated fairness assumptions; subgraph
 flattening preserves behaviour; and all \NumMutTotal{} deliberately planted bugs are caught. The
 results are bounded (Section~\ref{sec:results}) and describe the planned design, not today's
-code. Three design points need a decision (Section~\ref{sec:findings}).
+code. Section~\ref{sec:findings} records the decisions taken and the second round's findings:
+how an agent observes an Unknown invocation, the journal after termination, subgraph scope, and
+the recovery contract for workspace writes.
 \end{abstract}
 
 \tableofcontents
@@ -161,41 +163,61 @@ is bound on every path into that state.}
 \label{fig:graphB}
 \end{figure}
 
-\subsection{Promises and joins}
+\subsection{Promises, observations and the journal}
 Every effect, child and timer an agent starts is a \emph{promise}, owned by that agent and
 identified by $\langle$agent, committed step, action index, item index$\rangle$. The id depends
 only on the committed transition, never on the attempt, so a retried step can never create a
-second copy. Figure~\ref{fig:promise} shows an effect promise's life; the three settled statuses
-are final.
+second copy.
+
+An effect has two records. The \emph{observation} is what the agent sees and what joins read
+(Figure~\ref{fig:promise}); once settled it never changes. The \emph{journal} is the engine's
+record of the real invocation in the outside world; it keeps changing after the promise has
+settled, after a cancellation and after the agent has ended, until it knows what happened.
 
 \begin{figure}[htbp]
 \centering
 \begin{tikzpicture}
   \node[st] (pend) at (0,0) {pending};
-  \node[st] (run) at (3.2,0) {running};
-  \node[st] (retry) at (3.2,-1.9) {retry};
-  \node[st] (unk) at (7.0,-1.9) {Unknown};
-  \node[term, minimum width=20mm] (ok) at (10.8,0.55) {ok};
-  \node[term, minimum width=20mm] (fail) at (10.8,-0.35) {fail};
-  \node[term, minimum width=20mm] (can) at (10.8,-1.25) {cancelled};
+  \node[term, minimum width=20mm] (ok) at (5.6,1.35) {ok};
+  \node[term, minimum width=20mm] (fail) at (5.6,0.45) {fail};
+  \node[term, minimum width=20mm] (unk) at (5.6,-0.45) {unknown};
+  \node[term, minimum width=20mm] (can) at (5.6,-1.35) {cancelled};
   \begin{scope}[on background layer]
     \node[soft, fit=(ok)(can), inner sep=2.5mm, label={[note]above:settled (final)}] (set) {};
   \end{scope}
   \draw[<-] (pend.west) -- ++(-6mm,0) node[left, note]{commit};
-  \draw[->, key] (pend) -- node[lbl, above]{dispatch} (run);
-  \draw[->] (run.south) -- node[lbl, right, align=left]{\footnotesize lost,\\[-1pt]\footnotesize repeatable} (retry.north);
-  \draw[->] (retry.west) to[out=150, in=210] node[lbl, left]{\footnotesize new epoch} (run.west);
-  \draw[->] (run.south east) -- node[lbl, above right, align=left, pos=0.6]{\footnotesize lost,\\[-1pt]\footnotesize non-repeatable} (unk.north west);
-  \draw[->, key] (run.east) -- node[lbl, above]{report of the current epoch} (run.east -| set.west);
-  \draw[->] (unk.east) -- node[lbl, above]{reconcile} (unk.east -| set.west);
-  \draw[->, dashed] (pend.south) |- node[lbl, pos=0.75, below]{cancel, KILL, termination (from any open status)} ($(set.south)+(0,-0.45)$) -- (set.south);
+  \draw[->, key] (pend.east) ++(0,1.2mm) |- node[lbl, pos=0.75, above]{report of the current epoch, or reconcile} (ok.west);
+  \draw[->] (pend.east) ++(0,0.6mm) -- ++(4mm,0) |- (fail.west);
+  \draw[->, dashed] (pend.east) ++(0,-0.6mm) -- ++(7mm,0) |- node[lbl, pos=0.75, below, align=center]{\footnotesize lost non-repeatable,\\[-1pt]\footnotesize only when observing Unknown} (unk.west);
+  \draw[->] (pend.south) |- node[lbl, pos=0.75, below]{cancel, KILL, termination} (can.west);
 \end{tikzpicture}
-\caption{Effect promise statuses. A report settles a promise only for the current invocation
-epoch. Only repeatable effects are retried; a lost non-repeatable invocation becomes Unknown and is
-never re-run automatically; reconciling asks the provider whether it ran (ok or fail). A timer goes
-from pending to ok when it fires; a child's promise settles when the child ends.}
+\caption{What the agent observes of an effect. A timer goes from pending to ok when it fires; a
+child's promise settles when the child ends.}
 \label{fig:promise}
 \end{figure}
+
+\smallskip
+\begin{tabularx}{\linewidth}{@{}lL@{}}
+\toprule
+Journal status & Meaning \\
+\midrule
+\code{queued} & committed; not yet handed to a worker (cancelling it now means it never runs) \\
+\code{running} & handed to a worker under an epoch \\
+\code{retry} & a repeatable invocation was lost; it is handed out again under a new epoch \\
+\code{unknown} & a non-repeatable invocation was lost; never re-run automatically \\
+\code{cancel\_req} & running when cancelled; the provider was asked to stop \\
+\code{done\_ok}, \code{done\_fail} & the outcome is known (reported or reconciled) \\
+\code{after\_cancel} & the result arrived after the promise was cancelled; it is kept \\
+\code{absent} & reconciled as not executed, with the provider key fenced \\
+\code{cancelled} & cancelled before it ran, or a repeatable invocation given up after cancellation \\
+\code{denied} & refused at dispatch for lack of workspace authority \\
+\bottomrule
+\end{tabularx}
+
+\smallskip\noindent
+Cancellation never erases a launched non-repeatable invocation: it stays asked-to-stop, Unknown or
+finished. A report of the current epoch is always journaled, even when it can no longer change
+what the agent observed.
 
 A \emph{join} is the readiness condition of a state. It reads the promises bound to its names and
 never consumes or cancels them, so a result can be read by any number of later joins.
@@ -289,6 +311,19 @@ Policy & Meaning & When an invocation is lost \\
 \end{tabularx}
 
 \smallskip\noindent
+\paragraph{Unknown: block or observe.} When a non-repeatable invocation is lost, what does the
+agent see? Two semantics are modelled (constant \code{ObserveUnknown}):
+\begin{itemize}
+\item \emph{block}: the promise stays pending until the invocation is reconciled; the agent sees
+  the true outcome, but a join over it waits for the provider or an operator;
+\item \emph{observe}: the promise settles as \code{unknown} (the agent sees
+  \code{Unknown(invocation\_ref)} and decides what to do); the journal stays Unknown and is
+  reconciled independently, without changing what the agent already observed.
+\end{itemize}
+Both are safe in every instance checked. They differ in progress: under \emph{block}, an agent
+waiting on an Unknown finishes only if reconciliation eventually happens; under \emph{observe},
+every agent finishes even if nobody ever reconciles (Section~\ref{sec:results}).
+
 Every effect symbol is resolved to a version when the run starts (eager linking), and that version
 is used for every launch in the run. Workspace authority is checked at dispatch: the effect's need
 must be within what its owner and every ancestor are allowed, and a child never has more than its
@@ -326,6 +361,12 @@ so no child outlives its owner.}
 \label{fig:life}
 \end{figure}
 
+\paragraph{Termination and the journal.} Ending an agent settles what it owns, so the agent can
+finish; it does not end the invocations in the outside world. A cancelled effect whose worker
+already has it may still run: its result is journaled as \code{after\_cancel}, a lost one becomes
+Unknown (non-repeatable) or \code{cancelled} (repeatable), and an Unknown stays Unknown until
+reconciled. The agent's lifecycle and the invocation's are independent records.
+
 \subsection{Failure model}
 Each of the following may happen at any point, and the model checks them in every order: a lease
 expires while its worker is still alive; an agent worker crashes before reporting; an effect
@@ -337,10 +378,15 @@ lease whose attempt is gone times out, and an invocation whose worker and report
 up according to its policy.
 
 \subsection{Subgraphs}
-A subgraph is a compile-time construct. A call state names a subgraph and maps the subgraph's exit
-outcomes to its own transitions. The compiler flattens: a flat state is the path of call states
-down to a plain state, and an exit becomes one flat transition whose actions are the exit's actions
-followed by the caller's, committed together (Figure~\ref{fig:flat}). The kernel never sees a call.
+A subgraph is a compile-time construct. A call state names a subgraph, passes it promise
+references as \emph{parameters} (bound by value when the call is entered), and maps the subgraph's
+exit outcomes to its own transitions. Names are local to a call: a subgraph sees only its own
+bindings and its parameters, never the caller's names, and the compiler checks definite binding per
+subgraph with the parameters bound at its entry. The compiler flattens: a flat state is the path of
+call states down to a plain state; every name is bound in the scope of that path, so two call
+sites, or two entries of the same call site, never share bindings; and an exit becomes one flat
+transition whose actions are the exit's actions followed by the caller's, committed together
+(Figure~\ref{fig:flat}). The kernel never sees a call.
 
 \begin{figure}[htbp]
 \centering
@@ -370,6 +416,15 @@ transition carrying the three exits' actions in order. The two calls of S become
 states (\code{call1/\ldots} and \code{call2/\ldots}) and so get different promise ids.}
 \label{fig:flat}
 \end{figure}
+
+\subsection{Workspace writes: the recovery contract}
+Idempotent is not enough for files that several effects write. An agent writes $W_1$, waits for
+it, then writes $W_2$ to the same file. If $W_1$'s worker was declared lost but is still running,
+its late write lands after $W_2$ and overwrites it, although each write alone is idempotent. The
+contract that prevents this needs no new graph element: an invocation fixes, when it is first
+dispatched, the file version it is based on; a write applies only to that version (compare and
+swap); finding its own write already applied is success (the idempotent repeat); anything else is
+a conflict, reported and never applied. A retry keeps the base of its invocation.
 
 %======================================================================
 \section{How it is verified}
@@ -402,7 +457,8 @@ Module & Content \\
 \code{Execution.tla} & the machine of Section~1 with every safety property; the checked spec \\
 \code{Refinement.tla} & the abstract kernel the machine must implement \\
 \code{Recovery.tla} & fairness assumptions and liveness properties \\
-\code{Composition.tla} & a nested call-stack interpreter and the flat graph, run in lockstep \\
+\code{Composition.tla} & a nested call-stack interpreter (frames with their own bindings) and the flat graph, run in lockstep \\
+\code{Workspace.tla} & the workspace write contract under retries and zombie workers \\
 \bottomrule
 \end{tabularx}
 
@@ -458,6 +514,9 @@ Property & Guarantee \\
 \prop{AtMostOnce} & a deduplicated or non-repeatable effect is applied outside at most once \\
 \prop{NoAutoRerun} & a non-repeatable effect is invoked at most once \\
 \prop{ReconcileTruth} & ``did not run'' is true when concluded and stays true \\
+\prop{LateResultRecorded} & every report of the current invocation is journaled, also after cancellation \\
+\prop{NoForgottenInvocation} & cancellation never erases a launched non-repeatable invocation \\
+\prop{UnknownSemantics} & observing: no agent waits on an Unknown; blocking: no agent sees unknown \\
 \prop{Refines} & the machine implements the abstract kernel (Figure~\ref{fig:refine}) \\
 \midrule
 \prop{RunnableRuns} & a runnable agent eventually commits its step (or is stopped or ended) \\
@@ -465,9 +524,13 @@ Property & Guarantee \\
 \prop{EffectSettles} & a launched effect eventually settles (retried or reconciled) \\
 \prop{TerminationCompletes} & a terminating agent eventually terminates \\
 \prop{RootEnds} & the root eventually ends (graphs that always reach \code{FIN}) \\
+\prop{JournalResolves} & the journal eventually knows what became of every launched invocation \\
 \midrule
-\prop{SamePosition}, \prop{SameTrace} & flat and nested execution agree on position, handlers, outcomes and actions \\
+\prop{SamePosition}, \prop{SameTrace} & flat and nested execution agree on position, handlers, outcomes, effects in order and the promise behind every name a join reads \\
 \prop{FlatIsPlain}, \prop{CallSitesDistinct} & the kernel sees only plain states; each call site is its own copy \\
+\midrule
+\prop{NoLostUpdate} & once a later write has changed a file, no earlier write changes it again \\
+\prop{AppliedOnce} & each write changes the file at most once, however often it is retried \\
 \bottomrule
 \end{tabularx}
 
@@ -493,7 +556,11 @@ D & a parent spawns a child and emits an effect; the child emits a write effect 
 Ds & D with STOP, CONT, USR \\
 D2 & D with TERM, USR and up to one lease, engine, effect or duplicate fault \\
 M & mutual spawn A$\to$B$\to$A; the third level is refused; KILL \\
-E & Figure~\ref{fig:flat}: two calls of S, and S calls T \\
+C1t & C1 with TERM: the agent ends while its effects run, are lost or Unknown; up to 2 effect, report or duplicate faults \\
+C1o & C1 with Unknown observed by the agent \\
+C1to & C1t with Unknown observed by the agent \\
+E & Figure~\ref{fig:flat} with parameters: two call sites, a repeated call (\code{n1 -again-> call1}), a loop inside S, S binding the same name as its caller, and S calling T; 8 handler steps \\
+W1, W2 & the workspace contract: two writes to one file, up to 1 or 2 lost-worker faults \\
 \bottomrule
 \end{tabularx}
 
@@ -511,23 +578,38 @@ D  & all safety properties & \NumD \\
 Ds & all safety properties & \NumDs \\
 D2 & all safety properties & \NumDtwo \\
 M  & all safety properties & \NumM \\
+C1t & all safety properties & \NumCoT \\
+C1o & all safety properties & \NumCoO \\
+C1to & all safety properties & \NumCoTO \\
 \midrule
 A  & all liveness properties & \NumLA \\
 C1 & all liveness properties & \NumLCone \\
 C2 & all liveness properties & \NumLCtwo \\
 D (TERM, USR, 1 fault) & all but \prop{RootEnds}\textsuperscript{a} & \NumLD \\
+C1t & all but \prop{RootEnds}\textsuperscript{a} (the agent ends by TERM) & \NumLCoT \\
+C1o, no operator & all but \prop{JournalResolves}\textsuperscript{b}, with \emph{no} reconcile fairness & \NumLCoO \\
 \midrule
-E  & all composition properties; reach: an exit unwinds three levels in one commit (6 states), the second call reaches T (11 states) & \NumComp \\
+E  & all composition properties; reach: an exit unwinds three levels in one commit (6 states), the second call reaches T (11), the call is re-entered (11), S loops (4) & \NumComp \\
+\midrule
+W1 & all workspace properties & \NumWone \\
+W2 & all workspace properties; reach: a zombie $W_1$ is refused after $W_2$ (7 states) & \NumWtwo \\
 \midrule
 \multicolumn{2}{@{}l}{Verdict} & \VerdictAll \\
 \bottomrule
 \end{tabularx}
-{\footnotesize\textsuperscript{a} the child waits for a message the environment may never send, so the root need not end.}
+{\footnotesize\textsuperscript{a} RootEnds is checked only where the root always ends: in D the child waits for a message the
+environment may never send. \textsuperscript{b} with nobody reconciling, an Unknown stays Unknown in the journal by design;
+the point of the run is that agents still finish.}
+
+\smallskip\noindent
+Compared with the first round, B and B1 have fewer states (1{,}041{,}427 and 21{,}352 before):
+the handler's snapshot now holds only what the agent observes (pending or settled), no longer
+whether an invocation is running or being retried, so fewer snapshots differ.
 
 \smallskip\noindent
 Liveness assumes that the engine eventually takes each enabled step and recovers from a crash, that
-live workers eventually run their current task, that timers fire, and that an Unknown is eventually
-reconciled. Zombie tasks and the environment get no fairness. Faults are bounded, so every
+live workers eventually run their current task, that timers fire, and (except in the C1o run) that an
+Unknown is eventually reconciled. Zombie tasks and the environment get no fairness. Faults are bounded, so every
 behaviour has a last fault.
 
 \subsection{Mutations}
@@ -557,6 +639,9 @@ dispatch re-resolves the effect symbol & \prop{BindingStability} & A \\
 linker re-links during the run & \prop{LinkPinned} & A \\
 dispatch skips the workspace check & \prop{ResourceAuthority} & D \\
 late report overwrites a cancelled promise & \prop{PromiseIntegrity} & D \\
+cancellation erases an Unknown invocation & \prop{NoForgottenInvocation} & C1t \\
+a result after cancellation is dropped & \prop{LateResultRecorded} & C1t \\
+observing agents are not told about an Unknown & \prop{UnknownSemantics} & C1o \\
 every lease has the same epoch & \prop{SingleState} & C1 \\
 unknown life value recorded & \prop{TypeOK} & A \\
 snapshot frozen before the join is ready & \prop{Refines} & A \\
@@ -567,43 +652,65 @@ no invocation give-up & \prop{EffectSettles} & C1 \\
 no reconcile & \prop{EffectSettles} & C1 \\
 no cancellation on termination & \prop{TerminationCompletes} & D \\
 engine never recovers & \prop{RootEnds} & C1 \\
+a worker asked to stop gets no chance to report & \prop{JournalResolves} & C1t \\
 \midrule
-exit drops its own actions when flattened & \prop{SameTrace} & E \\
+names not scoped by the call path & \prop{SameTrace} & E \\
+caller's actions put before the subgraph's at an exit & \prop{SameTrace} & E \\
+parameters not bound when a call is entered & \prop{SameTrace} & E \\
 call state not entered & \prop{FlatIsPlain} & E \\
 call sites share one copy & \prop{CallSitesDistinct} & E \\
 \code{FIN} leaves the flat agent in place & \prop{SamePosition} & E \\
 exits unwind only one level & reach \prop{Unwound} & E \\
+\midrule
+idempotent write applied unconditionally & \prop{NoLostUpdate} & W1 \\
+a retry re-reads the current version as its base & \prop{AppliedOnce} & W2 \\
+unknown status recorded & \prop{TypeOK} & W1 \\
 \midrule
 \multicolumn{3}{@{}l}{Detected: \NumMutDetected{} of \NumMutTotal.} \\
 \bottomrule
 \end{tabularx}
 
 %======================================================================
-\section{Findings and decisions needed}\label{sec:findings}
+\section{Findings and decisions}\label{sec:findings}
 %======================================================================
-\begin{enumerate}[leftmargin=*,label=\textbf{F\arabic*.}]
-\item \textbf{Reconciling ``did not run'' needs a provider fence.} If an Unknown non-repeatable
-  effect is reconciled as not executed while its worker is merely slow, the worker can still apply
-  it afterwards: the record says ``did not run'' and the world says it did (counterexample: the
-  \prop{ReconcileTruth} mutation). The model is safe only because reconcile revokes the key at the
-  provider. \emph{Decision:} require a fencing provider for that conclusion; otherwise an Unknown
-  may be resolved only to ``ran'' or by a recorded operator decision.
-\item \textbf{STOP does not propagate.} A parent joined on a stopped child waits until the child is
-  continued. TLC first reported this as a deadlock (run Ds: the child's CONT arrived before its
-  STOP and was dropped). \emph{Decision:} accept and show the parent as blocked by a stopped child,
-  or propagate STOP and CONT down the tree.
-\item \textbf{Cancellation is a request, not an undo.} A cancelled effect whose worker already has
-  the task may still execute; only its result is ignored. \emph{Decision:} state this in the effect
-  contract, and require \code{non\_repeatable} effects to be cancellable at the provider where a
-  stronger guarantee is needed.
-\item \textbf{Either commit guard alone keeps commits unique.} With the epoch check removed (the
-  step check kept), or the step check removed (the epoch check kept), every property other than
-  \prop{LeaseFencing} still holds in C1 (34{,}952 and 22{,}392 states). The step compare-and-set
-  is the safety-critical guard; the epoch gives lease ownership and cheap rejection of stale
-  results. Keep both, and do not rely on either alone beyond these bounds.
-\item \textbf{First and Quorum joins must also fire when success is impossible.} Otherwise all
-  failures strand the state. The model makes them ready once the open promises can no longer reach
-  the required successes; the SDKs and the kernel must do the same.
+\subsection{Decisions taken (first round)}
+\begin{tabularx}{\linewidth}{@{}lL@{}}
+\toprule
+Finding & Decision \\
+\midrule
+F1. Reconciling ``did not run'' & Only with provider fencing. Without it, an Unknown is resolved only by learning that it ran, or by a recorded operator decision. (Counterexample without the fence: the \prop{ReconcileTruth} mutation.) \\
+F2. STOP propagation & STOP stops the target agent only. Stopping a subtree is a separate explicit control. A parent joined on a stopped child is shown as blocked by it (TLC first reported it as a deadlock in run Ds). \\
+F3. Cancellation & A request, not an undo: the promise settles as cancelled and the provider is asked to stop; an outside change is never reverted and a running invocation may still complete. \\
+F4. Commit guards & Keep both the step compare-and-set and the lease epoch. Either alone kept commits unique in C1 (34{,}952 and 22{,}392 states), so neither is relied on alone. \\
+F5. First and Quorum & Released as soon as success has become impossible. \\
+\bottomrule
+\end{tabularx}
+
+\subsection{Second round}
+\begin{enumerate}[leftmargin=*,label=\textbf{F\arabic*.}, start=6]
+\item \textbf{Observing Unknown keeps agents moving; blocking needs an operator.} Both semantics
+  are safe in every instance checked. Under \emph{block}, dropping reconcile fairness breaks
+  \prop{EffectSettles} (the agent waits forever on an Unknown); under \emph{observe}, every agent
+  finishes with no reconciliation at all (run C1o), while the journal still keeps the invocation
+  Unknown. \emph{Recommendation:} observe by default --- the agent receives
+  \code{Unknown(invocation\_ref)} and decides --- and keep block as an effect-level option for
+  steps that must not proceed without the truth. A later reconciliation updates the journal only;
+  what the agent observed is never rewritten.
+\item \textbf{The journal outlives cancellation and termination.} With the agent ended by TERM
+  while its effects run, are lost or Unknown (runs C1t, C1to), every report of the current
+  invocation is journaled (\code{after\_cancel} included), no launched non-repeatable invocation is
+  recorded as cancelled, and the journal eventually resolves every invocation when reconciliation
+  is available. Dropping a late result or erasing an Unknown on cancel is caught.
+\item \textbf{Subgraph scope is by call path, parameters by value.} Flat and nested execution agree
+  on every promise each join reads, through repeated calls, a loop inside a subgraph, a subgraph
+  binding the same name as its caller, and parameters. Global names, a missing parameter binding,
+  or caller-first exit actions are caught. Starting a call's scope afresh on re-entry is not
+  observable when definite binding is checked per subgraph; the compiler must therefore check
+  definite binding per subgraph (parameters bound at entry), not on the flat graph.
+\item \textbf{Idempotent writes need a base version.} Without it, a zombie of an earlier write
+  overwrites a later one (\prop{NoLostUpdate} fails); with a base fixed at first dispatch the zombie
+  gets a conflict. A retry must keep its invocation's base: re-reading the current version applies
+  the same write twice (\prop{AppliedOnce} fails).
 \end{enumerate}
 
 %======================================================================
@@ -629,15 +736,26 @@ The checked model needs these rules and no new node types.
   promise in the same transaction.
 \item Check workspace authority at dispatch against the owner and every ancestor; refuse rather
   than narrow silently.
-\item Flatten subgraphs in the compiler; an exit and the caller's transition are one commit.
+\item Flatten subgraphs in the compiler: scope names by call path, bind parameters by value at
+  entry, check definite binding per subgraph; an exit and the caller's transition are one commit.
+\item Keep two records per effect: the agent's observation (final once settled) and the journal
+  (until the outcome is known). Journal every report of the current invocation, also after
+  cancellation; never erase a launched non-repeatable invocation.
+\item On a lost non-repeatable invocation, settle the observation as unknown by default (or keep it
+  pending where the effect asks to block); reconcile the journal independently.
+\item Make workspace writes conditional on the version their invocation was based on; a retry keeps
+  that base.
 \end{enumerate}
 
 %======================================================================
 \section{Limits}
 %======================================================================
 \begin{itemize}
-\item Bounded instances only (at most 3 agents, 2--4 steps, 3 effects per step, 2 faults); no claim
-  for larger sizes or unbounded recursion.
+\item Bounded instances only (at most 3 agents, 2--4 steps, 3 effects per step, 2 faults, 8
+  subgraph steps); no claim for larger sizes or unbounded recursion.
+\item The composition model has no effects or faults of its own: it checks that flattening
+  preserves behaviour, and relies on the execution model for what a flat graph does. The workspace
+  model has one file and two writes.
 \item The model is the planned protocol-3 design, written by hand; it is not extracted from code,
   and today's engine differs (\code{docs/plans/protocol-3.md}, section 14).
 \item Handlers are abstract; time is abstract (timers fire at any moment); one message kind per
