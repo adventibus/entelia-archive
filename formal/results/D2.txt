@@ -1,29 +1,4 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 81 and seed -2984272079809239446 with 12 workers on 16 cores with 5461MB heap and 64MB offheap memory [pid: 938400] (Linux 7.0.0-44-generic amd64, Ubuntu 25.0.5.1 x86_64, MSBDiskFPSet, DiskStateQueue).
-Parsing file /home/jaeyun/.claude/jobs/526254b7/tmp/tlctmp/entelia-tlc-lz_f42mn/MC.tla
-Parsing file /home/jaeyun/.claude/jobs/526254b7/tmp/tlctmp/entelia-tlc-lz_f42mn/Properties.tla
-Parsing file /home/jaeyun/.claude/jobs/526254b7/tmp/tlctmp/entelia-tlc-lz_f42mn/Instances.tla
-Parsing file /home/jaeyun/.claude/jobs/526254b7/tmp/tlctmp/entelia-tlc-lz_f42mn/Engine.tla
-Parsing file /home/jaeyun/.claude/jobs/526254b7/tmp/tlctmp/entelia-tlc-lz_f42mn/Graph.tla
-Parsing file /tmp/TLC.tla
-Parsing file /tmp/Naturals.tla
-Parsing file /tmp/FiniteSets.tla
-Parsing file /tmp/Sequences.tla
-Parsing file /home/jaeyun/.claude/jobs/526254b7/tmp/tlctmp/entelia-tlc-lz_f42mn/Kernel.tla
-Semantic processing of module Naturals
-Semantic processing of module Sequences
-Semantic processing of module FiniteSets
-Semantic processing of module Graph
-Semantic processing of module TLC
-Semantic processing of module Kernel
-Semantic processing of module Engine
-Semantic processing of module Properties
-Semantic processing of module Instances
-Semantic processing of module MC
-Starting... (2026-11-30 17:06:55)
-Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-11-30 17:06:55.
-Progress(21) at 2026-11-30 17:06:58: 520,268 states generated (520,268 s/min), 145,765 distinct states found (145,765 ds/min), 39,471 states left on queue.
 Model checking completed. No error has been found.
   Estimates of the probability that TLC did not check all reachable states
   because two distinct states had the same fingerprint:
@@ -32,4 +7,3 @@ Model checking completed. No error has been found.
 8851035 states generated, 1776845 distinct states found, 0 states left on queue.
 The depth of the complete state graph search is 46.
 The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 11 and the 95th percentile is 3).
-Finished in 38s at (2026-11-30 17:07:34)

@@ -41,6 +41,15 @@ def module_of(cfg_text):
     return m.group(1) if m else "MC"
 
 
+def clean(out):
+    """TLC output without machine-specific lines (paths, process ids, host)."""
+    drop = ("Parsing file", "Semantic processing", "Running breadth-first", "Running Random",
+            "Starting...", "Finished in", "Progress(", "Checkpointing", "Computing initial states",
+            "Finished computing initial", "Implied-temporal", "Checking temporal", "Finished checking")
+    lines = [l for l in out.splitlines() if not l.startswith(drop)]
+    return "\n".join(re.sub(r"(/[^\s:]+)+/(?=\w+\.tla)", "", l) for l in lines) + "\n"
+
+
 def tlc(cfg_text, extra_modules=None, deadlock=True, mutate=None):
     """Run TLC on a copy of specs/ and models/ with the given cfg; return (ok, states, output)."""
     with tempfile.TemporaryDirectory(prefix="entelia-tlc-") as tmp:
@@ -65,6 +74,7 @@ def tlc(cfg_text, extra_modules=None, deadlock=True, mutate=None):
         if not deadlock:
             cmd.insert(cmd.index("-workers"), "-deadlock")
         out = subprocess.run(cmd, capture_output=True, text=True).stdout
+    out = clean(out)
     found = re.findall(r"([\d,]+) distinct states found", out)
     states = int(found[-1].replace(",", "")) if found else 0
     return "No error has been found" in out, states, out
