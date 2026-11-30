@@ -32,7 +32,7 @@ from typing import Any
 
 import httpx
 
-from ..dataplane import serve_http
+from .._http import serve_http
 from ..effect import EffectError, effect
 
 OPENROUTER = "https://openrouter.ai/api/v1"

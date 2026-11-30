@@ -1,0 +1,179 @@
+{
+  "demo:add": {
+    "definition": {
+      "kind": "agent",
+      "name": "demo:add",
+      "version": "1.0.0",
+      "description": "Adds its two inputs with one effect call.",
+      "workspace": "none",
+      "input_schema": null,
+      "imports": {
+        "plus": {
+          "effect": "math:add",
+          "range": "^1"
+        }
+      },
+      "start": "add",
+      "states": {
+        "add": {
+          "to": [
+            "done"
+          ],
+          "uses": {
+            "plus": 1
+          }
+        },
+        "done": {
+          "to": [
+            "finish",
+            "fail"
+          ],
+          "uses": {}
+        }
+      }
+    },
+    "canonical": "{\"description\":\"Adds its two inputs with one effect call.\",\"imports\":{\"plus\":{\"effect\":\"math:add\",\"range\":\"^1\"}},\"input_schema\":null,\"kind\":\"agent\",\"name\":\"demo:add\",\"start\":\"add\",\"states\":{\"add\":{\"to\":[\"done\"],\"uses\":{\"plus\":1}},\"done\":{\"to\":[\"finish\",\"fail\"],\"uses\":{}}},\"version\":\"1.0.0\",\"workspace\":\"none\"}",
+    "digest": "sha256:5655eb8a49c2aaf1872161224540b70acce68247e597a5ac29d7392163b01367"
+  },
+  "demo:total": {
+    "definition": {
+      "kind": "agent",
+      "name": "demo:total",
+      "version": "1.0.0",
+      "description": "Spawns two adders, joins both, asks for a factor, and multiplies.",
+      "workspace": "none",
+      "input_schema": null,
+      "imports": {
+        "adder": {
+          "agent": "demo:add",
+          "range": "^1"
+        },
+        "ask": {
+          "effect": "human:ask",
+          "range": "^1"
+        }
+      },
+      "start": "split",
+      "states": {
+        "split": {
+          "to": [
+            "gather"
+          ],
+          "uses": {
+            "adder": 2
+          }
+        },
+        "gather": {
+          "to": [
+            "scale"
+          ],
+          "uses": {}
+        },
+        "scale": {
+          "to": [
+            "multiply"
+          ],
+          "uses": {
+            "ask": 1
+          }
+        },
+        "multiply": {
+          "to": [
+            "finish"
+          ],
+          "uses": {}
+        }
+      }
+    },
+    "canonical": "{\"description\":\"Spawns two adders, joins both, asks for a factor, and multiplies.\",\"imports\":{\"adder\":{\"agent\":\"demo:add\",\"range\":\"^1\"},\"ask\":{\"effect\":\"human:ask\",\"range\":\"^1\"}},\"input_schema\":null,\"kind\":\"agent\",\"name\":\"demo:total\",\"start\":\"split\",\"states\":{\"gather\":{\"to\":[\"scale\"],\"uses\":{}},\"multiply\":{\"to\":[\"finish\"],\"uses\":{}},\"scale\":{\"to\":[\"multiply\"],\"uses\":{\"ask\":1}},\"split\":{\"to\":[\"gather\"],\"uses\":{\"adder\":2}}},\"version\":\"1.0.0\",\"workspace\":\"none\"}",
+    "digest": "sha256:f94b8f106ba8769b6373b6393bc6e22ec401f715bfb8c2fc44e64b596d01a7b9"
+  },
+  "demo:race": {
+    "definition": {
+      "kind": "agent",
+      "name": "demo:race",
+      "version": "1.0.0",
+      "description": "First of three adders wins; a timer bounds the wait; the losers are cancelled.",
+      "workspace": "none",
+      "input_schema": null,
+      "imports": {
+        "plus": {
+          "effect": "math:add",
+          "range": "^1"
+        }
+      },
+      "start": "go",
+      "states": {
+        "go": {
+          "to": [
+            "arm"
+          ],
+          "uses": {
+            "plus": 3
+          }
+        },
+        "arm": {
+          "to": [
+            "wait"
+          ],
+          "uses": {}
+        },
+        "wait": {
+          "to": [
+            "take",
+            "late"
+          ],
+          "uses": {}
+        },
+        "take": {
+          "to": [
+            "finish"
+          ],
+          "uses": {}
+        },
+        "late": {
+          "to": [
+            "fail"
+          ],
+          "uses": {}
+        }
+      }
+    },
+    "canonical": "{\"description\":\"First of three adders wins; a timer bounds the wait; the losers are cancelled.\",\"imports\":{\"plus\":{\"effect\":\"math:add\",\"range\":\"^1\"}},\"input_schema\":null,\"kind\":\"agent\",\"name\":\"demo:race\",\"start\":\"go\",\"states\":{\"arm\":{\"to\":[\"wait\"],\"uses\":{}},\"go\":{\"to\":[\"arm\"],\"uses\":{\"plus\":3}},\"late\":{\"to\":[\"fail\"],\"uses\":{}},\"take\":{\"to\":[\"finish\"],\"uses\":{}},\"wait\":{\"to\":[\"take\",\"late\"],\"uses\":{}}},\"version\":\"1.0.0\",\"workspace\":\"none\"}",
+    "digest": "sha256:d17ecd67df2418ff08fe394b4572b226aed2b96c9da7f22513d38466feee8923"
+  },
+  "math:add": {
+    "definition": {
+      "kind": "effect",
+      "name": "math:add",
+      "version": "1.0.0",
+      "description": "Add two numbers.",
+      "input_schema": {
+        "properties": {
+          "a": {
+            "title": "A",
+            "type": "number"
+          },
+          "b": {
+            "title": "B",
+            "type": "number"
+          }
+        },
+        "required": [
+          "a",
+          "b"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "type": "number"
+      },
+      "policy": "read_only",
+      "reconcile": false,
+      "timeout": 60,
+      "workspace": "none"
+    },
+    "canonical": "{\"description\":\"Add two numbers.\",\"input_schema\":{\"properties\":{\"a\":{\"title\":\"A\",\"type\":\"number\"},\"b\":{\"title\":\"B\",\"type\":\"number\"}},\"required\":[\"a\",\"b\"],\"type\":\"object\"},\"kind\":\"effect\",\"name\":\"math:add\",\"output_schema\":{\"type\":\"number\"},\"policy\":\"read_only\",\"reconcile\":false,\"timeout\":60,\"version\":\"1.0.0\",\"workspace\":\"none\"}",
+    "digest": "sha256:4915fdfdca1a0b7f81cf50692a481a6fb207d1bd79f838694e9169529caf7cee"
+  }
+}

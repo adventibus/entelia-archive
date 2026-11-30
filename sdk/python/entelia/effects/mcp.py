@@ -125,6 +125,7 @@ class McpServer:
                     policy=self._policy(tool),
                     timeout=float(self.config.get("timeout", 60)),
                     workspace="none",
+                    reconcile=False,
                     description=tool.description or "",
                     input_schema=tool.input_schema or {"type": "object"},
                     output_schema=None,

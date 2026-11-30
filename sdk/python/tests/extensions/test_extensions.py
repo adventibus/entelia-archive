@@ -10,7 +10,7 @@ from pathlib import Path
 import demo
 import pytest
 
-from entelia import Agent, Done, EffectError, state
+from entelia import FINISH, Agent, EffectContext, effect_ref, state
 from entelia.agents.llm import LlmAgent
 from entelia.effects import llm, sandbox, workspace
 from entelia.effects.llm import FakeModel
@@ -60,9 +60,8 @@ async def test_the_llm_agent_calls_tools_turn_by_turn(tmp_path, monkeypatch):
             result = await rt.result(run)
             assert result["answer"] == "five" and result["turns"] == 3
             assert result["usage"]["total_tokens"] == 45
-            ws = (await rt.client.run(run))["workspace"]
-            assert await rt.client.file(ws, "answer.txt") == "five"
-            effects = [i["effect"] for i in await rt.client.invocations(run)]
+            assert _file(tmp_path, (await rt.client.run(run))["workspace"], "answer.txt") == "five"
+            effects = [i["effect"] for i in (await rt.client.invocations(run=run))["items"]]
             assert effects.count("llm:generate") == 3 and "math:add" in effects
         assert len(model.requests) == 3
         assert all(r["model"] == "openai/gpt-oss-20b" for r in model.requests)
@@ -75,107 +74,90 @@ def test_model_endpoint_failures_are_classified():
     assert overflow.kind == "invalid" and overflow.details == {"code": "context_overflow"}
 
 
-class Files(Agent):
-    name = "test:files"
-    version = "1.0.0"
-    requires = {f"workspace:{op}": "^1" for op in ("read", "list", "write", "edit", "delete")}
-    workspace = "write"
-    start = "go"
+def _file(tmp_path: Path, ws: str, path: str) -> str:
+    [found] = list(tmp_path.rglob(f"{ws}/files/{path}"))
+    return found.read_text()
 
-    @state
-    async def go(self, ctx, data):
-        await ctx.effect("workspace:write", path="src/a.py", text="x = 1\n")
-        first = await ctx.effect("workspace:edit", path="src/a.py", old="x = 1", new="x = 2")
-        again = await ctx.effect("workspace:edit", path="src/a.py", old="x = 1", new="x = 2")
-        text = (await ctx.effect("workspace:read", path="src/a.py"))["text"]
-        listed = await ctx.effect("workspace:list", prefix="src/")
-        gone = await ctx.effect("workspace:delete", path="src/a.py")
-        try:
-            await ctx.effect("workspace:read", path="src/a.py")
-            missing = None
-        except EffectError as exc:
-            missing = exc.kind
-        return Done(
-            {
-                "first": first["replaced"],
-                "again": again.get("already"),
-                "text": text,
-                "listed": listed,
-                "deleted": gone["deleted"],
-                "missing": missing,
-            }
-        )
+
+class Sequence(Agent):
+    """Runs `input.calls` ([[alias, args], ...]) one after another; the result lists each outcome."""
+
+    version = "1.0.0"
+    workspace = "write"
+
+    @state(start=True, to=["got", FINISH], uses={})
+    def call(self, ctx):
+        i = len(ctx.data.setdefault("out", []))
+        if i == len(ctx.input["calls"]):
+            return ctx.finish(ctx.data["out"])
+        alias, args = ctx.input["calls"][i]
+        return ctx.emit(getattr(type(self), alias)(**args), label=f"c{i}", to="got")
+
+    @state(to=["call"])
+    def got(self, ctx):
+        p = ctx.promises(f"c{len(ctx.data['out'])}")
+        if not p.all_resolved:
+            return ctx.pending()
+        ctx.data["out"].append({"value": p[0].value} if p[0].ok else {"error": p[0].error["class"]})
+        return ctx.go("call")
+
+
+def sequence(name: str, **refs: str) -> type[Agent]:
+    """A Sequence agent importing `refs` (alias -> effect), each usable once per step."""
+    attrs = {"name": name, **{a: effect_ref(e, "*") for a, e in refs.items()}}
+    cls = type(name.replace(":", "_"), (Sequence,), attrs)
+
+    def call(self, ctx):  # the same body, declared with this agent's imports
+        return Sequence.call(self, ctx)
+
+    cls.call = state(start=True, to=["got", FINISH], uses=dict.fromkeys(refs, 1))(call)
+    return cls
+
+
+Files = sequence("test:files", **{op: f"workspace:{op}" for op in ("read", "list", "write", "edit", "delete")})
 
 
 async def test_workspace_effects(tmp_path):
-    effects = [
-        workspace.read,
-        workspace.list_files,
-        workspace.write,
-        workspace.edit,
-        workspace.delete,
+    effects = [workspace.read, workspace.list_files, workspace.write, workspace.edit, workspace.delete]
+    calls = [
+        ["write", {"path": "src/a.py", "text": "x = 1\n"}],
+        ["edit", {"path": "src/a.py", "old": "x = 1", "new": "x = 2"}],
+        ["edit", {"path": "src/a.py", "old": "x = 1", "new": "x = 2"}],
+        ["read", {"path": "src/a.py"}],
+        ["list", {"prefix": "src/"}],
+        ["delete", {"path": "src/a.py"}],
+        ["read", {"path": "src/a.py"}],
     ]
     async with runtime(tmp_path, agents=[Files], effects=effects) as rt:
-        result = await rt.result(await rt.start("test:files"))
-        assert result == {
-            "first": 1,
-            "again": True,
-            "text": "x = 2\n",
-            "listed": ["src/a.py"],
-            "deleted": True,
-            "missing": "invalid",
-        }
+        out = await rt.result(await rt.start("test:files", {"calls": calls}))
+        assert out[1]["value"]["replaced"] == 1 and out[2]["value"].get("already") is True
+        assert out[3]["value"]["text"] == "x = 2\n" and out[4]["value"] == ["src/a.py"]
+        assert out[5]["value"]["deleted"] is True and out[6] == {"error": "invalid"}
 
 
-class Shell(Agent):
-    name = "test:shell"
-    version = "1.0.0"
-    requires = {"sandbox:exec": "^1"}
-    workspace = "write"
-    start = "go"
-
-    @state
-    async def go(self, ctx, data):
-        once = await ctx.effect(
-            "sandbox:exec", key="build-1", command="echo run >> log.txt; cat log.txt | wc -l"
-        )
-        again = await ctx.effect(
-            "sandbox:exec", key="build-1", command="echo run >> log.txt; cat log.txt | wc -l"
-        )
-        failed = await ctx.effect("sandbox:exec", command="exit 3")
-        return Done(
-            {
-                "once": once["stdout"].strip(),
-                "again": again["stdout"].strip(),
-                "failed": failed["exit_code"],
-            }
-        )
+Shell = sequence("test:shell", sh="sandbox:exec")
 
 
-async def test_the_sandbox_runs_a_command_once_per_key(tmp_path):
+async def test_the_sandbox_runs_commands_in_the_workspace(tmp_path):
+    calls = [["sh", {"command": "echo run >> log.txt; cat log.txt | wc -l"}], ["sh", {"command": "exit 3"}]]
     async with runtime(tmp_path, agents=[Shell], effects=[sandbox.exec_command]) as rt:
-        run = await rt.start("test:shell")
-        assert await rt.result(run) == {"once": "1", "again": "1", "failed": 3}
-        ws = (await rt.client.run(run))["workspace"]
-        assert (await rt.client.file(ws, "log.txt")).count("run") == 1
+        run = await rt.start("test:shell", {"calls": calls})
+        out = await rt.result(run)
+        assert out[0]["value"]["stdout"].strip() == "1" and out[1]["value"]["exit_code"] == 3
+        assert _file(tmp_path, (await rt.client.run(run))["workspace"], "log.txt").count("run") == 1
 
 
-class Calculator(Agent):
-    name = "test:calc"
-    version = "1.0.0"
-    requires = {"calc:add": "*", "calc:send": "*", "calc:boom": "*"}
-    start = "go"
+def test_the_sandbox_runs_a_command_once_per_key(tmp_path):
+    from entelia.protocol import Workspace
 
-    @state
-    async def go(self, ctx, data):
-        total = await ctx.effect("calc:add", a=2, b=40)
-        sent = await ctx.effect("calc:send", message="hi")
-        try:
-            await ctx.effect("calc:boom")
-            boom = None
-        except EffectError as exc:
-            boom = exc.kind
-        return Done({"total": total, "sent": sent, "boom": boom})
+    ws = Workspace({"method": "path", "path": str(tmp_path), "access": "write"})
+    ctx = EffectContext(invocation="r/1.0", effect="sandbox:exec", version="1.0.0", key="r/1.0", run="r", attempt=1, workspace=ws)
+    once = sandbox.exec_command(ctx, command="echo run >> log.txt; cat log.txt | wc -l")
+    again = sandbox.exec_command(ctx, command="echo run >> log.txt; cat log.txt | wc -l")
+    assert once["stdout"].strip() == again["stdout"].strip() == "1"
+
+
+Calculator = sequence("test:calc", add="calc:add", send="calc:send", boom="calc:boom")
 
 
 @pytest.mark.parametrize("transport", ["memory", "stdio"])
@@ -196,8 +178,9 @@ async def test_mcp_tools_are_effects(tmp_path, transport):
             "calc:boom": "read_only",
         }
         async with runtime(tmp_path, agents=[Calculator], effects=mcp.effects) as rt:
-            run = await rt.start("test:calc")
-            assert await rt.result(run) == {"total": 42, "sent": "sent", "boom": "failed"}
+            calls = [["add", {"a": 2, "b": 40}], ["send", {"message": "hi"}], ["boom", {}]]
+            out = await rt.result(await rt.start("test:calc", {"calls": calls}))
+            assert out == [{"value": 42}, {"value": "sent"}, {"error": "failed"}]
 
 
 @pytest.mark.skipif(

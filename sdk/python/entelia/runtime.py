@@ -42,7 +42,7 @@ import yaml
 
 from .agent import Agent
 from .client import AsyncClient
-from .dataplane import serve_http
+from ._http import serve_http
 from .engine import EngineProcess, find, free_port
 from .worker import Worker
 
@@ -52,14 +52,13 @@ class Runtime:
 
     def __init__(self, folder: str | os.PathLike = ".entelia", *, agents: Iterable[type[Agent]] = (),
                  effects: Iterable[Any] = (), url: str | None = None, token: str | None = None,
-                 binary: str | None = None, port: int | None = None, concurrency: int = 4) -> None:  # fmt: skip
+                 binary: str | None = None, port: int | None = None, steps: int = 4) -> None:  # fmt: skip
         self.folder = Path(folder)
         self.engine = None if url else EngineProcess(self.folder, port=port, binary=binary, token=token,
                                                      log=self.folder / "engine.log")  # fmt: skip
         self.url = url or self.engine.url  # type: ignore[union-attr]
         self.token = token
-        self.worker = Worker(self.url, agents=agents, effects=effects, token=token, concurrency=concurrency,
-                             poll_wait=5)  # fmt: skip
+        self.worker = Worker(self.url, agents=agents, effects=effects, token=token, steps=steps, poll_wait=5)  # fmt: skip
         self.client = AsyncClient(self.url, token=token)
 
     @classmethod
@@ -72,6 +71,7 @@ class Runtime:
             await asyncio.to_thread(self.engine.start)
         try:
             await self.worker.start()
+            self.worker.serve()
         except Exception:
             if self.engine:
                 self.engine.stop()
@@ -92,16 +92,17 @@ class Runtime:
         return await self.client.wait(run, timeout, **kwargs)
 
     async def result(self, run: str, timeout: float = 300) -> Any:
-        row = await self.wait(run, timeout, stop_on=("fault",))
-        if row["status"] != "succeeded":
-            raise RuntimeError(f"{run} ended {row['status']}: {row.get('error')}")
+        """The run's result once it is done; an error if it failed, ended or needs attention."""
+        row = await self.wait(run, timeout)
+        if row["status"] != "done":
+            raise RuntimeError(f"{run} is {row['status']}: {row.get('result')} {row.get('attention')}")
         return row["result"]
 
-    async def questions(self, run: str | None = None) -> list[dict[str, Any]]:
-        return await self.client.questions(run)
+    async def tasks(self) -> list[dict[str, Any]]:
+        return (await self.client.tasks())["items"]
 
-    async def answer(self, question_id: str, answer: Any) -> None:
-        await self.client.answer(question_id, answer)
+    async def answer(self, run: str, invocation: str, answer: Any) -> None:
+        await self.client.answer(run, invocation, answer)
 
 
 # ---- the Runtime Manager ----------------------------------------------------------------------

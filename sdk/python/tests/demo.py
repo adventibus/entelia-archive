@@ -6,7 +6,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from entelia import Agent, Done, EffectContext, EffectError, Spawn, Wait, effect, state
+from entelia import FAIL, FINISH, Agent, All, EffectContext, EffectError, First, agent_ref, effect, effect_ref, state, timer
 
 
 @effect("math:add", policy="read_only", version="1.0.0")
@@ -24,7 +24,7 @@ def note(ctx: EffectContext, path: str, text: str) -> str:
 
 @effect("demo:fail", policy="read_only", version="1.0.0")
 def fail(why: str) -> str:
-    raise EffectError(why, "rejected", {"why": why})
+    raise EffectError(why, "refused", {"why": why})
 
 
 @effect("demo:count", policy="idempotent", version="1.0.0")
@@ -42,75 +42,120 @@ def key(ctx: EffectContext) -> str:
 
 
 class Add(Agent):
+    """Adds its two inputs with one effect call."""
+
     name = "demo:add"
     version = "1.0.0"
-    requires = {"math:add": "^1"}
-    start = "add"
+    plus = effect_ref("math:add", "^1")
 
-    @state
-    async def add(self, ctx, data):
-        value = await ctx.effect("math:add", a=ctx.input["a"], b=ctx.input["b"])
-        await ctx.publish("sum", {"value": value})
-        return Done(value)
+    @state(start=True, to=["done"], uses={plus: 1})
+    def add(self, ctx):
+        return ctx.emit(self.plus(a=ctx.input["a"], b=ctx.input["b"]), label="sum", to="done")
+
+    @state(to=[FINISH, FAIL])
+    def done(self, ctx):
+        s = ctx.promises("sum")
+        if not s.all_resolved:
+            return ctx.pending()
+        return ctx.finish(s[0].value) if s[0].ok else ctx.fail(s[0].error)
 
 
 class Total(Agent):
+    """Spawns two adders, joins both, asks for a factor, and multiplies."""
+
     name = "demo:total"
     version = "1.0.0"
-    spawns = ["demo:add"]
-    start = "split"
+    adder = agent_ref("demo:add", "^1")
+    ask = effect_ref("human:ask", "^1")
 
-    @state
-    async def split(self, ctx, data):
-        return Spawn(
-            {"left": ("demo:add", {"a": 1, "b": 2}), "right": ("demo:add", {"a": 3, "b": 4})},
-            then="join",
-        )
+    @state(start=True, to=["gather"], uses={adder: 2})
+    def split(self, ctx):
+        return ctx.spawn([self.adder(a=1, b=2), self.adder(a=3, b=4)], label="parts", to="gather")
 
-    @state
-    async def join(self, ctx, data):
-        return Wait(join=["left", "right"], then="ask")
+    @state(to=["scale"])
+    def gather(self, ctx):
+        if not ctx.joinable(All("parts")):
+            return ctx.pending()
+        return ctx.join(All("parts"), to="scale")
 
-    @state
-    async def ask(self, ctx, data):
-        data["left"] = (await ctx.read("sum", by="left")).payload["value"]
-        kids = {k["name"]: k["result"] for k in await ctx.children()}
-        data["right"] = kids["right"]
-        return Wait(
-            answer={"name": "scale", "question": "Multiply by?", "schema": {"type": "integer"}},
-            then="finish",
-        )
+    @state(to=["multiply"], uses={ask: 1})
+    def scale(self, ctx):
+        ctx.data["sum"] = sum(ctx.results("parts"))
+        return ctx.emit(self.ask(question="Multiply by?", schema={"type": "integer"}), label="factor", to="multiply")
 
-    @state
-    async def finish(self, ctx, data):
-        return Done({"total": (data["left"] + data["right"]) * ctx.woke["answer"]})
+    @state(to=[FINISH])
+    def multiply(self, ctx):
+        f = ctx.promises("factor")
+        if not f.all_resolved:
+            return ctx.pending()
+        return ctx.finish({"total": ctx.data["sum"] * f[0].value})
 
 
 class Writer(Agent):
     name = "demo:writer"
     version = "1.0.0"
-    requires = {"files:note": "^1"}
     workspace = "write"
-    start = "write"
+    write = effect_ref("files:note", "^1")
 
-    @state
-    async def write(self, ctx, data):
-        return Done(await ctx.effect("files:note", path="notes/a.txt", text=ctx.input["text"]))
+    @state(start=True, to=["done"], uses={write: 1})
+    def go(self, ctx):
+        return ctx.emit(self.write(path="notes/a.txt", text=ctx.input["text"]), label="w", to="done")
+
+    @state(to=[FINISH])
+    def done(self, ctx):
+        w = ctx.promises("w")
+        return ctx.finish(w[0].value) if w.all_resolved else ctx.pending()
 
 
 class Careful(Agent):
+    """An effect error reaches the agent as a failed promise with its class."""
+
     name = "demo:careful"
     version = "1.0.0"
-    requires = {"demo:fail": "^1"}
-    start = "try_it"
+    bad = effect_ref("demo:fail", "^1")
 
-    @state
-    async def try_it(self, ctx, data):
-        try:
-            await ctx.effect("demo:fail", why="no stock")
-        except EffectError as exc:
-            return Done({"kind": exc.kind, "message": str(exc)})
-        return Done("unexpected")
+    @state(start=True, to=["check"], uses={bad: 1})
+    def try_it(self, ctx):
+        return ctx.emit(self.bad(why="no stock"), label="try", to="check")
+
+    @state(to=[FINISH])
+    def check(self, ctx):
+        t = ctx.promises("try")
+        if not t.all_resolved:
+            return ctx.pending()
+        return ctx.finish({"status": t[0].status, "error": t[0].error})
+
+
+class Race(Agent):
+    """First of three adders wins; a timer bounds the wait; the losers are cancelled."""
+
+    name = "demo:race"
+    version = "1.0.0"
+    plus = effect_ref("math:add", "^1")
+
+    @state(start=True, to=["arm"], uses={plus: 3})
+    def go(self, ctx):
+        return ctx.emit([self.plus(a=i, b=i) for i in range(3)], label="tries", to="arm")
+
+    @state(to=["wait"])
+    def arm(self, ctx):
+        return ctx.emit(timer(30), label="deadline", to="wait")
+
+    @state(to=["take", "late"])
+    def wait(self, ctx):
+        if ctx.joinable(First("tries")):
+            return ctx.join(First("tries"), to="take")
+        if ctx.joinable(All("deadline")):
+            return ctx.join(All("deadline"), to="late")
+        return ctx.pending()
+
+    @state(to=[FINISH])
+    def take(self, ctx):
+        return ctx.finish({"first": ctx.results("tries")})
+
+    @state(to=[FAIL])
+    def late(self, ctx):
+        return ctx.fail("too late")
 
 
 class Counter(Agent):
@@ -118,28 +163,35 @@ class Counter(Agent):
 
     name = "demo:counter"
     version = "1.0.0"
-    requires = {"demo:count": "^1"}
-    start = "go"
+    counter = effect_ref("demo:count", "^1")
 
-    @state
-    async def go(self, ctx, data):
-        n = await ctx.effect("demo:count", name=ctx.run_id)
+    @state(start=True, to=["done"], uses={counter: 1})
+    def go(self, ctx):
+        return ctx.emit(self.counter(name=ctx.run), label="n", to="done")
+
+    @state(to=[FINISH])
+    def done(self, ctx):
+        n = ctx.promises("n")
+        if not n.all_resolved:
+            return ctx.pending()
         if os.environ.get("DEMO_HANG"):
-            Path(os.environ["DEMO_COUNTS"], ctx.run_id + ".hanging").write_text("1")
-            import asyncio
+            Path(os.environ["DEMO_COUNTS"], ctx.run + ".hanging").write_text("1")
+            import time
 
-            await asyncio.sleep(3600)
-        return Done(n)
+            time.sleep(3600)
+        return ctx.finish(n[0].value)
 
 
 class Keys(Agent):
     name = "demo:keys"
     version = "1.0.0"
-    requires = {"demo:key": "^1"}
-    start = "go"
+    k = effect_ref("demo:key", "^1")
 
-    @state
-    async def go(self, ctx, data):
-        first = await ctx.effect("demo:key")
-        named = await ctx.effect("demo:key", key="order-7")
-        return Done([first, named])
+    @state(start=True, to=["done"], uses={k: 2})
+    def go(self, ctx):
+        return ctx.emit([self.k(), self.k()], label="keys", to="done")
+
+    @state(to=[FINISH])
+    def done(self, ctx):
+        ks = ctx.promises("keys")
+        return ctx.finish(ks.values()) if ks.all_resolved else ctx.pending()

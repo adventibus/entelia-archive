@@ -1,202 +1,250 @@
-"""Writing an agent: a class of `@state` methods, each returning what happens next.
+"""Declaring an agent (docs/plans/0.0.5.md §1, §3): a graph of states. A state's decorator declares
+only what it MAY do — the states it may go to and the effects and agents it may start — and its body
+decides, returning exactly one transition (or pending):
 
-    class Total(Agent):
-        name = "demo:total"
+    class Research(Agent):
+        name = "research"
         version = "1.0.0"
-        requires = {"math:add": "^1"}        # effects this agent may call (version ranges)
-        spawns = ["demo:add"]
-        start = "split"
+        web = effect_ref("search:web", "^1")
+        reviewer = agent_ref("reviewer", "^1")
 
-        @state
-        async def split(self, ctx, data):
-            data["sum"] = await ctx.effect("math:add", a=1, b=2)
-            return Spawn({"left": ("demo:add", {"a": 1})}, then="wait")
+        @state(start=True, to=["gather", FINISH], uses={web: 8})
+        def plan(self, ctx):
+            if not ctx.input.get("queries"):
+                return ctx.finish([])
+            return ctx.emit([self.web(q=q) for q in ctx.input["queries"]], label="search", to="gather")
 
-        @state
-        async def wait(self, ctx, data):
-            return Wait(join=["left"], then="done")
-
-        @state
-        async def done(self, ctx, data):
-            return Done({"sum": data["sum"]})
-
-A state returns a state name, `Spawn`, `Wait`, `Done` or `Done(result)`; raising is a fault.
-Nothing durable lives on `self`: later states see only `data` (and `ctx.woke` in the state a wait
-woke). The engine owns every decision; the worker runs one state and reports what it asked for.
+The class compiles to a canonical definition (`Research.definition()`) the engine compiles again
+and checks; the SDK makes no decision the engine owns.
 """
 
 from __future__ import annotations
 
 import inspect
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
-from .protocol import digest
+from .protocol import canonical, digest as hex_digest
+
+FINISH = "finish"
+FAIL = "fail"
 
 
 class AgentDefinitionError(TypeError):
-    """An agent class or a state's result does not follow the rules."""
-
-
-class ChildFailed(RuntimeError):
-    """Raised by an agent whose required child did not succeed (a join does not promise it)."""
-
-
-def state(fn):
-    """Register a method as a state."""
-    fn.__entelia_state__ = True
-    return fn
+    """An agent class does not follow the rules."""
 
 
 @dataclass(frozen=True)
-class Spawn:
-    """Start children (`{name: (agent, input)}`) and go to `then`."""
+class Call:
+    """One invocation of an effect import, as an item of `ctx.emit`."""
 
-    children: dict[str, tuple[str, dict[str, Any]]]
-    then: str
+    alias: str
+    args: dict[str, Any]
 
-
-@dataclass(frozen=True)
-class Wait:
-    """Wait for children (`join`), a person (`answer`) or time (`sleep` seconds), then go to
-    `then`. A join may also end at `timeout` or when a message arrives (`messages`)."""
-
-    then: str
-    join: list[str] | None = None
-    answer: dict[str, Any] | None = None  # {name, question, schema?, default?, timeout?}
-    sleep: float | None = None
-    on_fault: str | None = None
-    timeout: float | None = None
-    messages: bool = False
+    def item(self) -> dict[str, Any]:
+        return {"kind": "effect", "import": self.alias, "args": self.args}
 
 
 @dataclass(frozen=True)
-class Finish:
-    """The agent is done, with a result (JSON)."""
+class Timer:
+    """A timer, as an item of `ctx.emit` (its promise resolves ok when it fires)."""
 
-    result: Any = None
+    seconds: float
 
-
-class _Done(Finish):
-    def __call__(self, result: Any = None) -> Finish:
-        return Finish(result)
-
-    def __repr__(self) -> str:
-        return "Done"
+    def item(self) -> dict[str, Any]:
+        s = self.seconds
+        return {"kind": "timer", "seconds": int(s) if float(s).is_integer() else s}
 
 
-#: `return Done` ends the agent; `return Done(result)` ends it with a result.
-Done = _Done()
+def timer(seconds: float) -> Timer:
+    return Timer(seconds)
 
-WORKSPACE_MODES = ("none", "optional", "read", "write")
+
+@dataclass(frozen=True)
+class Child:
+    """One child of an agent import, as an item of `ctx.spawn`."""
+
+    alias: str
+    input: dict[str, Any]
+
+    def item(self) -> dict[str, Any]:
+        return {"import": self.alias, "input": self.input}
+
+
+class _Ref:
+    kind = ""
+
+    def __init__(self, name: str, range: str = "*") -> None:
+        self.name = name
+        self.range = range
+        self.alias: str | None = None
+
+    def __set_name__(self, owner: type, alias: str) -> None:
+        self.alias = alias
+
+    def spec(self) -> dict[str, str]:
+        return {self.kind: self.name, "range": self.range}
+
+
+class EffectRef(_Ref):
+    """An effect the agent imports; calling it describes an invocation for `ctx.emit`."""
+
+    kind = "effect"
+
+    def __call__(self, **args: Any) -> Call:
+        return Call(self.alias or self.name, args)
+
+
+class AgentRef(_Ref):
+    """An agent the agent imports; calling it describes a child for `ctx.spawn`."""
+
+    kind = "agent"
+
+    def __call__(self, **input: Any) -> Child:
+        return Child(self.alias or self.name, input)
+
+
+def effect_ref(name: str, range: str = "*") -> EffectRef:
+    return EffectRef(name, range)
+
+
+def agent_ref(name: str, range: str = "*") -> AgentRef:
+    return AgentRef(name, range)
+
+
+@dataclass
+class StateDecl:
+    to: list[str]
+    uses: dict[Any, int] = field(default_factory=dict)
+    start: bool = False
+
+
+def state(*, to: list[str] | tuple[str, ...], uses: dict[Any, int] | None = None, start: bool = False):
+    """Declare a method as a state: `to` the states it may go to (and FINISH, FAIL), `uses` the
+    imports it may start with a maximum per transition."""
+
+    def mark(fn):
+        fn.__entelia_state__ = StateDecl(list(to), dict(uses or {}), start)
+        return fn
+
+    return mark
+
+
+WORKSPACE_ACCESS = ("none", "read", "write")
 
 
 class Agent:
-    """A state machine. Subclasses set `name`, `version` and `start`, and may declare
-    `requires`/`optional` (effects by version range), `spawns`, `workspace`, `input_schema`."""
+    """A graph of states. Subclasses set `name`, `version`, import attributes and `@state` methods."""
 
     name: ClassVar[str]
     version: ClassVar[str] = "0.1.0"
-    start: ClassVar[str]
     description: ClassVar[str] = ""
-    requires: ClassVar[dict[str, str]] = {}
-    optional: ClassVar[dict[str, str]] = {}
-    spawns: ClassVar[list[str]] = []
-    workspace: ClassVar[str] = "optional"
+    workspace: ClassVar[str] = "none"
     input_schema: ClassVar[dict[str, Any] | None] = None
 
     @classmethod
-    def states(cls) -> dict[str, Any]:
+    def _states(cls) -> dict[str, Any]:
         found: dict[str, Any] = {}
         for klass in reversed(cls.__mro__):
             for key, value in vars(klass).items():
-                if getattr(value, "__entelia_state__", False):
+                if getattr(value, "__entelia_state__", None) is not None:
                     found[key] = value
         return found
 
     @classmethod
-    def check(cls) -> None:
-        states = cls.states()
+    def _imports(cls) -> dict[str, _Ref]:
+        found: dict[str, _Ref] = {}
+        for klass in reversed(cls.__mro__):
+            for key, value in vars(klass).items():
+                if isinstance(value, _Ref):
+                    found[key] = value
+        return found
+
+    @classmethod
+    def _start(cls) -> str:
+        starts = [n for n, f in cls._states().items() if f.__entelia_state__.start]
+        if len(starts) != 1:
+            raise AgentDefinitionError(f"{cls.__name__}: exactly one state is the start (found {starts})")
+        return starts[0]
+
+    @classmethod
+    def _alias(cls, key: Any) -> str:
+        if isinstance(key, _Ref):
+            if key.alias is None:
+                raise AgentDefinitionError(f"{cls.__name__}: {key.name} is not a class attribute")
+            return key.alias
+        return str(key)
+
+    @classmethod
+    def _check(cls) -> None:
+        """Local checks, with clear messages (the engine compiles the definition again)."""
         if not getattr(cls, "name", None):
             raise AgentDefinitionError(f"{cls.__name__} has no name")
-        if getattr(cls, "start", None) not in states:
-            raise AgentDefinitionError(f"{cls.__name__}.start names no state: {cls.start!r}")
-        if cls.workspace not in WORKSPACE_MODES:
-            raise AgentDefinitionError(f"{cls.__name__}.workspace is one of {WORKSPACE_MODES}")
+        if cls.workspace not in WORKSPACE_ACCESS:
+            raise AgentDefinitionError(f"{cls.__name__}.workspace is one of {WORKSPACE_ACCESS}")
+        states = cls._states()
+        if not states:
+            raise AgentDefinitionError(f"{cls.__name__} has no @state")
+        cls._start()
+        imports = cls._imports()
+        for s, fn in states.items():
+            if s in (FINISH, FAIL) or s.startswith("_") or hasattr(Agent, s):
+                raise AgentDefinitionError(f"{cls.__name__}: {s!r} is reserved, not a state name")
+            d = fn.__entelia_state__
+            for t in d.to:
+                if t not in states and t not in (FINISH, FAIL):
+                    raise AgentDefinitionError(f"{cls.__name__}.{s}: to {t!r} is not a state, FINISH or FAIL")
+            if not d.to:
+                raise AgentDefinitionError(f"{cls.__name__}.{s}: a state goes somewhere (to=[...])")
+            for k, n in d.uses.items():
+                if cls._alias(k) not in imports:
+                    raise AgentDefinitionError(f"{cls.__name__}.{s}: uses {cls._alias(k)!r}, which is not an import")
+                if not isinstance(n, int) or n < 1:
+                    raise AgentDefinitionError(f"{cls.__name__}.{s}: the maximum for {cls._alias(k)!r} is at least 1")
 
     @classmethod
     def definition(cls) -> dict[str, Any]:
-        """The definition this agent registers (protocol §3.1). The digest covers the declaration;
-        a changed declaration under the same version is refused by the engine."""
-        cls.check()
-        names = list(cls.states())
-        declared = {
+        """The canonical definition (the same bytes from every SDK)."""
+        cls._check()
+        doc = inspect.cleandoc(cls.__dict__.get("__doc__") or "").split("\n\n")[0]
+        d: dict[str, Any] = {
             "kind": "agent",
             "name": cls.name,
             "version": cls.version,
-            "description": cls.description
-            or inspect.cleandoc(cls.__dict__.get("__doc__") or "").split("\n\n")[0],
-            "states": [cls.start, *[s for s in names if s != cls.start]],
-            "start": cls.start,
-            "requires": dict(cls.requires),
-            "optional": dict(cls.optional),
-            "spawns": list(cls.spawns),
+            "description": cls.description or doc,
             "workspace": cls.workspace,
             "input_schema": cls.input_schema,
+            "imports": {a: r.spec() for a, r in sorted(cls._imports().items())},
+            "start": cls._start(),
+            "states": {
+                s: {"to": list(fn.__entelia_state__.to),
+                    "uses": {cls._alias(k): n for k, n in fn.__entelia_state__.uses.items()}}  # fmt: skip
+                for s, fn in cls._states().items()
+            },
         }
-        return {**declared, "digest": "sha256:" + digest(declared)}
+        return d
 
+    @classmethod
+    def digest(cls) -> str:
+        return "sha256:" + hex_digest(cls.definition())
 
-def outcome_of(agent: type[Agent], result: Any) -> tuple[dict[str, Any], dict[str, Any]]:
-    """(outcome, spawns) of a state's return value, for `complete` (protocol §6.2)."""
-    states = agent.states()
-
-    def known(name: str | None, what: str) -> str | None:
-        if name is not None and name not in states:
-            raise AgentDefinitionError(f"{agent.__name__}: {what} names no state: {name!r}")
-        return name
-
-    if isinstance(result, Finish):
-        return {"finish": result.result}, {}
-    if isinstance(result, str):
-        return {"goto": known(result, "the next state")}, {}
-    if isinstance(result, Spawn):
-        spawns = {
-            name: {"agent": child[0], "input": child[1] if len(child) > 1 else {}}
-            for name, child in result.children.items()
-        }
-        return {"goto": known(result.then, "Spawn.then")}, spawns
-    if isinstance(result, Wait):
-        chosen = [k for k in ("join", "answer", "sleep") if getattr(result, k) is not None]
-        if len(chosen) != 1:
-            raise AgentDefinitionError(f"{agent.__name__}: a Wait has one of join/answer/sleep")
-        known(result.then, "Wait.then")
-        known(result.on_fault, "Wait.on_fault")
-        if chosen[0] == "join":
-            wait: dict[str, Any] = {
-                "join": list(result.join or []),
-                "on_fault": result.on_fault,
-                "timeout": result.timeout,
-                "messages": result.messages,
-            }
-        elif chosen[0] == "answer":
-            if "name" not in (result.answer or {}):
-                raise AgentDefinitionError(f"{agent.__name__}: a question has a name")
-            wait = {"answer": dict(result.answer or {})}
-        else:
-            wait = {"sleep": result.sleep}
-        return {"wait": wait, "then": result.then}, {}
-    raise AgentDefinitionError(f"{agent.__name__}: a state returned {result!r}")
+    @classmethod
+    def canonical(cls) -> bytes:
+        return canonical(cls.definition())
 
 
 __all__ = [
+    "FAIL",
+    "FINISH",
     "Agent",
     "AgentDefinitionError",
-    "ChildFailed",
-    "Done",
-    "Finish",
-    "Spawn",
-    "Wait",
-    "outcome_of",
+    "AgentRef",
+    "Call",
+    "Child",
+    "EffectRef",
+    "Timer",
+    "agent_ref",
+    "effect_ref",
     "state",
+    "timer",
 ]

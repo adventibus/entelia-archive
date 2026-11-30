@@ -1,6 +1,6 @@
 [project]
 name = "entelia"
-version = "0.0.3"
+version = "0.0.5"
 description = "The Python SDK for entelia: durable agents and effects on one engine"
 readme = "README.md"
 requires-python = ">=3.11"

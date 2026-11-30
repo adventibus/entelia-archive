@@ -1,25 +1,30 @@
-"""Effects: the outside world an agent reaches through the engine (`ctx.effect`).
+"""Effects: the outside world, reached only through the engine (docs/plans/0.0.5.md §3.3).
 
-    @effect("math:add", policy="read_only")
+    @effect("math:add", policy="read_only", version="1.0.0")
     async def add(a: float, b: float) -> float:
         return a + b
 
-    @effect("files:write", policy="idempotent", workspace="write")
-    def write(ctx: EffectContext, path: str, text: str) -> str:   # blocking: runs in a thread
-        ctx.workspace.write(path, text)
-        return path
+    @effect("pay:charge", policy="non_repeatable", version="1.0.0", reconcile=True)
+    async def charge(ctx: EffectContext, amount: int) -> dict:
+        return await provider.charge(amount, idempotency_key=ctx.key)
 
-An effect is named `<namespace>:<operation>` and declares its policy, which says what a repeat
-means; there is no default, because a wrong one breaks recovery:
+    @charge.reconcile
+    async def _(ctx: EffectContext) -> Applied | Absent:
+        found = await provider.lookup(ctx.key)
+        return Applied(found) if found else Absent()
+
+An agent never calls an effect: its transition emits an invocation, which the engine hands to a
+worker serving the effect after the transition commits. The policy says what a repeat means (there
+is no default, because a wrong one breaks recovery):
 
     read_only       no side effect: run again freely
-    idempotent      running twice is the same as once: a recorded result is reused
-    deduplicated    the effect takes the invocation key (`ctx.key`) and deduplicates by it
-    non_repeatable  sent at most once: a rerun that finds it sent or unknown is blocked until an
-                    operator resolves it
+    idempotent      running twice is the same as once
+    deduplicated    the effect takes the invocation key (`ctx.key`) and applies each key once
+    non_repeatable  run at most once; a lost run is Unknown, never re-run by the engine
 
-The input schema comes from the signature, the output schema from the return annotation. A
-parameter named `ctx` (or annotated `EffectContext`) receives the invocation's context.
+The result is written to the object the engine grants (never sent inline) and reported by
+reference. The input schema comes from the signature, the output schema from the return annotation.
+A parameter named `ctx` (or annotated `EffectContext`) receives the invocation's context.
 """
 
 from __future__ import annotations
@@ -48,14 +53,6 @@ class EffectError(RuntimeError):
         return {"class": self.kind, "message": str(self), "details": self.details}
 
 
-class EffectBlocked(EffectError):
-    """A non-repeatable effect may have run already: the step cannot go on until an operator
-    resolves the invocation. The engine faults the step whatever the state does."""
-
-    def __init__(self, message: str) -> None:
-        super().__init__(message, "blocked")
-
-
 @dataclass
 class EffectContext:
     """What an effect sees of its invocation."""
@@ -65,12 +62,33 @@ class EffectContext:
     version: str
     key: str
     run: str
-    agent: str
-    policy: dict[str, Any]
+    attempt: int
+    args: dict[str, Any] = field(default_factory=dict)
     workspace: Workspace | None = None
-    progress: Callable[[str, float | None], None] = field(
-        default=lambda message, fraction=None: None
-    )
+    progress: Callable[[str, float | None], None] = field(default=lambda message, fraction=None: None)
+    _cancelled: list[bool] = field(default_factory=lambda: [False])
+
+    @property
+    def cancelled(self) -> bool:
+        """The agent cancelled this invocation (a request: stop if you can)."""
+        return self._cancelled[0]
+
+    @property
+    def agent(self) -> str:
+        return self.invocation.rpartition("/")[0]
+
+
+@dataclass(frozen=True)
+class Applied:
+    """A reconcile answer: the key was applied; this is that execution's result (or failure)."""
+
+    result: Any = None
+    failed: bool = False
+
+
+@dataclass(frozen=True)
+class Absent:
+    """A reconcile answer: the key was never applied, and the provider now refuses it."""
 
 
 @dataclass(frozen=True)
@@ -80,6 +98,7 @@ class EffectDefinition:
     policy: str
     timeout: float
     workspace: str
+    reconcile: bool
     description: str
     input_schema: dict[str, Any]
     output_schema: dict[str, Any] | None
@@ -87,18 +106,22 @@ class EffectDefinition:
     context_parameter: str | None
 
     def definition(self) -> dict[str, Any]:
-        """The definition this effect registers (protocol §3.2)."""
-        declared = {
+        """The canonical definition this effect publishes."""
+        return {
             "kind": "effect",
             "name": self.name,
             "version": self.version,
             "description": self.description,
             "input_schema": self.input_schema,
             "output_schema": self.output_schema,
-            "policy": {"kind": self.policy, "timeout": self.timeout},
+            "policy": self.policy,
+            "reconcile": self.reconcile,
+            "timeout": self.timeout,
             "workspace": self.workspace,
         }
-        return {**declared, "digest": "sha256:" + digest(declared)}
+
+    def digest(self) -> str:
+        return "sha256:" + digest(self.definition())
 
 
 def _context_parameter(fn: Callable[..., Any], hints: dict[str, Any]) -> str | None:
@@ -140,6 +163,7 @@ def effect(
     timeout: float = 60.0,
     description: str | None = None,
     input_schema: dict[str, Any] | None = None,
+    reconcile: bool = False,
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """Declare a function as an effect; a `Worker` given it serves it."""
     if ":" not in name:
@@ -158,12 +182,21 @@ def effect(
             policy=policy,
             timeout=timeout,
             workspace=workspace,
+            reconcile=reconcile,
             description=(description or inspect.getdoc(fn) or "").strip(),
             input_schema=input_schema or found_input,
             output_schema=output,
             fn=fn,
             context_parameter=_context_parameter(fn, hints),
         )
+
+        def set_reconcile(check: Callable[..., Any]) -> Callable[..., Any]:
+            if not reconcile:
+                raise ValueError(f"{name}: declare reconcile=True to give it a reconcile hook")
+            fn.__entelia_reconcile__ = check  # type: ignore[attr-defined]
+            return check
+
+        fn.reconcile = set_reconcile  # type: ignore[attr-defined]
         return fn
 
     return decorate
@@ -180,7 +213,8 @@ def definition_of(fn: Any) -> EffectDefinition:
 
 __all__ = [
     "POLICIES",
-    "EffectBlocked",
+    "Absent",
+    "Applied",
     "EffectContext",
     "EffectDefinition",
     "EffectError",

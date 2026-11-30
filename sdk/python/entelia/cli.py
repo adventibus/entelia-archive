@@ -1,12 +1,13 @@
 """`entelia`: workers, the standalone runtime, the engine binary, and the management API.
 
-    entelia worker --url URL --agents mypkg.agents --effects mypkg.effects [--ipc]
+    entelia [--url URL] worker --agents mypkg.agents --effects mypkg.effects
     entelia runtime --config runtime.yaml
     entelia engine install [--server] | path | serve ARGS...
     entelia run AGENT --input '{"a": 1}' [--wait]
-    entelia runs | status RUN | questions [RUN] | answer QUESTION VALUE | signal RUN SIGNAL
-    entelia agents | effects | workers | capabilities | metrics
-    entelia token add NAME --scope read | --worker
+    entelia runs | status RUN | promises RUN | tasks | answer RUN INVOCATION VALUE
+    entelia signal RUN SIGNAL [--agent A] [--message JSON] | decide RUN INVOCATION ok|fail [VALUE]
+    entelia publish mypkg.agents | compile mypkg.agents:Name
+    entelia agents | effects | workers | capabilities
 
 The engine URL comes from --url, then $ENTELIA_URL, then http://127.0.0.1:8080; the token from
 --token, then $ENTELIA_TOKEN.
@@ -26,6 +27,7 @@ from typing import Any
 
 from .agent import Agent
 from .client import ApiError, Client
+from .effect import definition_of
 
 
 def load(spec: str, *, agents: bool) -> list[Any]:
@@ -70,12 +72,8 @@ def main(argv: list[str] | None = None) -> int:
     w = sub.add_parser("worker", help="run agents and serve effects for an engine")
     w.add_argument("--agents", action="append", default=[], help="module or module:Name,Other")
     w.add_argument("--effects", action="append", default=[], help="module or module:name,other")
-    w.add_argument("--concurrency", type=int, default=4)
-    w.add_argument("--listen", default="127.0.0.1:0", help="data-plane address for effects")
-    w.add_argument("--advertise", default=None, help="the data-plane URL agents reach")
-    w.add_argument(
-        "--ipc", nargs="?", const=True, default=None, help="serve effects on a Unix socket"
-    )
+    w.add_argument("--steps", type=int, default=4, help="states run at once")
+    w.add_argument("--invocations", type=int, default=16, help="effects run at once")
     w.add_argument("--path", action="append", default=[], help="add to sys.path first")
     w.add_argument("--worker-id", default=None, help="how the engine and the app name this worker")
     w.add_argument("--mcp", default=None, help="a YAML file of MCP servers whose tools to serve")
@@ -96,25 +94,27 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--timeout", type=float, default=600)
 
     sub.add_parser("runs")
-    st = sub.add_parser("status")
-    st.add_argument("run")
-    q = sub.add_parser("questions")
-    q.add_argument("run", nargs="?")
+    for name in ("status", "promises"):
+        sub.add_parser(name).add_argument("run")
+    sub.add_parser("tasks")
     a = sub.add_parser("answer")
-    a.add_argument("question")
+    a.add_argument("run")
+    a.add_argument("invocation")
     a.add_argument("value")
+    d = sub.add_parser("decide")
+    d.add_argument("run")
+    d.add_argument("invocation")
+    d.add_argument("outcome", choices=["ok", "fail"])
+    d.add_argument("value", nargs="?")
     s = sub.add_parser("signal")
     s.add_argument("run")
-    s.add_argument("signal")
+    s.add_argument("signal", choices=["STOP", "CONT", "TERM", "KILL", "USR"])
+    s.add_argument("--agent", default=None)
     s.add_argument("--message", default=None)
-    for name in ("agents", "effects", "workers", "capabilities", "metrics"):
+    for name in ("publish", "compile"):
+        sub.add_parser(name).add_argument("spec", help="module or module:Name (agents and effects)")
+    for name in ("agents", "effects", "workers", "capabilities"):
         sub.add_parser(name)
-    t = sub.add_parser("token")
-    t.add_argument("action", choices=["add", "list", "revoke"])
-    t.add_argument("name", nargs="?")
-    t.add_argument("--scope", action="append", default=[])
-    t.add_argument("--worker", action="store_true")
-    t.add_argument("--prefix", default=None)
 
     args = parser.parse_args(argv)
 
@@ -139,8 +139,7 @@ def main(argv: list[str] | None = None) -> int:
                         servers = yaml.safe_load(f) or {}
                     served += (await stack.enter_async_context(McpEffects(servers))).effects
                 worker = Worker(args.url, agents=agents, effects=served, token=args.token, worker_id=args.worker_id,
-                                concurrency=args.concurrency, listen=args.listen,
-                                advertise=args.advertise, ipc=args.ipc)  # fmt: skip
+                                steps=args.steps, invocations=args.invocations)  # fmt: skip
                 print(
                     f"entelia worker: {len(agents)} agents, {len(served)} effects -> {args.url}",
                     flush=True,
@@ -177,23 +176,25 @@ def main(argv: list[str] | None = None) -> int:
             _print(client.runs())
         elif args.command == "status":
             _print(client.run(args.run))
-        elif args.command == "questions":
-            _print(client.questions(args.run))
+        elif args.command == "promises":
+            _print(client.promises(args.run))
+        elif args.command == "tasks":
+            _print(client.tasks())
         elif args.command == "answer":
-            client.answer(args.question, _value(args.value))
+            _print(client.answer(args.run, args.invocation, _value(args.value)))
+        elif args.command == "decide":
+            _print(client.decide(args.run, args.invocation, args.outcome, _value(args.value) if args.value else None))
         elif args.command == "signal":
-            client.signal(
-                args.run, args.signal, message=_value(args.message) if args.message else None
-            )
-        elif args.command == "token":
-            if args.action == "add":
-                _print(
-                    client.add_token(args.name, args.scope, worker=args.worker, prefix=args.prefix)
-                )
-            elif args.action == "list":
-                _print(client.tokens())
+            message = _value(args.message) if args.message else None
+            _print(client.signal(args.run, args.signal, agent=args.agent, message=message))
+        elif args.command in ("publish", "compile"):
+            sys.path.insert(0, os.getcwd())
+            found = {id(x): x for x in [*load(args.spec, agents=True), *load(args.spec, agents=False)]}.values()
+            defs = [x.definition() if inspect.isclass(x) else definition_of(x).definition() for x in found]
+            if args.command == "publish":
+                _print(client.publish(*defs))
             else:
-                client.revoke_token(args.name)
+                _print([client.compile(d) for d in defs])
         else:
             _print(getattr(client, args.command)())
     except ApiError as exc:

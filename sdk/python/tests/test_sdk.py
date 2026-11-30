@@ -1,10 +1,8 @@
-"""The Python SDK on a real engine: agents and effects in this process, in worker processes,
-over HTTP and IPC, and the standalone Runtime Manager."""
+"""The Python SDK on a real engine: agents and effects in this process and in worker processes."""
 
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 import subprocess
 import sys
@@ -12,127 +10,168 @@ import time
 from pathlib import Path
 
 import demo
-import httpx
 import pytest
 
-from entelia import Client, Worker
+from entelia import Client
+from entelia.context import Context, TransitionError
 from entelia.engine import EngineProcess
 from entelia.testing import engine_available, runtime
 
-pytestmark = pytest.mark.skipif(not engine_available(), reason="build the engine first")
 ROOT = Path(__file__).resolve().parent  # where `demo` is importable
 EVERYTHING = dict(
-    agents=[demo.Add, demo.Total, demo.Writer, demo.Careful, demo.Keys],
+    agents=[demo.Add, demo.Total, demo.Writer, demo.Careful, demo.Keys, demo.Race],
     effects=[demo.add, demo.note, demo.fail, demo.key],
 )
+needs_engine = pytest.mark.skipif(not engine_available(), reason="build the engine first")
 
 
-async def test_spawn_join_artifacts_and_a_question(tmp_path):
+# ---- without an engine: the definitions and the context ------------------------------------
+
+
+def test_a_definition_is_canonical_and_declares_only_what_may_happen():
+    d = demo.Total.definition()
+    assert d["start"] == "split"
+    assert d["states"]["split"] == {"to": ["gather"], "uses": {"adder": 2}}
+    assert d["imports"] == {"adder": {"agent": "demo:add", "range": "^1"}, "ask": {"effect": "human:ask", "range": "^1"}}
+    assert demo.Total.digest() == demo.Total.digest() and demo.Total.digest().startswith("sha256:")
+
+
+def _task(state, promises=None, decl=None, data=None):
+    return {"run": "r", "agent": "r", "state": state, "step": 3, "input": {}, "data": data or {},
+            "declaration": decl or {"to": ["next"], "uses": {"plus": 2}},
+            "snapshot": {"seq": 1, "promises": promises or {}, "messages": []}}  # fmt: skip
+
+
+def test_the_context_checks_the_declaration_and_joins():
+    ps = {
+        "r/1.0": {"kind": "effect", "status": "ok", "label": "x", "value": {"inline": 1}, "rs": 2, "joined": None},
+        "r/1.1": {"kind": "effect", "status": "ok", "label": "x", "value": {"inline": 2}, "rs": 1, "joined": None},
+        "r/1.2": {"kind": "effect", "status": "pending", "label": "x", "rs": 0, "joined": None},
+    }
+    ctx = Context(_task("s", ps))
+    assert not ctx.joinable(demo.All("x"))
+    assert ctx.evaluate(demo.First("x")) == (True, ["r/1.1"])  # resolved earliest
+    t = ctx.join(demo.First("x"), to="next")
+    assert t.body["transition"]["action"] == {"kind": "join", "cond": {"comb": "and", "rules": [
+        {"op": "first", "sel": {"label": "x", "kind": None, "joined": "any", "ids": None}}]}}  # fmt: skip
+    with pytest.raises(TransitionError):
+        ctx.go("elsewhere")
+    with pytest.raises(TransitionError):
+        ctx.emit([demo.Add.plus(a=1, b=2)] * 3, label="y", to="next")  # three of at most two
+    with pytest.raises(TransitionError):
+        ctx.join(demo.All("x"), to="next")  # does not hold
+    assert [p.id for p in ctx.promises("x").unjoined().resolved()] == ["r/1.0", "r/1.1"]
+
+
+# ---- on an engine --------------------------------------------------------------------------
+
+
+@needs_engine
+async def test_spawn_join_and_a_human_task(tmp_path):
     async with runtime(tmp_path, **EVERYTHING) as rt:
         run = await rt.start("demo:total", run="t1")
         row = await rt.wait(run)
-        [question] = await rt.questions(run)
-        assert question["question"] == "Multiply by?" and row["view"] == "suspended"
-        await rt.answer(question["question_id"], 10)
+        assert row["status"] == "attention"
+        [task] = await rt.tasks()
+        assert task["question"] == "Multiply by?"
+        await rt.answer(run, task["id"], 10)
         assert await rt.result(run) == {"total": 100}
-        tree = (await rt.client.run(run))["tree"]
-        assert sorted(r["status"] for r in tree) == ["succeeded"] * 3
-        kinds = sorted(a["kind"] for a in await rt.client.artifacts(run))
-        assert kinds == ["sum", "sum"]
+        detail = await rt.client.run(run)
+        assert sorted(a["life"] for a in detail["agents"]) == ["done"] * 3
 
 
+@needs_engine
 async def test_an_effect_writes_in_the_runs_workspace(tmp_path):
     async with runtime(tmp_path, **EVERYTHING) as rt:
         run = await rt.start("demo:writer", {"text": "hello"})
         assert await rt.result(run) == "notes/a.txt"
-        workspace = (await rt.client.run(run))["workspace"]
-        assert "hello" in await rt.client.file(workspace, "notes/a.txt")
 
 
+@needs_engine
 async def test_an_effect_error_reaches_the_agent_with_its_class(tmp_path):
     async with runtime(tmp_path, **EVERYTHING) as rt:
         run = await rt.start("demo:careful")
-        assert await rt.result(run) == {"kind": "rejected", "message": "no stock"}
-        [inv] = await rt.client.invocations(run)
-        assert inv["status"] == "failed"
+        out = await rt.result(run)
+        assert out["status"] == "fail" and out["error"]["class"] == "refused"
 
 
-async def test_keys_name_requests(tmp_path):
+@needs_engine
+async def test_first_of_a_race_and_keys(tmp_path):
     async with runtime(tmp_path, **EVERYTHING) as rt:
-        first, named = await rt.result(await rt.start("demo:keys"))
-        assert named == "order-7" and "demo:key#1" in first
+        out = await rt.result(await rt.start("demo:race"))
+        assert len(out["first"]) == 1 and out["first"][0] in (0, 2, 4)
+        k1, k2 = await rt.result(await rt.start("demo:keys"))
+        assert k1 != k2
 
 
-async def test_effects_over_ipc_from_another_worker(tmp_path):
+@needs_engine
+def test_a_killed_worker_s_step_reruns_and_the_effect_is_not_repeated(tmp_path):
+    counts = tmp_path / "counts"
+    counts.mkdir()
     with EngineProcess(tmp_path / "data") as engine:
-        effects = Worker(engine.url, effects=[demo.add], ipc=True)
-        agents = Worker(engine.url, agents=[demo.Add])
-        async with effects, agents:
-            assert effects._connectivity["kind"] == "ipc"
-            client = Client(engine.url)
-            run = client.start("demo:add", {"a": 2, "b": 5})["run"]
-            row = await asyncio.to_thread(client.wait, run, 30)
-            assert row["result"] == 7
-            assert len(client.workers()) == 2
-
-
-async def test_an_unrunnable_run_starts_when_its_effect_arrives(tmp_path):
-    with EngineProcess(tmp_path / "data") as engine:
+        env = {**os.environ, "DEMO_COUNTS": str(counts), "PYTHONPATH": str(ROOT)}
+        cmd = [sys.executable, "-m", "entelia", "--url", engine.url, "worker", "--agents", "demo", "--effects", "demo"]
+        first = subprocess.Popen(cmd, env={**env, "DEMO_HANG": "1"}, cwd=ROOT)
         client = Client(engine.url)
-        async with Worker(engine.url, agents=[demo.Add]):
-            started = client.start("demo:add", {"a": 1, "b": 1})
-            assert started["runnable"] is False
-            assert client.run(started["run"])["view"] == "unrunnable"
-            async with Worker(engine.url, effects=[demo.add]):
-                row = await asyncio.to_thread(client.wait, started["run"], 30)
-                assert row["result"] == 2
+        try:
+            deadline = time.monotonic() + 30
+            while True:
+                try:
+                    client.start("demo:counter", run="c1")
+                    break
+                except Exception:
+                    if time.monotonic() > deadline:
+                        raise
+                    time.sleep(0.2)
+            while not (counts / "c1.hanging").exists():
+                assert time.monotonic() < deadline, "the step did not start"
+                time.sleep(0.1)
+            first.kill()
+            first.wait()
+            second = subprocess.Popen(cmd, env=env, cwd=ROOT)
+            try:
+                row = client.wait("c1", timeout=120)
+                assert row["status"] == "done" and row["result"] == 1
+                assert (counts / "c1").read_text() == "1"  # the effect ran once
+            finally:
+                second.terminate()
+                second.wait()
+        finally:
+            if first.poll() is None:
+                first.kill()
+            client.close()
+
+
+@needs_engine
+async def test_a_run_waits_for_its_effect_worker(tmp_path):
+    from entelia import Worker
+    from entelia.effect import definition_of
+
+    async with runtime(tmp_path, agents=[demo.Add], effects=[]) as rt:
+        await rt.client.publish(definition_of(demo.add).definition())
+        run = await rt.start("demo:add", {"a": 2, "b": 5})
+        await asyncio.sleep(0.5)
+        assert (await rt.client.run(run))["status"] == "running"
+        async with Worker(rt.url, effects=[demo.add], poll_wait=2):
+            assert await rt.result(run) == 7
 
 
 def _worker(url: str, *args: str, env: dict[str, str]) -> subprocess.Popen:
-    return subprocess.Popen(
-        [sys.executable, "-m", "entelia", "--url", url, "worker", *args],
-        cwd=ROOT, env={**os.environ, **env}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-    )  # fmt: skip
+    cmd = [sys.executable, "-m", "entelia", "--url", url, "worker", "--path", str(ROOT), *args]
+    return subprocess.Popen(cmd, env={**os.environ, **env}, cwd=ROOT)
 
 
-def test_a_killed_worker_s_step_reruns_and_reuses_the_recorded_effect(tmp_path):
-    counts = tmp_path / "counts"
-    counts.mkdir()
-    env = {"DEMO_COUNTS": str(counts)}
-    with EngineProcess(tmp_path / "data", env={"ENTELIA_HEARTBEAT": "0.3"}) as engine:
-        effects = _worker(engine.url, "--effects", "demo:count", env=env)
-        hanging = _worker(engine.url, "--agents", "demo:Counter", env={**env, "DEMO_HANG": "1"})
-        try:
-            client = Client(engine.url)
-            deadline = time.monotonic() + 30
-            while len(client.workers()) < 2 and time.monotonic() < deadline:
-                time.sleep(0.1)
-            run = client.start("demo:counter", run="c1")["run"]
-            deadline = time.monotonic() + 30
-            while not (counts / "c1.hanging").exists():
-                assert time.monotonic() < deadline, (
-                    hanging.stdout.read1().decode() if hanging.stdout else ""
-                )
-                time.sleep(0.1)
-            hanging.kill()
-            hanging.wait()
-            healthy = _worker(engine.url, "--agents", "demo:Counter", env=env)
-            try:
-                row = client.wait(run, 60)
-                assert row["status"] == "succeeded" and row["result"] == 1
-                assert (counts / "c1").read_text() == "1"  # the effect ran once
-            finally:
-                healthy.kill()
-        finally:
-            effects.kill()
-            hanging.kill()
-
-
+@needs_engine
 def test_the_runtime_manager_runs_and_restarts_processes(tmp_path):
-    port = __import__("entelia.engine", fromlist=["free_port"]).free_port()
-    api = __import__("entelia.engine", fromlist=["free_port"]).free_port()
+    import json
+
+    import httpx
+
+    from entelia.engine import free_port
+
+    port, api = free_port(), free_port()
     (tmp_path / "runtime.yaml").write_text(json.dumps({
-        "engine": {"data_dir": "data", "port": port, "binary": os.environ["ENTELIA_ENGINE_BIN"]},
+        "engine": {"data_dir": "data", "port": port, "binary": str(__import__("entelia.engine", fromlist=["find"]).find())},
         "api": {"port": api},
         "workers": [{"name": "all", "command": [sys.executable, "-m", "entelia", "--url", f"http://127.0.0.1:{port}",
                      "worker", "--path", str(ROOT), "--agents", "demo:Add", "--effects", "demo:add"]}],
@@ -144,10 +183,8 @@ def test_the_runtime_manager_runs_and_restarts_processes(tmp_path):
 
         def ready():
             try:
-                return (
-                    client.capabilities()["capabilities"]["process_management"]
-                    and len(client.workers()) == 1
-                )
+                caps = client.capabilities()
+                return caps["capabilities"]["process_management"] and len(client.workers()["items"]) == 1
             except Exception:
                 return False
 
@@ -156,14 +193,10 @@ def test_the_runtime_manager_runs_and_restarts_processes(tmp_path):
             assert time.monotonic() < deadline and manager.poll() is None
             time.sleep(0.2)
         processes = httpx.get(f"http://127.0.0.1:{api}/runtime/processes").json()
-        assert {p["name"]: p["status"] for p in processes} == {
-            "engine": "running",
-            "all": "running",
-        }
+        assert {p["name"]: p["status"] for p in processes} == {"engine": "running", "all": "running"}
         run = client.start("demo:add", {"a": 20, "b": 22})["run"]
         assert client.wait(run, 30)["result"] == 42
-        # a worker that dies is started again
-        os.kill(next(p["pid"] for p in processes if p["name"] == "all"), 9)
+        os.kill(next(p["pid"] for p in processes if p["name"] == "all"), 9)  # a worker that dies starts again
         deadline = time.monotonic() + 30
         while True:
             rows = httpx.get(f"http://127.0.0.1:{api}/runtime/processes").json()
@@ -172,30 +205,65 @@ def test_the_runtime_manager_runs_and_restarts_processes(tmp_path):
                 break
             assert time.monotonic() < deadline
             time.sleep(0.2)
-        stopped = httpx.post(f"http://127.0.0.1:{api}/runtime/processes/all/stop").json()
-        assert stopped["status"] == "stopped"
-        assert httpx.get(f"http://127.0.0.1:{api}/runtime/processes/all/logs").json()["lines"]
+        assert httpx.post(f"http://127.0.0.1:{api}/runtime/processes/all/stop").json()["status"] == "stopped"
     finally:
         manager.terminate()
         manager.wait(20)
 
 
-def test_the_cli_starts_and_waits(tmp_path):
+@needs_engine
+def test_the_cli_publishes_starts_signals_and_waits(tmp_path):
+    import json
+
+    def cli(*args: str) -> str:
+        out = subprocess.run([sys.executable, "-m", "entelia", "--url", engine.url, *args],
+                             capture_output=True, text=True, timeout=60, check=True, cwd=ROOT)  # fmt: skip
+        return out.stdout
+
     with EngineProcess(tmp_path / "data") as engine:
+        assert json.loads(cli("compile", "demo:Race"))[0]["ok"] is True
         worker = _worker(engine.url, "--agents", "demo:Add", "--effects", "demo:add", env={})
         try:
             client = Client(engine.url)
             deadline = time.monotonic() + 30
-            while not client.workers():
+            while not client.workers()["items"]:
                 assert time.monotonic() < deadline
                 time.sleep(0.1)
-            out = subprocess.run(
-                [sys.executable, "-m", "entelia", "--url", engine.url, "run", "demo:add", "--input", '{"a": 1, "b": 2}', "--wait"],
-                capture_output=True, text=True, timeout=60, check=True,
-            )  # fmt: skip
-            assert json.loads(out.stdout)["result"] == 3
-            listed = subprocess.run([sys.executable, "-m", "entelia", "--url", engine.url, "agents"],
-                                    capture_output=True, text=True, check=True)  # fmt: skip
-            assert "demo:add" in listed.stdout
+            out = json.loads(cli("run", "demo:add", "--input", '{"a": 1, "b": 2}', "--wait"))
+            assert out["status"] == "done" and out["result"] == 3
+            assert "demo:add" in cli("agents")
         finally:
             worker.kill()
+            worker.wait()
+
+
+# ---- the definitions every SDK checks (sdk/fixtures/definitions.json) -----------------------
+
+
+def test_definitions_are_the_shared_fixture():
+    """The Python, TypeScript and Rust SDKs all check this file: the same definitions, the same bytes.
+    (It was written from these classes; change it only with a change of the canonical definition.)"""
+    import json
+
+    from entelia.effect import definition_of
+    from entelia.protocol import canonical
+
+    fixtures = json.loads((ROOT.parent.parent / "fixtures" / "definitions.json").read_text())
+    ours = {"demo:add": demo.Add, "demo:total": demo.Total, "demo:race": demo.Race, "math:add": definition_of(demo.add)}
+    assert sorted(ours) == sorted(fixtures)
+    for name, d in ours.items():
+        want = fixtures[name]
+        assert canonical(d.definition()).decode() == want["canonical"], name
+        assert canonical(want["definition"]).decode() == want["canonical"], name
+        assert d.digest() == want["digest"], name
+
+
+def test_canonical_json_is_the_shared_fixture():
+    """sdk/fixtures/canonical.json: numbers as ECMAScript writes them, keys by UTF-16 code units."""
+    import json
+
+    from entelia.protocol import canonical
+
+    fixture = json.loads((ROOT.parent.parent / "fixtures" / "canonical.json").read_text())
+    for case in fixture["cases"]:
+        assert canonical(json.loads(case["json"])).decode() == case["canonical"], case["json"]

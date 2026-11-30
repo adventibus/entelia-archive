@@ -1,5 +1,5 @@
-"""Protocol 2 primitives shared by every part of the SDK (docs/protocol.md): canonical digests,
-invocation tokens, and reading and writing objects through the grants the engine hands out.
+"""Protocol 3 primitives shared by every part of the SDK (docs/protocol.md): canonical JSON and
+digests, operation ids, and reading and writing objects through the grants the engine hands out.
 
 A grant is how the engine gives a worker access to storage without passing the bytes through
 itself. Its `method` says how to use it:
@@ -12,44 +12,85 @@ itself. Its `method` says how to use it:
 
 from __future__ import annotations
 
-import base64
 import datetime
 import hashlib
 import hmac
 import json
 import os
-import time
 import uuid
 import xml.etree.ElementTree as ET
+from decimal import Decimal
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import quote, urlsplit
 
 import httpx
 
-PROTOCOL = "2"
-SDK = "entelia-python"
-CREDENTIAL = "x-entelia-credential"
-SESSION = "x-entelia-session"
 
 
-def _plain(value: Any) -> Any:
-    """Integral floats as integers: `2.0` and `2` are one number in every language's JSON."""
-    if isinstance(value, float) and value.is_integer() and abs(value) < 2**53:
-        return int(value)
+def es_number(x: float | int) -> str:
+    """A number as ECMAScript's `Number.prototype.toString` writes it (RFC 8785, JCS)."""
+    if isinstance(x, bool):
+        raise TypeError("not a number")
+    if isinstance(x, int) and abs(x) < 2**53:
+        return str(x)
+    f = float(x)
+    if f != f or f in (float("inf"), float("-inf")):
+        raise ValueError("JSON has no NaN or Infinity")
+    if f == 0:
+        return "0"
+    if f < 0:
+        return "-" + es_number(-f)
+    sign, digits, exp = Decimal(repr(f)).normalize().as_tuple()  # the shortest round-trip digits
+    d = "".join(map(str, digits))
+    k, n = len(d), len(d) + exp
+    if k <= n <= 21:
+        return d + "0" * (n - k)
+    if 0 < n <= 21:
+        return d[:n] + "." + d[n:]
+    if -6 < n <= 0:
+        return "0." + "0" * -n + d
+    e = n - 1
+    return (d if k == 1 else d[0] + "." + d[1:]) + "e" + ("-" if e < 0 else "+") + str(abs(e))
+
+
+def _utf16(key: str) -> bytes:
+    return key.encode("utf-16-be")
+
+
+def _canonical(value: Any, out: list[str]) -> None:
     if isinstance(value, dict):
-        return {k: _plain(v) for k, v in value.items()}
-    if isinstance(value, list | tuple):
-        return [_plain(v) for v in value]
-    return value
+        out.append("{")
+        for i, k in enumerate(sorted(value, key=_utf16)):
+            if not isinstance(k, str):
+                raise TypeError(f"JSON object keys are strings, not {k!r}")
+            if i:
+                out.append(",")
+            out.append(json.dumps(k, ensure_ascii=False))
+            out.append(":")
+            _canonical(value[k], out)
+        out.append("}")
+    elif isinstance(value, list | tuple):
+        out.append("[")
+        for i, v in enumerate(value):
+            if i:
+                out.append(",")
+            _canonical(v, out)
+        out.append("]")
+    elif isinstance(value, bool) or value is None or isinstance(value, str):
+        out.append(json.dumps(value, ensure_ascii=False))
+    elif isinstance(value, int | float):
+        out.append(es_number(value))
+    else:
+        raise TypeError(f"{type(value).__name__} is not JSON")
 
 
 def canonical(value: Any) -> bytes:
-    """The canonical JSON of a value (the same bytes in every SDK): sorted keys, no whitespace,
-    UTF-8, integral numbers without a fraction."""
-    return json.dumps(
-        _plain(value), sort_keys=True, separators=(",", ":"), ensure_ascii=False
-    ).encode()
+    """The canonical JSON of a value (RFC 8785, JCS; the same bytes in every SDK and the engine):
+    no whitespace, UTF-8, keys sorted by UTF-16 code units, numbers as ECMAScript writes them."""
+    out: list[str] = []
+    _canonical(value, out)
+    return "".join(out).encode()
 
 
 def digest(value: Any) -> str:
@@ -60,32 +101,6 @@ def digest(value: Any) -> str:
 def operation() -> str:
     """A new operation id: the engine answers a repeated operation with its first answer."""
     return uuid.uuid4().hex
-
-
-class TokenError(PermissionError):
-    """An invocation token is forged, altered or expired."""
-
-
-def _unb64(text: str) -> bytes:
-    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
-
-
-def verify_token(key: str, token: str, *, now: float | None = None) -> dict[str, Any]:
-    """The claims of an invocation token signed by the engine (HMAC-SHA256 with `key`)."""
-    try:
-        body, signature = token.split(".", 1)
-    except ValueError as exc:
-        raise TokenError("not a token") from exc
-    expected = hmac.new(key.encode(), body.encode(), hashlib.sha256).digest()
-    if not hmac.compare_digest(expected, _unb64(signature)):
-        raise TokenError("the token's signature does not hold")
-    claims = json.loads(_unb64(body))
-    if claims.get("exp", 0) < (now or time.time()):
-        raise TokenError("the token has expired")
-    return claims
-
-
-# ---- S3 (Signature V4), for s3-credentials grants -----------------------------------------
 
 
 def _s3_headers(method: str, url: str, region: str, body: bytes) -> dict[str, str]:
@@ -286,11 +301,6 @@ class Workspace:
 
 
 __all__ = [
-    "CREDENTIAL",
-    "PROTOCOL",
-    "SDK",
-    "SESSION",
-    "TokenError",
     "Workspace",
     "WorkspaceAccessError",
     "canonical",
@@ -298,5 +308,4 @@ __all__ = [
     "get_object",
     "operation",
     "put_object",
-    "verify_token",
 ]

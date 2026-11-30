@@ -1,244 +1,337 @@
-"""What a running state sees: its task, and the calls it makes through the engine.
+"""What a handler sees and returns (docs/plans/0.0.5.md §1.1, §3.2).
 
-Every call goes through the engine first (an invocation intent): the engine decides whether the
-effect runs, on which worker, and with which grants, and journals it. The worker then sends the
-call straight to the effect worker (the data plane) and confirms the engine committed the result
-before the state sees it.
+Reads never end the handler: `ctx.input`, `ctx.data`, `ctx.promises(...)`, `ctx.joinable(...)`,
+`ctx.results(...)`, `ctx.messages`. Every change IS the end of the handler: it returns exactly one
+transition (`ctx.go`, `ctx.emit`, `ctx.spawn`, `ctx.join`, `ctx.cancel`, `ctx.signal`, `ctx.drop`,
+`ctx.finish`, `ctx.fail`) or `ctx.pending()`. The engine commits the transition with `ctx.data` as the
+next context, or faults the step with the reason if it breaks the state's declaration.
+
+Everything here is computed from the frozen snapshot of the run; nothing reaches outside.
 """
 
 from __future__ import annotations
 
-import asyncio
-import hashlib
-import json
-import time
+import copy
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import Any, Iterable, Iterator
 
-import httpx
+from .agent import FAIL, FINISH, Call, Child, Timer
+from .conditions import Cond, Selection, pid_order, selection
 
-from . import dataplane
-from .effect import EffectBlocked, EffectError
-from .protocol import CREDENTIAL, canonical, digest, get_object, operation, put_object
-
-if TYPE_CHECKING:
-    from .worker import Worker
+STATUSES = ("pending", "ok", "fail", "unknown", "cancelled")
 
 
-_AGAIN = object()  # the invocation was not sent and no other worker is reachable now
+class TransitionError(ValueError):
+    """A transition the state's declaration does not allow (reported to the engine as a fault)."""
+
+
+@dataclass(frozen=True)
+class Transition:
+    """One transition (or pending): what a handler returns."""
+
+    body: dict[str, Any]
+
+    @property
+    def pending(self) -> bool:
+        return self.body.get("kind") == "pending"
 
 
 @dataclass
-class Artifact:
-    """A published artifact: its bytes and where they came from."""
+class PromiseView:
+    """One promise as the run's snapshot froze it: its resolution, joined, label, origin, value."""
 
+    id: str
     kind: str
-    data: bytes
-    agent: str
-    ref: str
-    sha256: str
-    summary: dict[str, Any] = field(default_factory=dict)
+    status: str
+    label: str
+    value: Any = None
+    error: Any = None
+    joined: int | None = None
+    rs: int = 0
+    created: dict[str, Any] = field(default_factory=dict)
+    child: str | None = None
+    args: Any = None
+    effect: str | None = None
 
     @property
-    def payload(self) -> Any:
-        """The artifact as JSON (what `ctx.publish` of a JSON value stored)."""
-        return json.loads(self.data)
+    def resolved(self) -> bool:
+        return self.status != "pending"
+
+    @property
+    def ok(self) -> bool:
+        return self.status == "ok"
+
+    @property
+    def is_joined(self) -> bool:
+        return self.joined is not None
+
+
+class Promises:
+    """A view of the snapshot's promises: one label, filtered."""
+
+    def __init__(self, items: list[PromiseView], label: str | None, kind: str | None = None, joined: str = "any",
+                 narrowed: bool = False) -> None:  # fmt: skip
+        self._items = sorted(items, key=lambda p: pid_order(p.id))
+        self.label = label
+        self.kind = kind
+        self.joined = joined
+        self.narrowed = narrowed
+
+    def _with(self, items: list[PromiseView], **kw: Any) -> Promises:
+        args = {"label": self.label, "kind": self.kind, "joined": self.joined, "narrowed": self.narrowed, **kw}
+        return Promises(items, **args)
+
+    # ---- filters ----
+    @property
+    def effects(self) -> Promises:
+        return self._with([p for p in self._items if p.kind == "effect"], kind="effect")
+
+    @property
+    def children(self) -> Promises:
+        return self._with([p for p in self._items if p.kind == "child"], kind="child")
+
+    @property
+    def timers(self) -> Promises:
+        return self._with([p for p in self._items if p.kind == "timer"], kind="timer")
+
+    @property
+    def timer(self) -> PromiseView | None:
+        """The latest timer of this view (None if there is none)."""
+        ts = self.timers._items
+        return ts[-1] if ts else None
+
+    def unjoined(self) -> Promises:
+        return self._with([p for p in self._items if p.joined is None], joined="unjoined")
+
+    def joined_(self) -> Promises:
+        return self._with([p for p in self._items if p.joined is not None], joined="joined")
+
+    def resolved(self) -> Promises:
+        return self._with([p for p in self._items if p.resolved], narrowed=True)
+
+    def ok(self) -> Promises:
+        return self._with([p for p in self._items if p.ok], narrowed=True)
+
+    def created_in(self, state: str) -> Promises:
+        return self._with([p for p in self._items if p.created.get("state") == state], narrowed=True)
+
+    def since(self, step: int) -> Promises:
+        return self._with([p for p in self._items if p.created.get("step", 0) >= step], narrowed=True)
+
+    # ---- summaries ----
+    @property
+    def all_resolved(self) -> bool:
+        return all(p.resolved for p in self._items)
+
+    @property
+    def ok_count(self) -> int:
+        return sum(1 for p in self._items if p.ok)
+
+    @property
+    def open_count(self) -> int:
+        return sum(1 for p in self._items if not p.resolved)
+
+    @property
+    def ids(self) -> list[str]:
+        return [p.id for p in self._items]
+
+    def values(self) -> list[Any]:
+        return [p.value for p in self._items]
+
+    def selection(self) -> Selection:
+        if self.label is None:
+            raise ValueError("a selection names a label: ctx.promises(label=...)")
+        ids = tuple(self.ids) if self.narrowed else None
+        return Selection(self.label, self.kind, self.joined, ids)
+
+    def __iter__(self) -> Iterator[PromiseView]:
+        return iter(self._items)
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def __getitem__(self, i: int) -> PromiseView:
+        return self._items[i]
+
+    def __bool__(self) -> bool:
+        return bool(self._items)
+
+    def __repr__(self) -> str:
+        return f"Promises({self.label!r}, {[(p.id, p.status) for p in self._items]})"
+
+
+def _items(xs: Any) -> list[Any]:
+    if isinstance(xs, (Call, Child, Timer)):
+        return [xs]
+    return list(xs)
 
 
 class Context:
-    """The context of one attempt of one state."""
+    """The context of one run of one state: the frozen snapshot, and the transitions it may return."""
 
-    def __init__(self, worker: Worker, task: dict[str, Any]) -> None:
-        self._worker = worker
-        self._http: httpx.AsyncClient = worker.http
+    def __init__(self, task: dict[str, Any], values: dict[str, Any] | None = None) -> None:
         self.task = task
-        self.input: dict[str, Any] = task.get("input") or {}
+        self.run: str = task["run"]
+        self.agent: str = task["agent"]
         self.state: str = task["state"]
-        self.step: int = task.get("step", 0)
-        self.run_id: str = task["run_id"]
-        self.agent_id: str = task["agent_id"]
-        self.name: str | None = task.get("name")
-        self.woke: dict[str, Any] | None = task.get("wake") or None
-        self.effects: dict[str, str] = task.get("effects") or {}
-        #: description, input schema and policy of each effect (to offer them as model tools)
-        self.specs: dict[str, dict[str, Any]] = task.get("specs") or {}
-        self.workspace: dict[str, Any] | None = task.get("workspace")
-        self._mailbox: list[Any] = list(task.get("mailbox") or [])
-        self.signals_seen = 0
-        self.signals: list[tuple[str, Any]] = []
-        self.notes: dict[str, Any] = {}
-        self._counts: dict[str, int] = {}
+        self.step: int = task["step"]
+        self.input: Any = task.get("input")
+        self.data: dict[str, Any] = copy.deepcopy(task.get("data") or {})
+        self.imports: dict[str, Any] = task.get("imports") or {}
+        self.workspace = task.get("workspace")
+        self.declaration: dict[str, Any] = task.get("declaration") or {}
+        snap = task.get("snapshot") or {}
+        self.seq: int = snap.get("seq", 0)
+        self.messages: list[dict[str, Any]] = list(snap.get("messages") or [])
+        values = values or {}
+        self._promises: dict[str, PromiseView] = {}
+        for pid, p in (snap.get("promises") or {}).items():
+            self._promises[pid] = PromiseView(
+                id=pid, kind=p.get("kind", ""), status=p.get("status", "pending"), label=p.get("label", ""),
+                value=values.get(pid, _inline(p.get("value"))), error=p.get("error"), joined=p.get("joined"),
+                rs=p.get("rs") or 0, created=p.get("created") or {}, child=p.get("child"), args=p.get("args"),
+                effect=p.get("effect"),
+            )  # fmt: skip
 
-    # ---- the attempt's own routes ---------------------------------------------------------
-    @property
-    def _base(self) -> str:
-        return f"/v2/attempts/{self.task['attempt_id']}"
+    # ---- reads -------------------------------------------------------------------------------
+    def promises(self, label: str | None = None, ids: Iterable[str] | None = None) -> Promises:
+        """The snapshot's promises of a label (or the given ids)."""
+        items = list(self._promises.values())
+        if label is not None:
+            items = [p for p in items if p.label == label]
+        if ids is not None:
+            wanted = set(ids)
+            items = [p for p in items if p.id in wanted]
+        return Promises(items, label, narrowed=ids is not None)
 
-    async def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
-        got = await self._http.post(
-            f"{self._base}/{path}",
-            json=body,
-            headers={CREDENTIAL: self.task["credential"]},
-        )
-        if got.status_code >= 400:
-            raise EffectError(f"{path}: {got.text}", "refused")
-        return got.json() if got.content else {}
+    def results(self, label: str) -> list[Any]:
+        """The values of the joined promises of a label (in id order)."""
+        return [p.value for p in self.promises(label=label) if p.joined is not None]
 
-    async def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
-        got = await self._http.get(
-            f"{self._base}/{path}", params=params, headers={CREDENTIAL: self.task["credential"]}
-        )
-        if got.status_code == 404:
-            raise LookupError(got.json().get("error", got.text) if got.content else path)
-        got.raise_for_status()
-        return got.json()
-
-    # ---- messages, signals, notes ---------------------------------------------------------
-    @property
-    def mailbox(self) -> list[Any]:
-        """Messages sent to this agent; reading them marks them seen when the step commits."""
-        self.signals_seen = len(self._mailbox)
-        return list(self._mailbox)
-
-    def signal(self, agent_id: str, signal: str | Any, message: Any = None) -> None:
-        """Send a signal at commit: STOP, CONT, TERM, KILL, or a message (`USR`)."""
-        if signal == "USR" or message is not None:
-            self.signals.append((agent_id, ["USR", message]))
-        else:
-            self.signals.append((agent_id, signal))
-
-    def note(self, key: str, value: Any) -> None:
-        self.notes[key] = value
-
-    # ---- effects --------------------------------------------------------------------------
-    async def effect(self, name: str, /, *, key: str | None = None, call: str | None = None,
-                     **arguments: Any) -> Any:  # fmt: skip
-        """Call an effect this agent requires. `key` names the request across steps (for
-        `deduplicated` and `non_repeatable` effects that must survive retries); `call` names it
-        within the state; by default the n-th call of an effect in a state is its own request."""
-        body: dict[str, Any] = {"effect": name, "digest": digest(arguments)}
-        if key:
-            body["key"] = key
-        else:
-            if call is None:
-                self._counts[name] = self._counts.get(name, 0) + 1
-                call = f"{name}#{self._counts[name]}"
-            body["call_name"] = call
-        give_up = time.monotonic() + self._worker.unavailable_wait
-        asked = 0
-        while True:
-            decision = await self._post("invocations", {**body, "operation": operation()})
-            kind = decision.get("decision")
-            if kind == "recorded":
-                return await self._result(decision["read"])
-            if kind == "invoke":
-                try:
-                    sent = await self._send(decision, arguments)
-                except EffectError as exc:
-                    if exc.kind == "indeterminate" and asked < 2:
-                        asked += 1  # ask again: the journal decides by policy (resend or block)
-                        continue
-                    raise
-                if sent is not _AGAIN:
-                    return sent
-                if time.monotonic() < give_up:
-                    await asyncio.sleep(0.25)
-                    continue
-                raise EffectError(f"no reachable worker serves {name}", "unavailable")
-            if kind == "pending":
-                try:
-                    return await self._settled(decision["invocation_id"])
-                except EffectError as exc:
-                    if exc.kind == "indeterminate" and asked < 2:
-                        asked += 1
-                        continue
-                    raise
-            if kind == "blocked":
-                raise EffectBlocked(decision.get("reason", f"{name} is blocked"))
-            if kind == "unavailable" and time.monotonic() < give_up:
-                await asyncio.sleep(0.25)
+    def _members(self, sel: Selection) -> list[PromiseView]:
+        out = []
+        for p in self._promises.values():
+            if p.label != sel.label:
                 continue
-            raise EffectError(decision.get("reason", f"{name}: {kind}"), kind or "refused")
-
-    call = effect
-
-    async def _result(self, grant: dict[str, Any]) -> Any:
-        data = await asyncio.to_thread(get_object, grant)
-        return json.loads(data)["result"]
-
-    async def _send(self, decision: dict[str, Any], arguments: dict[str, Any]) -> Any:
-        for _ in range(8):
-            inv = decision["invocation_id"]
-            timeout = max(1.0, decision.get("expires", time.time() + 60) - time.time())
-            try:
-                answer = await dataplane.invoke(
-                    decision["connectivity"],
-                    {"token": decision["token"], "arguments": arguments},
-                    timeout,
-                )
-            except dataplane.Unreachable:
-                # Nothing was sent: the engine authorizes another live worker, if any.
-                decision = await self._post(f"invocations/{inv}/unreachable", {})
-                if decision.get("decision") != "invoke":
-                    return _AGAIN  # no other worker now: ask again until one comes back
+            if sel.kind is not None and p.kind != sel.kind:
                 continue
-            except httpx.HTTPError:
-                return await self._settled(inv)  # it may have been received
-            return await self._settled(inv, answer)
-        raise EffectError("no effect worker could be reached", "unavailable")
+            if sel.joined == "unjoined" and p.joined is not None:
+                continue
+            if sel.joined == "joined" and p.joined is None:
+                continue
+            if sel.ids is not None and p.id not in sel.ids:
+                continue
+            out.append(p)
+        return out
 
-    async def _settled(self, inv: str, answer: httpx.Response | None = None) -> Any:
-        """The committed outcome of an invocation: the engine's journal, not the worker's word."""
-        while True:
-            got = await self._http.get(f"/v2/invocations/{inv}")
-            got.raise_for_status()
-            status = got.json()
-            if status["status"] == "completed":
-                if answer is not None and answer.status_code == 200:
-                    body = answer.json()
-                    if body.get("sha256") == status.get("sha256"):
-                        return body["result"]
-                return await self._result(status["read"])
-            if status["status"] == "failed":
-                error = status.get("error") or {}
-                raise EffectError(
-                    error.get("message", "the effect failed"),
-                    error.get("class", "failed"),
-                    error.get("details"),
-                )
-            if status["status"] == "indeterminate":
-                raise EffectError(f"invocation {inv} has an unknown outcome", "indeterminate")
-            if answer is not None and answer.status_code in (400, 403, 404):
-                error = (answer.json() or {}).get("error") or {}
-                raise EffectError(error.get("message", answer.text), error.get("class", "refused"))
-            await asyncio.sleep(0.1)
+    def evaluate(self, cond: Cond) -> tuple[bool, list[str]]:
+        """Whether a condition holds on the snapshot, and what a join would record (the engine's rules)."""
 
-    # ---- artifacts and children -----------------------------------------------------------
-    async def publish(self, kind: str, payload: Any, summary: dict[str, Any] | None = None) -> str:
-        """Publish an artifact (JSON, or bytes) at commit; returns its reference."""
-        data = payload if isinstance(payload, bytes) else canonical(payload)
-        sha = hashlib.sha256(data).hexdigest()
-        where = await self._post(
-            "artifacts", {"operation": operation(), "kind": kind, "sha256": sha}
-        )
-        await asyncio.to_thread(put_object, where["write"], data)
-        await self._post(
-            "artifacts",
-            {"operation": operation(), "kind": kind, "ref": where["ref"], "sha256": sha,
-             "summary": summary or {}},
-        )  # fmt: skip
-        return where["ref"]
+        def earliest(ps: list[PromiseView], n: int) -> list[str]:
+            return [p.id for p in sorted(ps, key=lambda p: (p.rs, *pid_order(p.id)[1:]))[:n]]
 
-    async def read(self, kind: str, by: str | None = None) -> Artifact:
-        """An artifact published in this run (by a child's name or agent id when several)."""
-        found = await self._get(f"artifacts/{kind}", {"by": by} if by else None)
-        data = await asyncio.to_thread(get_object, found["read"])
-        return Artifact(kind, data, found["agent"], found["ref"], found.get("sha256") or "",
-                        found.get("summary") or {})  # fmt: skip
+        holds, taken = [], []
+        for r in cond.rules:
+            ms = self._members(r.sel)
+            res = [p for p in ms if p.resolved]
+            ok = [p for p in res if p.ok]
+            if r.op == "all":
+                h, t = len(res) == len(ms), [p.id for p in ms]
+            elif r.op == "any":
+                h, t = bool(res), [p.id for p in res]
+            elif r.op == "first":
+                h, t = bool(ok), earliest(ok, 1)
+            else:
+                h, t = len(ok) >= (r.n or 1), earliest(ok, r.n or 1)
+            holds.append(h)
+            if h:
+                taken += [x for x in t if x not in taken]
+        ok_ = all(holds) if cond.comb == "and" else any(holds)
+        # the rule picks among all members; a join records only those not joined before
+        return ok_, [x for x in taken if self._promises[x].joined is None]
 
-    async def children(self) -> list[dict[str, Any]]:
-        """This agent's children: name, id, status, view, result."""
-        return await self._get("children")
+    def joinable(self, cond: Cond) -> bool:
+        return self.evaluate(cond)[0]
+
+    # ---- transitions (each ends the handler) --------------------------------------------------
+    def _check_target(self, to: str) -> None:
+        allowed = self.declaration.get("to")
+        if allowed is not None and to not in allowed:
+            raise TransitionError(f"state {self.state} may not go to {to!r} (declared: {allowed})")
+
+    def _check_uses(self, aliases: list[str]) -> None:
+        uses = self.declaration.get("uses") or {}
+        counts: dict[str, int] = {}
+        for a in aliases:
+            counts[a] = counts.get(a, 0) + 1
+        for a, n in counts.items():
+            if a not in uses:
+                raise TransitionError(f"state {self.state} does not declare uses {a!r}")
+            if n > uses[a]:
+                raise TransitionError(f"state {self.state} may start at most {uses[a]} of {a!r}, not {n}")
+
+    def _t(self, to: str, action: dict[str, Any], consume: Iterable[Any] | None) -> Transition:
+        ids = [m["id"] if isinstance(m, dict) else m for m in (consume or [])]
+        return Transition({"kind": "transition", "transition": {"to": to, "action": action, "ctx": self.data, "consume": ids}})
+
+    def go(self, to: str, *, consume: Iterable[Any] | None = None) -> Transition:
+        self._check_target(to)
+        return self._t(to, {"kind": "go"}, consume)
+
+    def emit(self, items: Any, *, label: str, to: str, consume: Iterable[Any] | None = None) -> Transition:
+        items = _items(items)
+        for it in items:
+            if not isinstance(it, (Call, Timer)):
+                raise TransitionError(f"emit takes effect calls and timers, not {it!r}")
+        self._check_target(to)
+        self._check_uses([it.alias for it in items if isinstance(it, Call)])
+        return self._t(to, {"kind": "emit", "label": label, "items": [it.item() for it in items]}, consume)
+
+    def spawn(self, children: Any, *, label: str, to: str, consume: Iterable[Any] | None = None) -> Transition:
+        children = _items(children)
+        for c in children:
+            if not isinstance(c, Child):
+                raise TransitionError(f"spawn takes agent calls, not {c!r}")
+        self._check_target(to)
+        self._check_uses([c.alias for c in children])
+        return self._t(to, {"kind": "spawn", "label": label, "children": [c.item() for c in children]}, consume)
+
+    def join(self, cond: Cond, *, to: str, consume: Iterable[Any] | None = None) -> Transition:
+        self._check_target(to)
+        if not self.joinable(cond):
+            raise TransitionError("the join's condition does not hold on this run's snapshot (check ctx.joinable first)")
+        return self._t(to, {"kind": "join", "cond": cond.wire()}, consume)
+
+    def cancel(self, sel: Any, *, to: str, consume: Iterable[Any] | None = None) -> Transition:
+        self._check_target(to)
+        return self._t(to, {"kind": "cancel", "sel": selection(sel).wire()}, consume)
+
+    def signal(self, sel: Any, sig: str, *, to: str, consume: Iterable[Any] | None = None) -> Transition:
+        if sig not in ("STOP", "CONT", "TERM", "KILL"):
+            raise TransitionError("a signal is STOP, CONT, TERM or KILL")
+        self._check_target(to)
+        return self._t(to, {"kind": "signal", "sel": selection(sel).wire(), "sig": sig}, consume)
+
+    def drop(self, sel: Any, *, to: str, consume: Iterable[Any] | None = None) -> Transition:
+        self._check_target(to)
+        return self._t(to, {"kind": "drop", "sel": selection(sel).wire()}, consume)
+
+    def finish(self, result: Any = None, *, consume: Iterable[Any] | None = None) -> Transition:
+        self._check_target(FINISH)
+        return self._t(FINISH, {"kind": "finish", "result": result}, consume)
+
+    def fail(self, error: Any = None, *, consume: Iterable[Any] | None = None) -> Transition:
+        self._check_target(FAIL)
+        return self._t(FAIL, {"kind": "fail", "error": error}, consume)
+
+    def pending(self) -> Transition:
+        return Transition({"kind": "pending"})
 
 
-__all__ = ["Artifact", "Context"]
+def _inline(v: Any) -> Any:
+    if isinstance(v, dict) and "inline" in v:
+        return v["inline"]
+    return None
+
+
+__all__ = ["Context", "PromiseView", "Promises", "Transition", "TransitionError"]

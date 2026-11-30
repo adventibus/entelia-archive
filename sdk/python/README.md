@@ -1,7 +1,7 @@
 # entelia (Python SDK)
 
 The Python SDK and CLI for [entelia](https://github.com/kimGreg/entelia): durable agents and
-effects on one engine. Agents are checkpointed state machines whose every step commits atomically;
+effects on one engine. Agents are graphs of states whose every transition commits atomically;
 everything they do to the outside world goes through effects, which the engine journals and
 retries only as their declared policy allows.
 
@@ -16,7 +16,7 @@ entelia engine install       # the engine binary
 ```
 
 ```python
-from entelia import Agent, Done, Runtime, effect, state
+from entelia import FINISH, Agent, Runtime, effect, effect_ref, state
 
 
 @effect("math:add", policy="read_only", version="1.0.0")
@@ -27,16 +27,21 @@ async def add(a: float, b: float) -> float:
 class Add(Agent):
     name = "quickstart:add"
     version = "1.0.0"
-    requires = {"math:add": "^1"}
-    start = "add"
+    plus = effect_ref("math:add", "^1")  # what this agent may call
 
-    @state
-    async def add(self, ctx, data):
-        return Done(await ctx.effect("math:add", a=ctx.input["a"], b=ctx.input["b"]))
+    @state(start=True, to=["done"], uses={plus: 1})  # what this state may do
+    def add(self, ctx):  # what it does: one transition
+        return ctx.emit(self.plus(a=ctx.input["a"], b=ctx.input["b"]), label="sum", to="done")
+
+    @state(to=[FINISH])
+    def done(self, ctx):
+        s = ctx.promises("sum")
+        return ctx.finish(s[0].value) if s.all_resolved else ctx.pending()
 
 
 async with Runtime(".entelia", agents=[Add], effects=[add]) as rt:  # engine + worker
     run = await rt.start("quickstart:add", {"a": 1, "b": 2})
+    print(await rt.result(run))
 ```
 
 Documentation: [the SDK guide](https://github.com/kimGreg/entelia/blob/main/docs/sdk.md),

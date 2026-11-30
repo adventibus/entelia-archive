@@ -1,0 +1,93 @@
+{
+  "about": "Each SDK parses `json` with its own parser and must write exactly `canonical` (RFC 8785, JCS; docs/protocol.md §3).",
+  "cases": [
+    {
+      "json": "1",
+      "canonical": "1"
+    },
+    {
+      "json": "2.0",
+      "canonical": "2"
+    },
+    {
+      "json": "-0.0",
+      "canonical": "0"
+    },
+    {
+      "json": "0.1",
+      "canonical": "0.1"
+    },
+    {
+      "json": "0.5",
+      "canonical": "0.5"
+    },
+    {
+      "json": "1e-7",
+      "canonical": "1e-7"
+    },
+    {
+      "json": "0.000001",
+      "canonical": "0.000001"
+    },
+    {
+      "json": "1e-6",
+      "canonical": "0.000001"
+    },
+    {
+      "json": "1e20",
+      "canonical": "100000000000000000000"
+    },
+    {
+      "json": "1e21",
+      "canonical": "1e+21"
+    },
+    {
+      "json": "123.456",
+      "canonical": "123.456"
+    },
+    {
+      "json": "1000000000000000.5",
+      "canonical": "1000000000000000.5"
+    },
+    {
+      "json": "1.5e300",
+      "canonical": "1.5e+300"
+    },
+    {
+      "json": "18446744073709551616",
+      "canonical": "18446744073709552000"
+    },
+    {
+      "json": "-1e-7",
+      "canonical": "-1e-7"
+    },
+    {
+      "json": "9007199254740993",
+      "canonical": "9007199254740992"
+    },
+    {
+      "json": "-12.75",
+      "canonical": "-12.75"
+    },
+    {
+      "json": "3.0e-5",
+      "canonical": "0.00003"
+    },
+    {
+      "json": "{\"b\":1,\"a\":[1.0,0.5,\"\\u00e9\"]}",
+      "canonical": "{\"a\":[1,0.5,\"é\"],\"b\":1}"
+    },
+    {
+      "json": "{\"\\ufb01\":1,\"\\ud83d\\ude00\":2,\"b\":3,\"a\":4}",
+      "canonical": "{\"a\":4,\"b\":3,\"😀\":2,\"ﬁ\":1}"
+    },
+    {
+      "json": "{\"ctl\":\"a\\u0001b\\n\\t\\\"\\\\\",\"nested\":{\"z\":null,\"y\":true,\"x\":false}}",
+      "canonical": "{\"ctl\":\"a\\u0001b\\n\\t\\\"\\\\\",\"nested\":{\"x\":false,\"y\":true,\"z\":null}}"
+    },
+    {
+      "json": "{\"multipleOf\":1e-05,\"default\":1e-6,\"max\":1e21}",
+      "canonical": "{\"default\":0.000001,\"max\":1e+21,\"multipleOf\":0.00001}"
+    }
+  ]
+}

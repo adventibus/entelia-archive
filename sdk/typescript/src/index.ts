@@ -1,33 +1,40 @@
-// entelia's TypeScript SDK for protocol 2 (docs/protocol.md): agents and effects served by a
-// worker for an engine. The engine owns every decision (which step runs, whether an effect is
-// sent, what is journaled); a worker runs one state at a time and serves effects on its data
-// plane, where agent workers call it with tokens the engine signed.
+// entelia's TypeScript SDK for worker protocol 3 (docs/protocol.md): agents declared as graphs of
+// states, effects with a declared policy, and a worker that runs both for an engine. The engine
+// owns every decision; a state's handler only reads the run's frozen snapshot and returns one
+// transition, which the engine validates and commits.
 //
-//   const measure = defineEffect({
-//     name: "survey:measure", version: "1.0.0", policy: "read_only",
-//     inputSchema: { type: "object", properties: { site: { type: "string" } }, required: ["site"] },
-//     async handler({ site }) { return { site, score: 42 }; },
+//   const add = defineEffect({
+//     name: "math:add", version: "1.0.0", policy: "read_only",
+//     inputSchema: { type: "object", properties: { a: { type: "number" }, b: { type: "number" } }, required: ["a", "b"] },
+//     handler: ({ a, b }) => a + b,
 //   });
-//   const inspect = defineAgent({
-//     name: "survey:inspect", version: "1.0.0", requires: { "survey:measure": "^1" },
-//     states: { async measure(ctx) { return done(await ctx.effect("survey:measure", { site: ctx.input.site })); } },
+//   const plus = effectRef("math:add", "^1");
+//   const adder = defineAgent({
+//     name: "demo:add", version: "1.0.0", imports: { plus }, start: "add",
+//     states: {
+//       add: state({ to: ["done"], uses: { plus: 1 } }, (ctx) => ctx.emit(plus({ a: ctx.input.a, b: ctx.input.b }), { label: "sum", to: "done" })),
+//       done: state({ to: [FINISH, FAIL] }, (ctx) => {
+//         const s = ctx.promises("sum");
+//         if (!s.allResolved) return ctx.pending();
+//         return s.at(0).ok ? ctx.finish(s.at(0).value) : ctx.fail(s.at(0).error);
+//       }),
+//     },
 //   });
-//   await new Worker({ url, agents: [inspect], effects: [measure] }).run();
+//   await new Worker({ url, agents: [adder], effects: [add] }).run();
 
-import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
-import { createServer, request as httpRequest, type IncomingMessage, type Server } from "node:http";
-import { hostname, tmpdir } from "node:os";
+import { hostname } from "node:os";
 import { dirname, join as joinPath, posix, relative, sep } from "node:path";
 
-export const PROTOCOL = "2";
+export const PROTOCOL = "3";
 export const SDK = "entelia-typescript";
-export const SDK_VERSION = "0.0.3";
+export const SDK_VERSION = "0.0.5";
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type Data = Record<string, any>;
 
-// ---- canonical JSON, digests, tokens ---------------------------------------------------------
+// ---- canonical JSON, digests ------------------------------------------------------------------
 
 /** Canonical JSON (the same bytes in every SDK): sorted keys, no whitespace, integral numbers
  * without a fraction. */
@@ -42,26 +49,10 @@ export function canonical(value: unknown): string {
 }
 
 export const sha256 = (data: string | Uint8Array): string => createHash("sha256").update(data).digest("hex");
-/** The digest of an effect's arguments. */
+/** Hex SHA-256 of a value's canonical JSON. */
 export const digest = (value: unknown): string => sha256(canonical(value));
+/** A new operation id: the engine answers a repeated operation with its first answer. */
 export const operation = (): string => randomUUID().replaceAll("-", "");
-
-export class TokenError extends Error {}
-
-const unb64 = (text: string): Buffer => Buffer.from(text.replaceAll("-", "+").replaceAll("_", "/"), "base64");
-
-/** The claims of an invocation token the engine signed with `key` (HMAC-SHA256). */
-export function verifyToken(key: string, token: string, now = Date.now() / 1000): Data {
-  const dot = token.indexOf(".");
-  if (dot < 0) throw new TokenError("not a token");
-  const body = token.slice(0, dot);
-  const expected = createHmac("sha256", key).update(body).digest();
-  const given = unb64(token.slice(dot + 1));
-  if (given.length !== expected.length || !timingSafeEqual(given, expected)) throw new TokenError("the token's signature does not hold");
-  const claims = JSON.parse(unb64(body).toString("utf8"));
-  if ((claims.exp ?? 0) < now) throw new TokenError("the token has expired");
-  return claims;
-}
 
 // ---- objects and workspaces (grants) ---------------------------------------------------------
 
@@ -191,34 +182,663 @@ export class Workspace {
   }
 }
 
-// ---- what a state returns --------------------------------------------------------------------
-export type Outcome =
-  | { goto: string; spawns?: Record<string, { agent: string; input?: Data }> }
-  | { finish: Json | undefined }
-  | { wait: Data; then: string };
+// ---- agents: imports, calls, states -----------------------------------------------------------
 
-/** Run the named state next (a state may also return the name itself). */
-export const next = (state: string): Outcome => ({ goto: state });
-/** The agent is finished, with a result. */
-export const done = (result: Json | undefined = null): Outcome => ({ finish: result ?? null });
-/** Start children (`{name: {agent, input}}`), then run `then`. */
-export const spawn = (children: Record<string, { agent: string; input?: Data }>, then: string): Outcome => ({ goto: then, spawns: children });
-/** Wait for children; `onFault` decides their faults, `timeout` and `messages` may end the wait early. */
-export const join = (children: string[], then: string, options: { onFault?: string; timeout?: number; messages?: boolean } = {}): Outcome => ({
-  wait: { join: children, on_fault: options.onFault ?? null, timeout: options.timeout ?? null, messages: options.messages ?? false },
-  then,
-});
-/** Ask a person; `name` names the question, `schema` constrains the answer. */
-export const ask = (question: { name: string; question: string; schema?: Data; default?: Json; timeout?: number }, then: string): Outcome =>
-  ({ wait: { answer: question }, then });
-/** Sleep, then run `then`. */
-export const sleep = (seconds: number, then: string): Outcome => ({ wait: { sleep: seconds }, then });
+export const FINISH = "finish";
+export const FAIL = "fail";
+
+/** An agent definition that does not follow the rules. */
+export class AgentDefinitionError extends TypeError {
+  override name = "AgentDefinitionError";
+}
+
+/** One invocation of an effect import, as an item of `ctx.emit`. `ref` is resolved to its alias
+ * by the agent that imports it. */
+export class Call {
+  readonly alias: string | null;
+  readonly ref: EffectRef | null;
+  readonly args: Data;
+  constructor(alias: string | null, args: Data, ref: EffectRef | null = null) {
+    this.alias = alias;
+    this.args = args;
+    this.ref = ref;
+  }
+}
+
+/** A timer, as an item of `ctx.emit` (its promise resolves ok when it fires). */
+export class Timer {
+  readonly seconds: number;
+  constructor(seconds: number) {
+    this.seconds = seconds;
+  }
+  item(): Data {
+    return { kind: "timer", seconds: this.seconds };
+  }
+}
+
+/** One child of an agent import, as an item of `ctx.spawn`. */
+export class Child {
+  readonly alias: string | null;
+  readonly ref: AgentRef | null;
+  readonly input: Data;
+  constructor(alias: string | null, input: Data, ref: AgentRef | null = null) {
+    this.alias = alias;
+    this.input = input;
+    this.ref = ref;
+  }
+}
+
+export const timer = (seconds: number): Timer => new Timer(seconds);
+/** An invocation of the effect imported as `alias`. */
+export const call = (alias: string, args: Data = {}): Call => new Call(alias, args);
+/** A child of the agent imported as `alias`. */
+export const child = (alias: string, input: Data = {}): Child => new Child(alias, input);
+
+/** An effect an agent imports; calling it describes an invocation for `ctx.emit`. */
+export interface EffectRef {
+  (args?: Data): Call;
+  readonly kind: "effect";
+  readonly name: string;
+  readonly range: string;
+}
+
+/** An agent an agent imports; calling it describes a child for `ctx.spawn`. */
+export interface AgentRef {
+  (input?: Data): Child;
+  readonly kind: "agent";
+  readonly name: string;
+  readonly range: string;
+}
+
+export type ImportRef = EffectRef | AgentRef;
+
+function refOf<T>(fn: Function, kind: string, name: string, range: string): T {
+  // a function's own `name` is read-only: define the ref's fields over it
+  return Object.defineProperties(fn, {
+    kind: { value: kind, enumerable: true },
+    name: { value: name, enumerable: true },
+    range: { value: range, enumerable: true },
+  }) as T;
+}
+
+export function effectRef(name: string, range = "*"): EffectRef {
+  const ref: EffectRef = refOf((args: Data = {}) => new Call(null, args, ref), "effect", name, range);
+  return ref;
+}
+
+export function agentRef(name: string, range = "*"): AgentRef {
+  const ref: AgentRef = refOf((input: Data = {}) => new Child(null, input, ref), "agent", name, range);
+  return ref;
+}
+
+export type Handler = (ctx: Context) => Transition | Promise<Transition>;
+
+export interface StateDecl {
+  /** The states it may go to (and FINISH, FAIL). */
+  to: string[];
+  /** The imports it may start, with a maximum per transition. */
+  uses?: Record<string, number>;
+}
+
+export interface StateSpec {
+  to: string[];
+  uses: Record<string, number>;
+  handler: Handler;
+}
+
+/** Declare a state: what it MAY do (`to`, `uses`), and the handler that decides. */
+export function state(decl: StateDecl, handler: Handler): StateSpec {
+  return { to: [...decl.to], uses: { ...(decl.uses ?? {}) }, handler };
+}
+
+export type WorkspaceAccess = "none" | "read" | "write";
+const WORKSPACE_ACCESS = ["none", "read", "write"];
+
+export interface AgentSpec {
+  name: string;
+  version?: string;
+  description?: string;
+  workspace?: WorkspaceAccess;
+  inputSchema?: Data | null;
+  imports?: Record<string, ImportRef>;
+  start: string;
+  states: Record<string, StateSpec>;
+}
+
+export interface AgentDefinition {
+  readonly name: string;
+  readonly version: string;
+  readonly description: string;
+  readonly workspace: WorkspaceAccess;
+  readonly inputSchema: Data | null;
+  readonly imports: Readonly<Record<string, ImportRef>>;
+  readonly start: string;
+  readonly states: Readonly<Record<string, StateSpec>>;
+  /** The import alias of a ref this agent imports. */
+  aliasOf(ref: ImportRef): string | undefined;
+  /** The canonical definition (the same bytes from every SDK). */
+  definition(): Data;
+  canonical(): string;
+  digest(): string;
+}
+
+/** Declare an agent: a graph of states. Checked here with clear messages; the engine compiles
+ * the definition again. */
+export function defineAgent(spec: AgentSpec): AgentDefinition {
+  const who = spec.name || "an agent";
+  const fail = (m: string): never => {
+    throw new AgentDefinitionError(m);
+  };
+  if (!spec.name) fail("an agent has a name");
+  const workspace = spec.workspace ?? "none";
+  if (!WORKSPACE_ACCESS.includes(workspace)) fail(`${who}.workspace is one of ${WORKSPACE_ACCESS.join(", ")}`);
+  const imports = { ...(spec.imports ?? {}) };
+  const states = { ...spec.states };
+  const names = Object.keys(states);
+  if (!names.length) fail(`${who} has no state`);
+  if (!names.includes(spec.start)) fail(`${who}: start ${JSON.stringify(spec.start)} is not a state`);
+  for (const [s, decl] of Object.entries(states)) {
+    if (s === FINISH || s === FAIL || s.startsWith("_")) fail(`${who}: ${JSON.stringify(s)} is reserved, not a state name`);
+    if (!decl.to.length) fail(`${who}.${s}: a state goes somewhere (to: [...])`);
+    for (const t of decl.to) {
+      if (!(t in states) && t !== FINISH && t !== FAIL) fail(`${who}.${s}: to ${JSON.stringify(t)} is not a state, FINISH or FAIL`);
+    }
+    for (const [a, n] of Object.entries(decl.uses)) {
+      if (!(a in imports)) fail(`${who}.${s}: uses ${JSON.stringify(a)}, which is not an import`);
+      if (!Number.isInteger(n) || n < 1) fail(`${who}.${s}: the maximum for ${JSON.stringify(a)} is at least 1`);
+    }
+  }
+  const definition = (): Data => ({
+    kind: "agent",
+    name: spec.name,
+    version: spec.version ?? "0.1.0",
+    description: spec.description ?? "",
+    workspace,
+    input_schema: spec.inputSchema ?? null,
+    imports: Object.fromEntries(Object.keys(imports).sort().map((a) => [a, { [imports[a].kind]: imports[a].name, range: imports[a].range }])),
+    start: spec.start,
+    states: Object.fromEntries(Object.entries(states).map(([s, d]) => [s, { to: [...d.to], uses: { ...d.uses } }])),
+  });
+  return {
+    name: spec.name,
+    version: spec.version ?? "0.1.0",
+    description: spec.description ?? "",
+    workspace,
+    inputSchema: spec.inputSchema ?? null,
+    imports,
+    start: spec.start,
+    states,
+    aliasOf: (ref) => Object.keys(imports).find((a) => imports[a] === ref),
+    definition,
+    canonical: () => canonical(definition()),
+    digest: () => `sha256:${digest(definition())}`,
+  };
+}
+
+// ---- join conditions --------------------------------------------------------------------------
+
+/** The engine's order of promise ids: agent, then step and position as numbers. */
+export function pidOrder(pid: string): [string, number, number] {
+  const at = pid.lastIndexOf("/");
+  const agent = at < 0 ? "" : pid.slice(0, at);
+  const rest = pid.slice(at + 1);
+  const dot = rest.indexOf(".");
+  const step = dot < 0 ? rest : rest.slice(0, dot);
+  const n = dot < 0 ? "" : rest.slice(dot + 1);
+  return [agent, Number(step || 0), Number(n || 0)];
+}
+
+function compareTuples(a: (string | number)[], b: (string | number)[]): number {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    if (a[i] < b[i]) return -1;
+    if (a[i] > b[i]) return 1;
+  }
+  return a.length - b.length;
+}
+
+const byPid = (a: string, b: string) => compareTuples(pidOrder(a), pidOrder(b));
+
+export type KindFilter = "effect" | "child" | "timer";
+export type JoinedFilter = "any" | "unjoined" | "joined";
+
+/** A label, filtered by kind and joined, optionally narrowed to ids. */
+export class Selection {
+  readonly label: string;
+  readonly kind: KindFilter | null;
+  readonly joined: JoinedFilter;
+  readonly ids: string[] | null;
+  constructor(label: string, kind: KindFilter | null = null, joined: JoinedFilter = "any", ids: string[] | null = null) {
+    this.label = label;
+    this.kind = kind;
+    this.joined = joined;
+    this.ids = ids;
+  }
+  wire(): Data {
+    return { label: this.label, kind: this.kind, joined: this.joined, ids: this.ids === null ? null : [...this.ids].sort(byPid) };
+  }
+}
+
+/** Anything a condition accepts as a selection: a label, a `ctx.promises(...)` view, a Selection. */
+export type Selectable = string | Selection | { selection(): Selection };
+
+export function selection(sel: Selectable): Selection {
+  if (sel instanceof Selection) return sel;
+  if (typeof sel === "string") return new Selection(sel);
+  if (sel && typeof (sel as any).selection === "function") return (sel as any).selection();
+  throw new TypeError(`not a selection: ${String(sel)} (a label, ctx.promises(...), or a Selection)`);
+}
+
+/** Rules combined with one operator (conditions are flat). */
+export class Cond {
+  readonly comb: "and" | "or";
+  readonly rules: Rule[];
+  constructor(comb: "and" | "or", rules: Rule[]) {
+    this.comb = comb;
+    this.rules = rules;
+  }
+  and(other: Cond): Cond {
+    return combine("and", this, other);
+  }
+  or(other: Cond): Cond {
+    return combine("or", this, other);
+  }
+  wire(): Data {
+    return { comb: this.comb, rules: this.rules.map((r) => r.rule()) };
+  }
+}
+
+function combine(comb: "and" | "or", a: Cond, b: Cond): Cond {
+  for (const c of [a, b]) {
+    if (c.rules.length > 1 && c.comb !== comb) throw new Error("conditions are flat: combine rules with and or with or, not both");
+  }
+  return new Cond(comb, [...a.rules, ...b.rules]);
+}
+
+/** Every condition combined with and. */
+export const and = (first: Cond, ...rest: Cond[]): Cond => rest.reduce((c, x) => combine("and", c, x), first);
+/** Every condition combined with or. */
+export const or = (first: Cond, ...rest: Cond[]): Cond => rest.reduce((c, x) => combine("or", c, x), first);
+
+/** One rule; also a one-rule condition. */
+export class Rule extends Cond {
+  readonly op: "all" | "any" | "first" | "quorum";
+  readonly sel: Selection;
+  readonly n: number | null;
+  constructor(op: "all" | "any" | "first" | "quorum", sel: Selectable, n: number | null = null) {
+    super("and", []);
+    this.op = op;
+    this.n = n;
+    this.sel = selection(sel);
+    this.rules.push(this);
+  }
+  rule(): Data {
+    const out: Data = { op: this.op, sel: this.sel.wire() };
+    if (this.op === "quorum") out.n = this.n;
+    return out;
+  }
+}
+
+/** Every promise in the selection resolved; takes all of them. */
+export const All = (sel: Selectable): Rule => new Rule("all", sel);
+/** At least one resolved; takes the resolved ones. */
+export const Any = (sel: Selectable): Rule => new Rule("any", sel);
+/** At least one resolved ok; takes the ok one resolved earliest. */
+export const First = (sel: Selectable): Rule => new Rule("first", sel);
+/** At least n resolved ok; takes the n ok ones resolved earliest. */
+export function Quorum(n: number, sel: Selectable): Rule {
+  if (n < 1) throw new Error("a quorum is at least 1");
+  return new Rule("quorum", sel, n);
+}
+
+// ---- the context of a step ----------------------------------------------------------------------
+
+/** A transition the state's declaration does not allow (reported to the engine as a fault). */
+export class TransitionError extends Error {
+  override name = "TransitionError";
+}
+
+/** One transition (or pending): what a handler returns. */
+export class Transition {
+  readonly body: Data;
+  constructor(body: Data) {
+    this.body = body;
+  }
+  get pending(): boolean {
+    return this.body.kind === "pending";
+  }
+}
+
+export type Status = "pending" | "ok" | "fail" | "unknown" | "cancelled";
+
+/** One promise as the run's snapshot froze it. */
+export class PromiseView {
+  id = "";
+  kind = "";
+  status: Status = "pending";
+  label = "";
+  value: any = null;
+  error: any = null;
+  joined: number | null = null;
+  rs = 0;
+  created: Data = {};
+  child: string | null = null;
+  args: any = null;
+  effect: string | null = null;
+  constructor(fields: Partial<PromiseView>) {
+    Object.assign(this, fields);
+  }
+  get resolved(): boolean {
+    return this.status !== "pending";
+  }
+  get ok(): boolean {
+    return this.status === "ok";
+  }
+  get isJoined(): boolean {
+    return this.joined !== null && this.joined !== undefined;
+  }
+}
+
+/** A view of the snapshot's promises: one label, filtered. */
+export class Promises implements Iterable<PromiseView> {
+  readonly items: PromiseView[];
+  readonly label: string | null;
+  readonly kind: KindFilter | null;
+  readonly joinedFilter: JoinedFilter;
+  readonly narrowed: boolean;
+  constructor(items: PromiseView[], label: string | null, kind: KindFilter | null = null, joinedFilter: JoinedFilter = "any", narrowed = false) {
+    this.items = [...items].sort((a, b) => byPid(a.id, b.id));
+    this.label = label;
+    this.kind = kind;
+    this.joinedFilter = joinedFilter;
+    this.narrowed = narrowed;
+  }
+  private with(items: PromiseView[], kw: { kind?: KindFilter; joinedFilter?: JoinedFilter; narrowed?: boolean }): Promises {
+    return new Promises(items, this.label, kw.kind ?? this.kind, kw.joinedFilter ?? this.joinedFilter, kw.narrowed ?? this.narrowed);
+  }
+  // filters
+  get effects(): Promises {
+    return this.with(this.items.filter((p) => p.kind === "effect"), { kind: "effect" });
+  }
+  get children(): Promises {
+    return this.with(this.items.filter((p) => p.kind === "child"), { kind: "child" });
+  }
+  get timers(): Promises {
+    return this.with(this.items.filter((p) => p.kind === "timer"), { kind: "timer" });
+  }
+  /** The latest timer of this view (null if there is none). */
+  get timer(): PromiseView | null {
+    const ts = this.timers.items;
+    return ts.length ? ts[ts.length - 1] : null;
+  }
+  unjoined(): Promises {
+    return this.with(this.items.filter((p) => !p.isJoined), { joinedFilter: "unjoined" });
+  }
+  joined(): Promises {
+    return this.with(this.items.filter((p) => p.isJoined), { joinedFilter: "joined" });
+  }
+  resolved(): Promises {
+    return this.with(this.items.filter((p) => p.resolved), { narrowed: true });
+  }
+  ok(): Promises {
+    return this.with(this.items.filter((p) => p.ok), { narrowed: true });
+  }
+  createdIn(state: string): Promises {
+    return this.with(this.items.filter((p) => p.created?.state === state), { narrowed: true });
+  }
+  since(step: number): Promises {
+    return this.with(this.items.filter((p) => (p.created?.step ?? 0) >= step), { narrowed: true });
+  }
+  // summaries
+  get allResolved(): boolean {
+    return this.items.every((p) => p.resolved);
+  }
+  get okCount(): number {
+    return this.items.filter((p) => p.ok).length;
+  }
+  get openCount(): number {
+    return this.items.filter((p) => !p.resolved).length;
+  }
+  get ids(): string[] {
+    return this.items.map((p) => p.id);
+  }
+  get length(): number {
+    return this.items.length;
+  }
+  values(): any[] {
+    return this.items.map((p) => p.value);
+  }
+  at(i: number): PromiseView {
+    const p = this.items.at(i);
+    if (!p) throw new RangeError(`no promise at ${i} of ${this.label ?? "these promises"}`);
+    return p;
+  }
+  selection(): Selection {
+    if (this.label === null) throw new Error("a selection names a label: ctx.promises(label)");
+    return new Selection(this.label, this.kind, this.joinedFilter, this.narrowed ? this.ids : null);
+  }
+  [Symbol.iterator](): Iterator<PromiseView> {
+    return this.items[Symbol.iterator]();
+  }
+}
+
+const SIGNALS = ["STOP", "CONT", "TERM", "KILL"];
+
+export interface Consume {
+  /** Promises (or their ids) this transition consumes. */
+  consume?: (string | { id: string })[];
+}
+
+/** The context of one run of one state: the frozen snapshot, and the transitions it may return.
+ * Reads never end the handler; every transition does (return it). */
+export class Context {
+  readonly task: Data;
+  readonly run: string;
+  readonly agent: string;
+  readonly state: string;
+  readonly step: number;
+  readonly input: any;
+  /** The agent's data; committed as its next context with the transition. */
+  data: Data;
+  readonly imports: Data;
+  readonly workspace: Data | null;
+  readonly declaration: Data;
+  readonly seq: number;
+  readonly messages: Data[];
+  private readonly all: Map<string, PromiseView> = new Map();
+  private readonly definition: AgentDefinition | null;
+
+  constructor(task: Data, values: Record<string, any> = {}, definition: AgentDefinition | null = null) {
+    this.task = task;
+    this.definition = definition;
+    this.run = task.run;
+    this.agent = task.agent;
+    this.state = task.state;
+    this.step = task.step;
+    this.input = task.input ?? null;
+    this.data = structuredClone(task.data ?? {});
+    this.imports = task.imports ?? {};
+    this.workspace = task.workspace ?? null;
+    this.declaration = task.declaration ?? {};
+    const snap = task.snapshot ?? {};
+    this.seq = snap.seq ?? 0;
+    this.messages = [...(snap.messages ?? [])];
+    for (const [pid, p] of Object.entries<Data>(snap.promises ?? {})) {
+      this.all.set(pid, new PromiseView({
+        id: pid, kind: p.kind ?? "", status: p.status ?? "pending", label: p.label ?? "",
+        value: pid in values ? values[pid] : inline(p.value), error: p.error ?? null, joined: p.joined ?? null,
+        rs: p.rs ?? 0, created: p.created ?? {}, child: p.child ?? null, args: p.args ?? null, effect: p.effect ?? null,
+      }));
+    }
+  }
+
+  // ---- reads ----
+  /** The snapshot's promises of a label (or the given ids). */
+  promises(label: string | null = null, ids: string[] | null = null): Promises {
+    let items = [...this.all.values()];
+    if (label !== null) items = items.filter((p) => p.label === label);
+    if (ids !== null) {
+      const wanted = new Set(ids);
+      items = items.filter((p) => wanted.has(p.id));
+    }
+    return new Promises(items, label, null, "any", ids !== null);
+  }
+
+  /** The values of the joined promises of a label (in id order). */
+  results(label: string): any[] {
+    return this.promises(label).items.filter((p) => p.isJoined).map((p) => p.value);
+  }
+
+  private members(sel: Selection): PromiseView[] {
+    return [...this.all.values()].filter((p) =>
+      p.label === sel.label
+      && (sel.kind === null || p.kind === sel.kind)
+      && !(sel.joined === "unjoined" && p.isJoined)
+      && !(sel.joined === "joined" && !p.isJoined)
+      && (sel.ids === null || sel.ids.includes(p.id)));
+  }
+
+  /** Whether a condition holds on the snapshot, and what a join would record (the engine's rules). */
+  evaluate(cond: Cond): [boolean, string[]] {
+    const earliest = (ps: PromiseView[], n: number) =>
+      [...ps].sort((a, b) => compareTuples([a.rs, ...pidOrder(a.id).slice(1)], [b.rs, ...pidOrder(b.id).slice(1)])).slice(0, n).map((p) => p.id);
+    const holds: boolean[] = [];
+    const taken: string[] = [];
+    for (const r of cond.rules) {
+      const ms = this.members(r.sel);
+      const res = ms.filter((p) => p.resolved);
+      const ok = res.filter((p) => p.ok);
+      let h: boolean;
+      let t: string[];
+      if (r.op === "all") [h, t] = [res.length === ms.length, ms.map((p) => p.id)];
+      else if (r.op === "any") [h, t] = [res.length > 0, res.map((p) => p.id)];
+      else if (r.op === "first") [h, t] = [ok.length > 0, earliest(ok, 1)];
+      else [h, t] = [ok.length >= (r.n || 1), earliest(ok, r.n || 1)];
+      holds.push(h);
+      if (h) for (const x of t) if (!taken.includes(x)) taken.push(x);
+    }
+    // the rule picks among all members; a join records only those not joined before
+    return [cond.comb === "and" ? holds.every(Boolean) : holds.some(Boolean), taken.filter((x) => !this.all.get(x)?.isJoined)];
+  }
+
+  joinable(cond: Cond): boolean {
+    return this.evaluate(cond)[0];
+  }
+
+  // ---- transitions (each ends the handler) ----
+  private checkTarget(to: string): void {
+    const allowed: string[] | undefined = this.declaration.to;
+    if (allowed && !allowed.includes(to)) {
+      throw new TransitionError(`state ${this.state} may not go to ${JSON.stringify(to)} (declared: ${JSON.stringify(allowed)})`);
+    }
+  }
+
+  private checkUses(aliases: string[]): void {
+    const uses: Record<string, number> = this.declaration.uses ?? {};
+    const counts = new Map<string, number>();
+    for (const a of aliases) counts.set(a, (counts.get(a) ?? 0) + 1);
+    for (const [a, n] of counts) {
+      if (!(a in uses)) throw new TransitionError(`state ${this.state} does not declare uses ${JSON.stringify(a)}`);
+      if (n > uses[a]) throw new TransitionError(`state ${this.state} may start at most ${uses[a]} of ${JSON.stringify(a)}, not ${n}`);
+    }
+  }
+
+  private alias(x: Call | Child): string {
+    if (x.alias !== null) return x.alias;
+    const ref = x.ref!;
+    const found = this.definition?.aliasOf(ref);
+    if (found !== undefined) return found;
+    // without the agent at hand: the import of the same kind and name in the task
+    const named = Object.entries<Data>(this.imports).filter(([, v]) => v[ref.kind] === ref.name).map(([a]) => a);
+    if (named.length === 1) return named[0];
+    throw new TransitionError(`${ref.kind} ${ref.name} is not an import of this agent`);
+  }
+
+  private t(to: string, action: Data, consume: Consume["consume"]): Transition {
+    const ids = (consume ?? []).map((m) => (typeof m === "string" ? m : m.id));
+    return new Transition({ kind: "transition", transition: { to, action, ctx: this.data, consume: ids } });
+  }
+
+  /** Go to a state. */
+  go(to: string, options: Consume = {}): Transition {
+    this.checkTarget(to);
+    return this.t(to, { kind: "go" }, options.consume);
+  }
+
+  /** Start effect invocations and timers under a label, and go to a state. */
+  emit(items: Call | Timer | (Call | Timer)[], options: { label: string; to: string } & Consume): Transition {
+    const list = Array.isArray(items) ? items : [items];
+    for (const it of list) {
+      if (!(it instanceof Call) && !(it instanceof Timer)) throw new TransitionError(`emit takes effect calls and timers, not ${JSON.stringify(it)}`);
+    }
+    this.checkTarget(options.to);
+    const wire = list.map((it) => (it instanceof Timer ? it.item() : { kind: "effect", import: this.alias(it), args: it.args }));
+    this.checkUses(wire.filter((w) => w.kind === "effect").map((w) => w.import as string));
+    return this.t(options.to, { kind: "emit", label: options.label, items: wire }, options.consume);
+  }
+
+  /** Start children under a label, and go to a state. */
+  spawn(children: Child | Child[], options: { label: string; to: string } & Consume): Transition {
+    const list = Array.isArray(children) ? children : [children];
+    for (const c of list) {
+      if (!(c instanceof Child)) throw new TransitionError(`spawn takes agent calls, not ${JSON.stringify(c)}`);
+    }
+    this.checkTarget(options.to);
+    const wire = list.map((c) => ({ import: this.alias(c), input: c.input }));
+    this.checkUses(wire.map((w) => w.import));
+    return this.t(options.to, { kind: "spawn", label: options.label, children: wire }, options.consume);
+  }
+
+  /** Join what a condition takes, and go to a state (the condition must hold). */
+  join(cond: Cond, options: { to: string } & Consume): Transition {
+    this.checkTarget(options.to);
+    if (!this.joinable(cond)) throw new TransitionError("the join's condition does not hold on this run's snapshot (check ctx.joinable first)");
+    return this.t(options.to, { kind: "join", cond: cond.wire() }, options.consume);
+  }
+
+  cancel(sel: Selectable, options: { to: string } & Consume): Transition {
+    this.checkTarget(options.to);
+    return this.t(options.to, { kind: "cancel", sel: selection(sel).wire() }, options.consume);
+  }
+
+  signal(sel: Selectable, sig: "STOP" | "CONT" | "TERM" | "KILL", options: { to: string } & Consume): Transition {
+    if (!SIGNALS.includes(sig)) throw new TransitionError("a signal is STOP, CONT, TERM or KILL");
+    this.checkTarget(options.to);
+    return this.t(options.to, { kind: "signal", sel: selection(sel).wire(), sig }, options.consume);
+  }
+
+  drop(sel: Selectable, options: { to: string } & Consume): Transition {
+    this.checkTarget(options.to);
+    return this.t(options.to, { kind: "drop", sel: selection(sel).wire() }, options.consume);
+  }
+
+  finish(result: unknown = null, options: Consume = {}): Transition {
+    this.checkTarget(FINISH);
+    return this.t(FINISH, { kind: "finish", result: result ?? null }, options.consume);
+  }
+
+  fail(error: unknown = null, options: Consume = {}): Transition {
+    this.checkTarget(FAIL);
+    return this.t(FAIL, { kind: "fail", error: error ?? null }, options.consume);
+  }
+
+  pending(): Transition {
+    return new Transition({ kind: "pending" });
+  }
+}
+
+function inline(v: any): any {
+  if (v && typeof v === "object" && !Array.isArray(v) && "inline" in v) return v.inline;
+  return null;
+}
 
 // ---- effects ---------------------------------------------------------------------------------
+
 export type Policy = "read_only" | "idempotent" | "deduplicated" | "non_repeatable";
+export const POLICIES: Policy[] = ["read_only", "idempotent", "deduplicated", "non_repeatable"];
 
 /** An effect failed; `kind` classifies it (failed, invalid, unavailable, refused, blocked, indeterminate). */
 export class EffectError extends Error {
+  override name = "EffectError";
   readonly kind: string;
   readonly details: Json;
   constructor(message: string, kind = "failed", details: Json = null) {
@@ -231,653 +851,681 @@ export class EffectError extends Error {
   }
 }
 
-export interface EffectContext {
-  invocation: string;
-  effect: string;
-  version: string;
-  key: string;
-  run: string;
-  agent: string;
-  policy: Data;
-  workspace: Workspace | null;
-  progress(message: string, fraction?: number): void;
+/** What an effect sees of its invocation. */
+export class EffectContext {
+  readonly invocation: string;
+  readonly effect: string;
+  readonly version: string;
+  readonly key: string;
+  readonly run: string;
+  readonly attempt: number;
+  readonly args: Data;
+  readonly workspace: Workspace | null;
+  private readonly report: (message: string, fraction: number | null) => void;
+  /** @internal */
+  cancelRequested = false;
+  constructor(fields: { invocation: string; effect: string; version: string; key: string; run: string; attempt: number; args?: Data;
+    workspace?: Workspace | null; progress?: (message: string, fraction: number | null) => void }) {
+    this.invocation = fields.invocation;
+    this.effect = fields.effect;
+    this.version = fields.version;
+    this.key = fields.key;
+    this.run = fields.run;
+    this.attempt = fields.attempt;
+    this.args = fields.args ?? {};
+    this.workspace = fields.workspace ?? null;
+    this.report = fields.progress ?? (() => undefined);
+  }
+  /** The agent cancelled this invocation (a request: stop if you can). */
+  get cancelled(): boolean {
+    return this.cancelRequested;
+  }
+  /** The agent that started the invocation. */
+  get agent(): string {
+    const at = this.invocation.lastIndexOf("/");
+    return at < 0 ? "" : this.invocation.slice(0, at);
+  }
+  progress(message: string, fraction: number | null = null): void {
+    this.report(message, fraction);
+  }
 }
+
+/** A reconcile answer: the key was applied; this is that execution's result (or failure). */
+export class Applied {
+  readonly result: unknown;
+  readonly failed: boolean;
+  constructor(result: unknown = null, failed = false) {
+    this.result = result;
+    this.failed = failed;
+  }
+}
+
+/** A reconcile answer: the key was never applied, and the provider now refuses it. */
+export class Absent {}
 
 export interface EffectSpec {
   name: string;
   version?: string;
   policy: Policy;
-  workspace?: "none" | "read" | "write";
+  workspace?: WorkspaceAccess;
   timeout?: number;
   description?: string;
   inputSchema?: Data;
   outputSchema?: Data | null;
-  handler(args: Data, ctx: EffectContext): Promise<unknown> | unknown;
+  handler(args: Data, ctx: EffectContext): unknown;
+  /** Ask the provider what became of a key (declares `reconcile: true`). */
+  reconcile?(ctx: EffectContext): Applied | Absent | Promise<Applied | Absent>;
 }
 
-export interface EffectDefinition extends Required<Omit<EffectSpec, "outputSchema">> {
-  outputSchema: Data | null;
+export interface EffectDefinition {
+  readonly name: string;
+  readonly version: string;
+  readonly policy: Policy;
+  readonly workspace: WorkspaceAccess;
+  readonly timeout: number;
+  readonly description: string;
+  readonly inputSchema: Data;
+  readonly outputSchema: Data | null;
+  readonly handler: EffectSpec["handler"];
+  readonly reconcile: EffectSpec["reconcile"] | null;
   definition(): Data;
+  canonical(): string;
+  digest(): string;
 }
 
 export function defineEffect(spec: EffectSpec): EffectDefinition {
   if (!spec.name.includes(":")) throw new Error(`an effect is named <namespace>:<operation>, not ${spec.name}`);
+  if (!POLICIES.includes(spec.policy)) throw new Error(`policy is one of ${POLICIES.join(", ")} (what a repeat of the call means)`);
+  const workspace = spec.workspace ?? "none";
+  if (!WORKSPACE_ACCESS.includes(workspace)) throw new Error(`workspace is one of ${WORKSPACE_ACCESS.join(", ")}`);
   const full = {
-    version: "0.1.0", workspace: "none" as const, timeout: 60, description: "", inputSchema: { type: "object" }, outputSchema: null,
-    ...spec,
+    name: spec.name,
+    version: spec.version ?? "0.1.0",
+    policy: spec.policy,
+    workspace,
+    timeout: spec.timeout ?? 60,
+    description: (spec.description ?? "").trim(),
+    inputSchema: spec.inputSchema ?? { properties: {}, type: "object" },
+    outputSchema: spec.outputSchema ?? null,
+    handler: spec.handler,
+    reconcile: spec.reconcile ?? null,
   };
-  return {
-    ...full,
-    definition() {
-      const declared = {
-        kind: "effect", name: full.name, version: full.version, description: full.description,
-        input_schema: full.inputSchema, output_schema: full.outputSchema,
-        policy: { kind: full.policy, timeout: full.timeout }, workspace: full.workspace,
-      };
-      return { ...declared, digest: `sha256:${digest(declared)}` };
-    },
-  };
-}
-
-// ---- agents ----------------------------------------------------------------------------------
-export type State = (ctx: Context, data: Data) => Promise<Outcome | string> | Outcome | string;
-
-export interface AgentSpec {
-  name: string;
-  version?: string;
-  start?: string;
-  states: Record<string, State>;
-  requires?: Record<string, string>;
-  optional?: Record<string, string>;
-  spawns?: string[];
-  workspace?: "none" | "optional" | "read" | "write";
-  inputSchema?: Data | null;
-  description?: string;
-}
-
-export interface AgentDefinition extends Required<AgentSpec> {
-  definition(): Data;
-}
-
-export function defineAgent(spec: AgentSpec): AgentDefinition {
-  const names = Object.keys(spec.states);
-  const start = spec.start ?? names[0];
-  if (!names.includes(start)) throw new Error(`${spec.name}: start names no state: ${start}`);
-  const full: Required<AgentSpec> = {
-    version: "0.1.0", requires: {}, optional: {}, spawns: [], workspace: "optional", inputSchema: null, description: "",
-    ...spec, start,
-  };
-  return {
-    ...full,
-    definition() {
-      const declared = {
-        kind: "agent", name: full.name, version: full.version, description: full.description,
-        states: [start, ...names.filter((n) => n !== start)], start, requires: full.requires, optional: full.optional,
-        spawns: full.spawns, workspace: full.workspace, input_schema: full.inputSchema,
-      };
-      return { ...declared, digest: `sha256:${digest(declared)}` };
-    },
-  };
-}
-
-export interface Artifact {
-  kind: string;
-  data: Buffer;
-  agent: string;
-  ref: string;
-  sha256: string;
-  summary: Data;
-  json(): any;
-}
-
-/** The invocation was not sent and no other worker is reachable now. */
-const AGAIN = Symbol("again");
-
-/** What a running state sees: its task, and the calls it makes through the engine. */
-export class Context {
-  readonly input: Data;
-  readonly state: string;
-  readonly step: number;
-  readonly runId: string;
-  readonly agentId: string;
-  readonly name: string | null;
-  readonly woke: Data | null;
-  readonly effects: Record<string, string>;
-  readonly specs: Record<string, Data>;
-  readonly workspace: Data | null;
-  signals: [string, Json][] = [];
-  notes: Data = {};
-  signalsSeen = 0;
-  private readonly box: Json[];
-  private counts: Record<string, number> = {};
-
-  private readonly worker: Worker;
-  readonly task: Data;
-  constructor(worker: Worker, task: Data) {
-    this.worker = worker;
-    this.task = task;
-    this.input = task.input ?? {};
-    this.state = task.state;
-    this.step = task.step ?? 0;
-    this.runId = task.run_id;
-    this.agentId = task.agent_id;
-    this.name = task.name ?? null;
-    this.woke = task.wake && Object.keys(task.wake).length ? task.wake : null;
-    this.effects = task.effects ?? {};
-    this.specs = task.specs ?? {};
-    this.workspace = task.workspace ?? null;
-    this.box = task.mailbox ?? [];
-  }
-
-  /** Messages sent to this agent; reading them marks them seen when the step commits. */
-  get mailbox(): Json[] {
-    this.signalsSeen = this.box.length;
-    return [...this.box];
-  }
-
-  /** Send a signal at commit: STOP, CONT, TERM, KILL, or a message. */
-  signal(agentId: string, signal: string, message?: Json): void {
-    this.signals.push([agentId, signal === "USR" || message !== undefined ? ["USR", message ?? null] : signal]);
-  }
-
-  note(key: string, value: Json): void {
-    this.notes[key] = value;
-  }
-
-  private async attempt(method: string, path: string, body?: Data, query?: Data): Promise<any> {
-    const qs = query ? `?${new URLSearchParams(query)}` : "";
-    return this.worker.http(method, `/v2/attempts/${this.task.attempt_id}/${path}${qs}`, body, { "x-entelia-credential": this.task.credential });
-  }
-
-  /** Call an effect this agent requires. `key` names the request across steps; `call` names it in the state. */
-  async effect(name: string, args: Data = {}, options: { key?: string; call?: string } = {}): Promise<any> {
-    const body: Data = { effect: name, digest: digest(args) };
-    if (options.key) body.key = options.key;
-    else {
-      let call = options.call;
-      if (call === undefined) {
-        this.counts[name] = (this.counts[name] ?? 0) + 1;
-        call = `${name}#${this.counts[name]}`;
-      }
-      body.call_name = call;
-    }
-    const giveUp = Date.now() + this.worker.unavailableWait * 1000;
-    let asked = 0;
-    for (;;) {
-      const decision = await this.attempt("POST", "invocations", { ...body, operation: operation() });
-      switch (decision.decision) {
-        case "recorded":
-          return JSON.parse((await getObject(decision.read)).toString("utf8")).result;
-        case "invoke": {
-          let sent: any;
-          try {
-            sent = await this.send(decision, args);
-          } catch (e) {
-            if (e instanceof EffectError && e.kind === "indeterminate" && asked < 2) {
-              asked++; // ask again: the journal decides by policy (resend or block)
-              continue;
-            }
-            throw e;
-          }
-          if (sent !== AGAIN) return sent;
-          if (Date.now() < giveUp) {
-            await new Promise((r) => setTimeout(r, 250));
-            continue;
-          }
-          throw new EffectError(`no reachable worker serves ${name}`, "unavailable");
-        }
-        case "pending":
-          try {
-            return await this.settled(decision.invocation_id);
-          } catch (e) {
-            if (e instanceof EffectError && e.kind === "indeterminate" && asked < 2) {
-              asked++;
-              continue;
-            }
-            throw e;
-          }
-        case "blocked":
-          throw new EffectError(decision.reason ?? `${name} is blocked`, "blocked");
-        case "unavailable":
-          if (Date.now() < giveUp) {
-            await new Promise((r) => setTimeout(r, 250));
-            continue;
-          }
-      }
-      throw new EffectError(decision.reason ?? `${name}: ${decision.decision}`, decision.decision ?? "refused");
-    }
-  }
-
-  private async send(decision: Data, args: Data): Promise<any> {
-    for (let i = 0; i < 8; i++) {
-      const timeout = Math.max(1, decision.expires - Date.now() / 1000);
-      let answer: { status: number; body: any };
-      try {
-        answer = await invoke(decision.connectivity, { token: decision.token, arguments: args }, timeout);
-      } catch (e: any) {
-        if (e?.unreachable) {
-          decision = await this.attempt("POST", `invocations/${decision.invocation_id}/unreachable`, {});
-          if (decision.decision !== "invoke") return AGAIN; // no other worker now: ask again
-          continue;
-        }
-        return this.settled(decision.invocation_id);
-      }
-      return this.settled(decision.invocation_id, answer);
-    }
-    throw new EffectError("no effect worker could be reached", "unavailable");
-  }
-
-  private async settled(id: string, answer?: { status: number; body: any }): Promise<any> {
-    for (;;) {
-      const status = await this.worker.http("GET", `/v2/invocations/${id}`);
-      if (status.status === "completed") {
-        if (answer?.status === 200 && answer.body?.sha256 === status.sha256) return answer.body.result;
-        return JSON.parse((await getObject(status.read)).toString("utf8")).result;
-      }
-      if (status.status === "failed") {
-        const e = status.error ?? {};
-        throw new EffectError(e.message ?? "the effect failed", e.class ?? "failed", e.details ?? null);
-      }
-      if (status.status === "indeterminate") throw new EffectError(`invocation ${id} has an unknown outcome`, "indeterminate");
-      if (answer && [400, 403, 404].includes(answer.status)) {
-        const e = answer.body?.error ?? {};
-        throw new EffectError(e.message ?? "refused", e.class ?? "refused");
-      }
-      await new Promise((r) => setTimeout(r, 100));
-    }
-  }
-
-  /** Publish an artifact (JSON, or bytes) at commit; returns its reference. */
-  async publish(kind: string, payload: unknown, summary: Data = {}): Promise<string> {
-    const data = payload instanceof Uint8Array ? payload : Buffer.from(canonical(payload));
-    const sha = sha256(data);
-    const where = await this.attempt("POST", "artifacts", { operation: operation(), kind, sha256: sha });
-    await putObject(where.write, data);
-    await this.attempt("POST", "artifacts", { operation: operation(), kind, ref: where.ref, sha256: sha, summary });
-    return where.ref;
-  }
-
-  /** An artifact published in this run (`by` a child's name or agent id when several did). */
-  async read(kind: string, by?: string): Promise<Artifact> {
-    const found = await this.attempt("GET", `artifacts/${encodeURIComponent(kind)}`, undefined, by ? { by } : undefined);
-    const data = await getObject(found.read);
-    return { kind, data, agent: found.agent, ref: found.ref, sha256: found.sha256 ?? "", summary: found.summary ?? {}, json: () => JSON.parse(data.toString("utf8")) };
-  }
-
-  /** This agent's children: name, id, status, view, result. */
-  async children(): Promise<Data[]> {
-    return this.attempt("GET", "children");
-  }
-}
-
-// ---- the data plane --------------------------------------------------------------------------
-function invoke(connectivity: Data, body: Data, timeout: number): Promise<{ status: number; body: any }> {
-  const payload = JSON.stringify(body);
-  const target = connectivity.kind === "ipc" ? { socketPath: connectivity.path, path: "/invoke" } : (() => {
-    const u = new URL(`${String(connectivity.url).replace(/\/$/, "")}/invoke`);
-    return { hostname: u.hostname, port: u.port, path: u.pathname };
-  })();
-  return new Promise((resolve, reject) => {
-    let sent = false;
-    const req = httpRequest({ ...target, method: "POST", headers: { "content-type": "application/json", "content-length": Buffer.byteLength(payload) }, timeout: timeout * 1000 }, (res) => {
-      const chunks: Buffer[] = [];
-      res.on("data", (c) => chunks.push(c));
-      res.on("end", () => {
-        const text = Buffer.concat(chunks).toString("utf8");
-        let parsed: any = null;
-        try { parsed = JSON.parse(text); } catch { /* not JSON */ }
-        resolve({ status: res.statusCode ?? 0, body: parsed });
-      });
-    });
-    req.on("socket", (s) => s.on("connect", () => (sent = true)));
-    req.on("timeout", () => req.destroy(new Error("timeout")));
-    req.on("error", (e: any) => {
-      if (!sent && ["ECONNREFUSED", "ENOENT", "EHOSTUNREACH", "ENOTFOUND"].includes(e.code)) e.unreachable = true;
-      reject(e);
-    });
-    req.end(payload);
+  const definition = (): Data => ({
+    kind: "effect", name: full.name, version: full.version, description: full.description,
+    input_schema: full.inputSchema, output_schema: full.outputSchema, policy: full.policy,
+    reconcile: full.reconcile !== null, timeout: full.timeout, workspace: full.workspace,
   });
-}
-
-function readBody(req: IncomingMessage): Promise<Data> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    req.on("data", (c) => chunks.push(c));
-    req.on("end", () => {
-      try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {}); } catch (e) { reject(e); }
-    });
-    req.on("error", reject);
-  });
-}
-
-function missing(schema: Data, args: Data): string | null {
-  for (const key of schema?.required ?? []) if (!(key in args)) return `'${key}' is required`;
-  return null;
+  return { ...full, definition, canonical: () => canonical(definition()), digest: () => `sha256:${digest(definition())}` };
 }
 
 // ---- the worker ------------------------------------------------------------------------------
+
+/** The engine refused the worker (a protocol or registration problem). */
+export class WorkerError extends Error {
+  override name = "WorkerError";
+}
+
 export interface WorkerOptions {
   url: string;
   agents?: AgentDefinition[];
   effects?: EffectDefinition[];
   token?: string;
+  /** Steps run at once (default 4). */
+  steps?: number;
+  /** Invocations run at once (default 16). */
+  invocations?: number;
   workerId?: string;
-  concurrency?: number;
-  /** Data-plane address: "host:port" (default 127.0.0.1:0). */
-  listen?: string;
-  advertise?: string;
-  /** Serve effects on a Unix socket (true: a temporary path). */
-  ipc?: boolean | string;
+  /** Publish the definitions with the session (default true). */
+  publish?: boolean;
+  /** Seconds a poll waits for tasks (default 20). */
   pollWait?: number;
-  unavailableWait?: number;
+  log?: (message: string) => void;
 }
 
+type Running = { run: string; agent?: string; invocation?: string; ep: number; credential: string };
+
+/** Runs agent states and serves effects for an engine. It decides nothing: the engine validates
+ * every transition and owns every state. */
 export class Worker {
   readonly url: string;
   readonly agents = new Map<string, AgentDefinition>();
   readonly effects = new Map<string, EffectDefinition>();
   readonly token: string | undefined;
   readonly workerId: string;
-  readonly unavailableWait: number;
+  readonly steps: number;
+  readonly invocations: number;
+  readonly pollWait: number;
+  readonly publish: boolean;
   session: string | null = null;
-  heartbeat = 5;
-  steps = 0;
-  private invocationKey = "";
-  private connectivity: Data | null = null;
-  private server: Server | null = null;
-  private running = false;
+  heartbeat = 10;
+  private readonly log: (message: string) => void;
+  private running = new Map<string, Running>();
+  private cancels = new Map<string, EffectContext>();
+  private stopping = false;
+  /** While stopping: when reports stop being retried (ms since the epoch). */
+  private giveUpAt: number | null = null;
+  private wakeStop: () => void = () => undefined;
+  private stopped: Promise<void> = new Promise((r) => (this.wakeStop = r));
+  private wakeBeat: () => void = () => undefined;
+  private beatEnded: Promise<void> = new Promise((r) => (this.wakeBeat = r));
+  private beatAbort = new AbortController();
+  private beat: Promise<void> | null = null;
   private loops: Promise<void>[] = [];
+  private jobs = new Set<Promise<void>>();
   private polls = new Set<AbortController>();
-  private inflight = new Map<string, Promise<[number, Data]>>();
-  private wake: () => void = () => undefined;
-  private stopping: Promise<void> = new Promise((r) => (this.wake = r));
-  /** Sleep, or less when the worker stops. */
-  private pause(ms: number): Promise<unknown> {
-    let timer: NodeJS.Timeout | undefined;
-    return Promise.race([new Promise((r) => (timer = setTimeout(r, ms))), this.stopping]).finally(() => clearTimeout(timer));
-  }
+  private opening: Promise<void> | null = null;
+  private stopTask: Promise<void> | null = null;
 
-  private readonly options: WorkerOptions;
   constructor(options: WorkerOptions) {
-    this.options = options;
     this.url = options.url.replace(/\/$/, "");
     for (const a of options.agents ?? []) this.agents.set(`${a.name}@${a.version}`, a);
     for (const e of options.effects ?? []) this.effects.set(`${e.name}@${e.version}`, e);
     this.token = options.token ?? process.env.ENTELIA_TOKEN ?? undefined;
-    this.workerId = options.workerId ?? `${hostname()}-${process.pid}-${operation().slice(0, 4)}`;
-    this.unavailableWait = options.unavailableWait ?? 10;
+    this.workerId = options.workerId ?? `${hostname()}-${process.pid}`;
+    this.steps = options.steps ?? 4;
+    this.invocations = options.invocations ?? 16;
+    this.pollWait = options.pollWait ?? 20;
+    this.publish = options.publish ?? true;
+    this.log = options.log ?? ((m) => console.warn(`entelia worker: ${m}`));
   }
 
-  /** A request to the engine; throws on an error answer (with `status`). */
-  async http(method: string, path: string, body?: Data, headers: Record<string, string> = {}, signal?: AbortSignal): Promise<any> {
-    const res = await fetch(this.url + path, {
-      method, signal,
-      headers: { "content-type": "application/json", ...(this.token ? { authorization: `Bearer ${this.token}` } : {}), ...headers },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    const text = await res.text();
-    if (!res.ok) throw Object.assign(new Error(`${method} ${path}: ${res.status} ${text}`), { status: res.status });
-    if (res.status === 204 || !text) return null;
-    return JSON.parse(text);
+  /** Sleep, or less when `until` settles (by default: when the worker stops). */
+  private pause(ms: number, until: Promise<unknown> = this.stopped): Promise<unknown> {
+    let t: NodeJS.Timeout | undefined;
+    return Promise.race([new Promise((r) => (t = setTimeout(r, ms))), until]).finally(() => clearTimeout(t));
   }
 
-  definitions(): Data {
-    return { agents: [...this.agents.values()].map((a) => a.definition()), effects: [...this.effects.values()].map((e) => e.definition()) };
+  /** POST with retries on network errors and 5xx (the same body: the engine answers a repeat
+   * with its first answer). While stopping, retries go on until the grace deadline. */
+  private async post(path: string, body: Data, options: { retry?: boolean; signal?: AbortSignal } = {}): Promise<[number, any]> {
+    const retry = options.retry ?? true;
+    let delay = 200;
+    for (;;) {
+      try {
+        const res = await fetch(this.url + path, {
+          method: "POST", signal: options.signal, body: JSON.stringify(body),
+          headers: { "content-type": "application/json", ...(this.token ? { authorization: `Bearer ${this.token}` } : {}) },
+        });
+        const text = await res.text();
+        if (res.status >= 500 && retry) throw new Error(`${res.status}: ${text.slice(0, 200)}`);
+        let parsed: any = {};
+        try {
+          parsed = text ? JSON.parse(text) : {};
+        } catch {
+          parsed = { error: { code: "http", message: text.slice(0, 300) } }; // not the engine (a proxy's page)
+        }
+        return [res.status, parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : { items: parsed }];
+      } catch (e: any) {
+        if (!retry || options.signal?.aborted) throw e;
+        if (this.giveUpAt !== null && Date.now() > this.giveUpAt) throw e;
+        this.log(`the engine is unreachable (${e?.message ?? e}); retrying in ${delay / 1000}s`);
+        const signal = options.signal;
+        await new Promise<void>((r) => {
+          const t = setTimeout(done, delay);
+          function done() {
+            clearTimeout(t);
+            signal?.removeEventListener("abort", done);
+            r();
+          }
+          signal?.addEventListener("abort", done, { once: true });
+        });
+        if (signal?.aborted) throw e;
+        delay = Math.min(delay * 2, 10_000);
+      }
+    }
   }
 
+  /** Open a session: publish the definitions, declare what this worker serves. */
   async start(): Promise<void> {
-    if (this.effects.size) await this.serveEffects();
-    await this.openSession();
-    this.running = true;
-    this.loops.push(this.beatLoop());
-    if (this.agents.size) for (let i = 0; i < (this.options.concurrency ?? 4); i++) this.loops.push(this.pollLoop());
+    const publish: Data[] = [];
+    if (this.publish) {
+      for (const a of this.agents.values()) publish.push(a.definition());
+      for (const e of this.effects.values()) publish.push(e.definition());
+    }
+    const serves: Data[] = [];
+    for (const a of this.agents.values()) serves.push({ kind: "agent", name: a.name, version: a.version, digest: a.digest() });
+    for (const e of this.effects.values()) serves.push({ kind: "effect", name: e.name, version: e.version, digest: e.digest() });
+    const body: Data = { protocol: [PROTOCOL], worker_id: this.workerId, language: "typescript", sdk: SDK, sdk_version: SDK_VERSION, publish, serves };
+    if (this.session) body.resume = this.session;
+    const [status, ans] = await this.post("/v3/sessions", body);
+    if (status >= 400) throw new WorkerError(`the engine refused the worker: ${JSON.stringify(ans.error ?? ans)}`);
+    if (ans.refused?.length) throw new WorkerError(`the engine refused to let this worker serve: ${JSON.stringify(ans.refused)}`);
+    this.session = ans.session;
+    this.heartbeat = Number(ans.heartbeat) || 10;
   }
 
-  async stop(): Promise<void> {
-    this.running = false;
-    this.wake();
+  /** The engine forgot session `seen`: open a new one, once however many loops notice (a loop
+   * that finds it already reopened does nothing). A failure is retried after a pause. */
+  private async reopen(seen: string | null): Promise<void> {
+    while (this.opening) await this.opening;
+    if (this.session !== seen) return; // another loop reopened it already
+    this.opening = (async () => {
+      this.log(`the engine forgot session ${seen}; opening a new one`);
+      this.session = null;
+      while (!this.stopping) {
+        try {
+          await this.start();
+          return;
+        } catch (e: any) {
+          this.log(`cannot open a session: ${e?.message ?? e}; retrying in 5s`);
+          await this.pause(5000);
+        }
+      }
+    })().finally(() => (this.opening = null));
+    await this.opening;
+  }
+
+  /** Start the loops in the background (after `start()`); `stop()` ends them. */
+  serve(): void {
+    this.beat = this.beatLoop();
+    if (this.agents.size) this.loops.push(this.pollLoop(["step"], this.steps));
+    if (this.effects.size) this.loops.push(this.pollLoop(["invoke", "reconcile"], this.invocations));
+  }
+
+  /** Serve until `stop()`, or until the process is stopped (SIGINT, SIGTERM). */
+  async run(): Promise<void> {
+    if (!this.session) await this.start();
+    this.serve();
+    const end = () => void this.stop();
+    process.once("SIGINT", end);
+    process.once("SIGTERM", end);
+    try {
+      await this.stopped;
+      await this.stop();
+    } finally {
+      process.off("SIGINT", end);
+      process.off("SIGTERM", end);
+    }
+  }
+
+  /** Stop taking tasks; let running ones finish (up to `grace` seconds) while heartbeats keep
+   * their leases and reports are still retried; then close the session. */
+  stop(grace = 30): Promise<void> {
+    this.stopTask ??= this.shutdown(grace);
+    return this.stopTask;
+  }
+
+  private async shutdown(grace: number): Promise<void> {
+    this.stopping = true;
+    this.giveUpAt = Date.now() + grace * 1000;
+    this.wakeStop();
     for (const c of this.polls) c.abort();
     await Promise.allSettled(this.loops);
     this.loops = [];
-    if (this.session) await this.http("DELETE", `/v2/sessions/${this.session}`).catch(() => undefined);
-    if (this.server) await new Promise((r) => this.server!.close(() => r(null)));
-    this.server = null;
+    if (this.jobs.size) {
+      let t: NodeJS.Timeout | undefined;
+      await Promise.race([Promise.allSettled([...this.jobs]), new Promise((r) => (t = setTimeout(r, grace * 1000)))]);
+      clearTimeout(t);
+    }
+    // the heartbeats went on while the tasks finished; now they end
+    this.wakeBeat();
+    this.beatAbort.abort();
+    if (this.beat) await this.beat.catch(() => undefined);
+    this.beat = null;
+    if (this.session) {
+      await fetch(`${this.url}/v3/sessions/${this.session}`, {
+        method: "DELETE", headers: this.token ? { authorization: `Bearer ${this.token}` } : {}, signal: AbortSignal.timeout(5000),
+      }).catch(() => undefined);
+      this.session = null;
+    }
   }
 
-  /** Serve until the process is stopped (SIGINT, SIGTERM). */
-  async run(): Promise<void> {
-    await this.start();
-    await new Promise<void>((resolve) => {
-      const end = () => resolve();
-      process.once("SIGINT", end);
-      process.once("SIGTERM", end);
-    });
-    await this.stop();
+  /** Apply a heartbeat's answer: flag cancellations, forget the leases the engine dropped (only
+   * the dropped lease: a newer task under the same key, with another credential, is kept). */
+  private applyBeat(ans: Data): void {
+    for (const c of ans.cancel ?? []) {
+      const ctx = this.cancels.get(c?.invocation ?? "");
+      if (ctx) ctx.cancelRequested = true;
+    }
+    for (const d of ans.drop ?? []) {
+      const key = `${d?.run}|${d?.agent ?? d?.invocation}`;
+      const held = this.running.get(key);
+      if (held && held.credential === d?.credential) this.running.delete(key);
+    }
   }
 
-  private async openSession(): Promise<void> {
-    const hello = await this.http("POST", "/v2/sessions", {
-      worker_id: this.workerId, language: "typescript", sdk: SDK, sdk_version: SDK_VERSION, protocol: [PROTOCOL],
-      host: hostname(), connectivity: this.connectivity, ...this.definitions(),
-    });
-    if (hello.refused?.length) throw new Error(`the engine refused definitions: ${JSON.stringify(hello.refused)}`);
-    this.session = hello.session_id;
-    this.invocationKey = hello.invocation_key ?? "";
-    this.heartbeat = hello.heartbeat ?? 5;
-  }
-
+  // heartbeats go on while stopping: running tasks keep their leases until they report
   private async beatLoop(): Promise<void> {
-    while (this.running) {
-      await this.pause(this.heartbeat * 1000);
-      if (!this.running) return;
+    for (;;) {
+      await this.pause(this.heartbeat * 1000, this.beatEnded);
+      if (this.beatAbort.signal.aborted) return;
+      const session = this.session;
       try {
-        await this.http("POST", `/v2/sessions/${this.session}/beat`);
+        const [status, ans] = await this.post(`/v3/sessions/${session}/beat`, { running: [...this.running.values()] }, { signal: this.beatAbort.signal });
+        if (status === 404) await this.reopen(session);
+        else this.applyBeat(ans);
       } catch (e: any) {
-        if (e.status === 404) await this.openSession().catch(() => undefined);
+        if (this.beatAbort.signal.aborted) return;
+        this.log(`heartbeat failed: ${e?.message ?? e}`);
       }
     }
   }
 
-  private async pollLoop(): Promise<void> {
-    while (this.running) {
+  private async pollLoop(kinds: string[], size: number): Promise<void> {
+    let active = 0;
+    let freed: () => void = () => undefined;
+    while (!this.stopping) {
+      if (active >= size) {
+        await Promise.race([new Promise<void>((r) => (freed = r)), this.stopped]);
+        continue;
+      }
       const abort = new AbortController();
       this.polls.add(abort);
+      const session = this.session;
+      let tasks: Data[] = [];
       try {
-        const task = await this.http("POST", `/v2/sessions/${this.session}/poll`, { operation: operation(), wait: this.options.pollWait ?? 20 }, {}, abort.signal);
-        if (task) await this.runTask(task);
+        const [status, ans] = await this.post(`/v3/sessions/${session}/poll`,
+          { operation: operation(), wait: this.pollWait, max: size - active, kinds }, { signal: abort.signal });
+        if (status === 404) await this.reopen(session);
+        else if (status >= 400) {
+          this.log(`poll refused (${status}): ${JSON.stringify(ans.error ?? ans)}`);
+          await this.pause(5000);
+        } else tasks = Array.isArray(ans.tasks) ? ans.tasks : [];
       } catch (e: any) {
-        if (!this.running) return;
-        await this.pause(500);
+        // never let one poll end the loop
+        if (this.stopping) return;
+        this.log(`poll failed: ${e?.message ?? e}`);
+        await this.pause(1000);
       } finally {
         this.polls.delete(abort);
       }
+      for (const t of tasks) {
+        active++;
+        const job = this.handle(t).finally(() => {
+          active--;
+          this.jobs.delete(job);
+          freed();
+        });
+        this.jobs.add(job);
+      }
     }
   }
 
-  async runTask(task: Data): Promise<void> {
-    const agent = this.agents.get(`${task.type}@${task.version}`);
-    const ctx = new Context(this, task);
-    const data: Data = structuredClone(task.data ?? {});
-    let outcome: Data;
-    let spawns: Data = {};
-    if (!agent) outcome = { fault: `this worker has no ${task.type} ${task.version}` };
-    else {
-      const state = agent.states[task.state];
-      try {
-        if (!state) throw new Error(`${agent.name} has no state ${task.state}`);
-        let result: any = await state(ctx, data);
-        if (typeof result === "string") result = next(result);
-        if (result && "goto" in result) {
-          if (!(result.goto in agent.states)) throw new Error(`${agent.name}: the next state names no state: ${result.goto}`);
-          spawns = result.spawns ?? {};
-          outcome = { goto: result.goto };
-        } else if (result && "finish" in result) outcome = { finish: result.finish ?? null };
-        else if (result && "wait" in result) outcome = { wait: result.wait, then: result.then };
-        else throw new Error(`${agent.name}: a state returned ${JSON.stringify(result)}`);
-      } catch (e: any) {
-        outcome = { fault: `${e?.name ?? "Error"}: ${e?.message ?? e}`.slice(0, 2000) };
+  private async handle(t: Data): Promise<void> {
+    try {
+      if (t.kind === "step") await this.step(t);
+      else if (t.kind === "invoke") await this.invoke(t);
+      else if (t.kind === "reconcile") await this.reconcileTask(t);
+    } catch (e: any) {
+      // never let one task kill the worker
+      this.log(`task ${t?.kind} failed: ${e?.stack ?? e}`);
+    }
+  }
+
+  // ---- steps ----
+  /** The snapshot's values stored by reference (fetched before the handler runs: it does no I/O). */
+  private async values(task: Data): Promise<Record<string, any>> {
+    const out: Record<string, any> = {};
+    for (const [pid, p] of Object.entries<Data>(task.snapshot?.promises ?? {})) {
+      const v = p.value;
+      if (v && typeof v === "object" && v.read) {
+        const data = await getObject(v.read);
+        out[pid] = data.length ? JSON.parse(data.toString("utf8")) : null;
       }
     }
-    const body = { operation: operation(), data, outcome, spawns, signals: ctx.signals, signals_seen: ctx.signalsSeen, notes: ctx.notes };
-    for (let i = 0; i < 5; i++) {
+    return out;
+  }
+
+  private async step(t: Data): Promise<void> {
+    const key = `${t.run}|${t.agent}`;
+    const mine: Running = { run: t.run, agent: t.agent, ep: t.ep, credential: t.credential };
+    this.running.set(key, mine);
+    try {
+      let outcome: Data;
       try {
-        await this.http("POST", `/v2/attempts/${task.attempt_id}/complete`, body, { "x-entelia-credential": task.credential });
-        this.steps++;
+        // everything up to the outcome: any failure is the step's fault, reported
+        const defn = `${t.definition?.name}@${t.definition?.version}`;
+        const agent = this.agents.get(defn);
+        if (!agent) throw new TransitionError(`this worker does not serve ${defn}`);
+        const st = agent.states[t.state];
+        if (!st) throw new TransitionError(`${defn} has no state ${t.state}`);
+        const ctx = new Context(t, await this.values(t), agent);
+        const out = await st.handler(ctx);
+        if (!(out instanceof Transition)) {
+          throw new TransitionError(`state ${t.state} returned ${String(out)}: return ctx.go(...), ctx.emit(...), ... or ctx.pending()`);
+        }
+        outcome = out.body;
+        canonical(outcome); // data the engine cannot read is the handler's fault, not a request error
+      } catch (e: any) {
+        // the handler threw, or broke its declaration: a fault
+        let message = `${e?.name ?? "Error"}: ${e?.message ?? e}`;
+        if (!(e instanceof TransitionError) && e?.stack) message += `\n${String(e.stack).split("\n").slice(1, 4).join("\n")}`;
+        outcome = { kind: "fault", message: message.slice(0, 4000) };
+      }
+      if (this.running.get(key) !== mine) return; // dropped by the engine while running
+      const body = { agent: t.agent, step: t.step, ep: t.ep, credential: t.credential, outcome };
+      const [status, ans] = await this.post(`/v3/runs/${encodeURIComponent(t.run)}/complete`, body);
+      if (status >= 400) this.log(`complete ${t.run} ${t.agent} refused: ${JSON.stringify(ans.error)}`);
+      else if (ans.receipt === "invalid") this.log(`the engine refused the transition of ${t.agent}: ${ans.reason}`);
+    } finally {
+      if (this.running.get(key) === mine) this.running.delete(key);
+    }
+  }
+
+  // ---- effects ----
+  private async invoke(t: Data): Promise<void> {
+    const inv: string = t.invocation;
+    const key = `${t.run}|${inv}`;
+    const mine: Running = { run: t.run, invocation: inv, ep: t.ep, credential: t.credential };
+    this.running.set(key, mine);
+    const run = encodeURIComponent(t.run);
+    const fail = (error: Data): Data => ({ invocation: inv, ep: t.ep, credential: t.credential, outcome: "fail", error });
+    try {
+      let body: Data | null = null;
+      let value: unknown;
+      let ran = false;
+      try {
+        const d = this.effects.get(`${t.effect}@${t.version}`);
+        if (!d) throw new EffectError(`this worker does not serve ${t.effect}@${t.version}`, "unavailable");
+        const ctx = new EffectContext({
+          invocation: inv, effect: t.effect, version: t.version, key: t.key, run: t.run, attempt: t.ep, args: t.args ?? {},
+          workspace: t.workspace ? new Workspace(t.workspace) : null,
+          progress: (message, fraction) => void this.post(`/v3/runs/${run}/progress`,
+            { invocation: inv, credential: t.credential, message, fraction }, { retry: false }).catch(() => undefined),
+        });
+        this.cancels.set(inv, ctx);
+        value = await d.handler(t.args ?? {}, ctx);
+        ran = true;
+      } catch (e: any) {
+        body = fail(e instanceof EffectError ? e.toJSON() : { class: "failed", message: `${e?.name ?? "Error"}: ${e?.message ?? e}` });
+      }
+      if (ran) {
+        // the effect ran: its result must be stored before it is reported; if it cannot be,
+        // nothing is reported (the lease expires, and the policy decides: retry or unknown),
+        // never a failure for work that happened
+        let data: string | null = null;
+        try {
+          data = canonical(value === undefined ? null : value);
+        } catch (e: any) {
+          body = fail({ class: "failed", message: `the result is not JSON: ${e?.message ?? e}` }); // the effect's own failure
+        }
+        if (data !== null) {
+          for (let attempt = 0; attempt < 4; attempt++) {
+            try {
+              await putObject(t.result.grant, data);
+              body = { invocation: inv, ep: t.ep, credential: t.credential, outcome: "ok", result: { ref: t.result.ref, sha256: sha256(data) } };
+              break;
+            } catch (e: any) {
+              this.log(`cannot store the result of ${inv} (${e?.message ?? e}); retrying`);
+              await new Promise((r) => setTimeout(r, 500 * 2 ** attempt));
+            }
+          }
+        }
+      }
+      if (body === null) {
+        this.log(`the result of ${inv} could not be stored; it is not reported`);
         return;
-      } catch (e: any) {
-        if (e.status) return; // the engine answered: the attempt is gone (lease lost)
-        await new Promise((r) => setTimeout(r, 200 * (i + 1)));
       }
+      const [status, ans] = await this.post(`/v3/runs/${run}/report`, body);
+      if (status >= 400) this.log(`report ${inv} refused: ${JSON.stringify(ans.error)}`);
+    } finally {
+      if (this.running.get(key) === mine) this.running.delete(key);
+      this.cancels.delete(inv);
     }
   }
 
-  // ---- effects ---------------------------------------------------------------------------
-  private async serveEffects(): Promise<void> {
-    const server = createServer(async (req, res) => {
-      let status = 404;
-      let answer: Data = { error: { class: "invalid", message: `no route ${req.method} ${req.url}` } };
-      try {
-        if (req.method === "POST" && req.url?.replace(/\/$/, "") === "/invoke") [status, answer] = await this.handle(await readBody(req));
-      } catch (e: any) {
-        [status, answer] = [500, { error: { class: "failed", message: String(e?.message ?? e) } }];
-      }
-      const text = JSON.stringify(answer);
-      res.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(text) });
-      res.end(text);
-    });
-    this.server = server;
-    if (this.options.ipc) {
-      const path = typeof this.options.ipc === "string" ? this.options.ipc : joinPath(tmpdir(), `entelia-${operation().slice(0, 8)}.sock`);
-      await rm(path, { force: true });
-      await new Promise<void>((r) => server.listen(path, () => r()));
-      this.connectivity = { kind: "ipc", path, host: hostname() };
+  private async reconcileTask(t: Data): Promise<void> {
+    const d = this.effects.get(`${t.effect}@${t.version}`);
+    if (!d?.reconcile) {
+      this.log(`${t.effect} has no reconcile hook`);
       return;
     }
-    const at = (this.options.listen ?? "127.0.0.1:0").lastIndexOf(":");
-    const host = (this.options.listen ?? "127.0.0.1:0").slice(0, at) || "127.0.0.1";
-    const port = Number((this.options.listen ?? "127.0.0.1:0").slice(at + 1) || 0);
-    await new Promise<void>((r) => server.listen(port, host, () => r()));
-    const bound = (server.address() as { port: number }).port;
-    this.connectivity = { kind: "http", url: this.options.advertise ?? `http://${host}:${bound}` };
-  }
-
-  private async handle(body: Data): Promise<[number, Data]> {
-    let claims: Data;
-    try {
-      claims = verifyToken(this.invocationKey, String(body.token ?? ""));
-    } catch (e: any) {
-      return [403, { error: { class: "refused", message: e.message } }];
-    }
-    const args: Data = body.arguments ?? {};
-    if (claims.digest !== digest(args)) return [403, { error: { class: "refused", message: "the arguments are not the ones authorized" } }];
-    const effect = this.effects.get(`${claims.effect}@${claims.version}`);
-    if (!effect) return [404, { error: { class: "refused", message: `${claims.effect} ${claims.version} is not served here` } }];
-    let running = this.inflight.get(claims.inv);
-    if (!running) {
-      running = this.carryOut(effect, claims, args).finally(() => this.inflight.delete(claims.inv));
-      this.inflight.set(claims.inv, running);
-    }
-    return running;
-  }
-
-  private async carryOut(effect: EffectDefinition, claims: Data, args: Data): Promise<[number, Data]> {
-    const inv = claims.inv;
-    const invalid = missing(effect.inputSchema, args);
-    if (invalid) {
-      const error = { class: "invalid", message: invalid };
-      await this.report(inv, { outcome: "failed", error });
-      return [422, { error }];
-    }
-    const ctx: EffectContext = {
-      invocation: inv, effect: effect.name, version: effect.version, key: claims.key ?? "", run: claims.run ?? "", agent: claims.agent ?? "",
-      policy: claims.policy ?? {}, workspace: claims.grant ? new Workspace(claims.grant) : null,
-      progress: (message, fraction) => void this.http("POST", `/v2/invocations/${inv}/progress`, { operation: operation(), message, fraction: fraction ?? null }).catch(() => undefined),
-    };
-    let result: unknown;
-    try {
-      let timer: NodeJS.Timeout | undefined;
-      const timeout = new Promise((_, reject) => (timer = setTimeout(() => reject(Object.assign(new Error(`${effect.name} took longer than ${effect.timeout}s`), { timedOut: true })), effect.timeout * 1000)));
-      try {
-        result = await Promise.race([Promise.resolve(effect.handler(args, ctx)), timeout]);
-      } finally {
-        clearTimeout(timer);
-      }
-    } catch (e: any) {
-      const error = e instanceof EffectError ? e.toJSON() : { class: e?.timedOut ? "timeout" : "failed", message: String(e?.message ?? e) };
-      const outcome = e?.timedOut || (e instanceof EffectError && e.kind === "indeterminate") ? "unknown" : "failed";
-      await this.report(inv, { outcome, error });
-      return [e?.timedOut ? 504 : 422, { error }];
-    }
-    const data = JSON.stringify({ result: result ?? null });
-    try {
-      await putObject(claims.result, data);
-    } catch (e: any) {
-      const error = { class: "indeterminate", message: `the result could not be stored: ${e?.message ?? e}` };
-      await this.report(inv, { outcome: "unknown", error });
-      return [503, { error }];
-    }
-    const sha = sha256(data);
-    const reference = `results/${claims.run}/${inv}.json`;
-    if (!(await this.report(inv, { outcome: "completed", result_ref: reference, sha256: sha }))) {
-      return [503, { error: { class: "indeterminate", message: "the engine did not take the report" } }];
-    }
-    return [200, { result: result ?? null, result_ref: reference, sha256: sha }];
-  }
-
-  private async report(inv: string, body: Data): Promise<boolean> {
-    const deadline = Date.now() + 30_000;
-    for (;;) {
-      try {
-        await this.http("POST", `/v2/invocations/${inv}/report`, { operation: operation(), ...body }, { "x-entelia-session": this.session ?? "" });
-        return true;
-      } catch (e: any) {
-        if (e.status || Date.now() > deadline) return false;
-        await new Promise((r) => setTimeout(r, 500));
-      }
-    }
+    const ctx = new EffectContext({ invocation: t.invocation, effect: t.effect, version: t.version, key: t.key, run: t.run, attempt: t.ep, args: t.args ?? {} });
+    const out = await d.reconcile(ctx);
+    let answer: Data;
+    if (out instanceof Absent) answer = { absent: true };
+    else if (out instanceof Applied && out.failed) answer = { applied: { outcome: "fail" } };
+    else if (out instanceof Applied) {
+      const data = canonical(out.result === undefined ? null : out.result);
+      await putObject(t.result.grant, data);
+      answer = { applied: { outcome: "ok", result: { ref: t.result.ref, sha256: sha256(data) } } };
+    } else throw new TypeError(`a reconcile hook returns new Applied(...) or new Absent(), not ${String(out)}`);
+    await this.post(`/v3/runs/${encodeURIComponent(t.run)}/reconciled`, { invocation: t.invocation, credential: t.credential, answer });
   }
 }
 
 // ---- the management API ----------------------------------------------------------------------
+
+/** Statuses a run does not leave. */
+export const ENDED = ["done", "failed", "ended"];
+
+export class ApiError extends Error {
+  override name = "ApiError";
+  readonly status: number;
+  readonly code: string;
+  readonly details: unknown;
+  constructor(status: number, code: string, message: string, details: unknown = null) {
+    super(`${status} ${code}: ${message}`);
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+const q = (s: string) => encodeURIComponent(s);
+const query = (params: Record<string, string | number | undefined | null>): string => {
+  const kept = Object.entries(params).filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => [k, String(v)]);
+  return kept.length ? `?${new URLSearchParams(kept)}` : "";
+};
+
+/** The management API (`/api`): publish definitions, start runs, watch them, answer tasks.
+ * Run statuses: running, stopped, attention (a fault, an unknown invocation or an open task),
+ * and the ends done, failed, ended. */
 export class Client {
   readonly url: string;
   readonly token: string | undefined;
-  constructor(url = "http://127.0.0.1:8080", token: string | undefined = process.env.ENTELIA_TOKEN) {
+  readonly timeout: number;
+  constructor(url = "http://127.0.0.1:8080", options: { token?: string; timeout?: number } = {}) {
     this.url = url.replace(/\/$/, "");
-    this.token = token;
+    this.token = options.token ?? process.env.ENTELIA_TOKEN ?? undefined;
+    this.timeout = options.timeout ?? 30;
   }
-  async call(method: string, path: string, body?: Data): Promise<any> {
+
+  async call(method: string, path: string, body?: unknown): Promise<any> {
     const res = await fetch(this.url + path, {
-      method, headers: { "content-type": "application/json", ...(this.token ? { authorization: `Bearer ${this.token}` } : {}) },
+      method, signal: AbortSignal.timeout(this.timeout * 1000),
+      headers: { "content-type": "application/json", ...(this.token ? { authorization: `Bearer ${this.token}` } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const text = await res.text();
-    if (!res.ok) throw Object.assign(new Error(`${res.status}: ${text}`), { status: res.status });
-    return text ? JSON.parse(text) : null;
+    if (res.status >= 400) {
+      let err: Data = { message: text };
+      try {
+        const e = JSON.parse(text).error ?? {};
+        err = e && typeof e === "object" ? e : { message: String(e) };
+      } catch { /* not JSON */ }
+      throw new ApiError(res.status, err.code ?? "error", err.message ?? "", err.details ?? null);
+    }
+    return res.status === 204 || !text ? null : JSON.parse(text);
   }
-  start(agent: string, input: Data = {}, options: { run?: string; version?: string } = {}) {
-    return this.call("POST", "/api/runs", { agent, input, ...options });
+
+  // the engine
+  health() {
+    return this.call("GET", "/api/health");
   }
-  run(id: string) {
-    return this.call("GET", `/api/runs/${encodeURIComponent(id)}`);
+  capabilities() {
+    return this.call("GET", "/api/capabilities");
   }
-  questions(run?: string) {
-    return this.call("GET", `/api/questions${run ? `?run=${encodeURIComponent(run)}` : ""}`);
+  workers() {
+    return this.call("GET", "/api/workers");
   }
-  answer(questionId: string, answer: Json) {
-    return this.call("POST", `/api/questions/${questionId}/answer`, { answer });
+
+  // definitions
+  publish(...definitions: Data[]) {
+    return this.call("POST", "/api/definitions", { definitions });
   }
-  signal(run: string, signal: string, options: { message?: Json; agent?: string } = {}) {
-    return this.call("POST", `/api/runs/${encodeURIComponent(run)}/signals`, { signal, ...options });
+  compile(definition: Data) {
+    return this.call("POST", "/api/compile", definition);
   }
-  /** The run once it ends, or once it waits on a person or an operator. */
-  async wait(id: string, timeout = 300, stopOn = ["fault", "answer"]): Promise<Data> {
+  agents() {
+    return this.call("GET", "/api/agents");
+  }
+  effects() {
+    return this.call("GET", "/api/effects");
+  }
+  definition(kind: string, name: string, version: string) {
+    return this.call("GET", `/api/definitions/${q(kind)}/${q(name)}/${q(version)}`);
+  }
+
+  // runs
+  start(agent: string, input: Data = {}, options: { run?: string; version?: string; workspace?: string } = {}) {
+    const body: Data = { agent, input };
+    for (const k of ["run", "version", "workspace"] as const) if (options[k] !== undefined) body[k] = options[k];
+    return this.call("POST", "/api/runs", body);
+  }
+  run(run: string) {
+    return this.call("GET", `/api/runs/${q(run)}`);
+  }
+  runs(options: { status?: string; agent?: string; cursor?: string } = {}) {
+    return this.call("GET", `/api/runs${query(options)}`);
+  }
+  promises(run: string, options: { agent?: string; label?: string } = {}) {
+    return this.call("GET", `/api/runs/${q(run)}/promises${query(options)}`);
+  }
+  steps(run: string, cursor = 0, limit = 200) {
+    return this.call("GET", `/api/runs/${q(run)}/steps${query({ cursor, limit })}`);
+  }
+  /** STOP, CONT, TERM, KILL, or USR with a message (to the agent's inbox). */
+  signal(run: string, signal: string, options: { agent?: string; message?: unknown } = {}) {
+    const body: Data = { signal, operation: operation() };
+    if (options.agent) body.agent = options.agent;
+    if (options.message !== undefined && options.message !== null) body.message = options.message;
+    return this.call("POST", `/api/runs/${q(run)}/signals`, body);
+  }
+  /** A message to an agent's inbox (USR). */
+  send(run: string, message: unknown, options: { agent?: string } = {}) {
+    return this.signal(run, "USR", { agent: options.agent, message });
+  }
+  /** Resolve an invocation whose outcome is unknown: `ok` (with its value) or `fail`. */
+  decide(run: string, invocation: string, outcome: "ok" | "fail", value?: unknown) {
+    const body: Data = { invocation, outcome, operation: operation() };
+    if (value !== undefined && value !== null) body.value = value;
+    return this.call("POST", `/api/runs/${q(run)}/decide`, body);
+  }
+  /** Answer a `human:ask` task. */
+  answer(run: string, invocation: string, answer: unknown) {
+    return this.call("POST", `/api/runs/${q(run)}/answer`, { invocation, answer, operation: operation() });
+  }
+  invocations(options: { run?: string; status?: string } = {}) {
+    return this.call("GET", `/api/invocations${query(options)}`);
+  }
+  tasks() {
+    return this.call("GET", "/api/tasks");
+  }
+  events(since = 0, options: { run?: string; wait?: number } = {}) {
+    return this.call("GET", `/api/events${query({ since, wait: options.wait ?? 0, run: options.run })}`);
+  }
+  object(ref: string) {
+    return this.call("GET", `/api/objects${query({ ref })}`);
+  }
+
+  /** The run once it ends (or reaches a status in `stopOn`). */
+  async wait(run: string, timeout = 300, stopOn: string[] = ["attention"]): Promise<Data> {
     const deadline = Date.now() + timeout * 1000;
     for (;;) {
-      const row = await this.run(id);
-      const kinds = new Set<string>([row, ...(row.tree ?? [])].flatMap((r: Data) => (r.reasons ?? []).map((x: Data) => x.kind)));
-      if (["succeeded", "terminated"].includes(row.status) || stopOn.some((k) => kinds.has(k))) return row;
-      if (Date.now() > deadline) throw new Error(`${id} is still ${row.view}`);
+      const row = await this.run(run);
+      if (ENDED.includes(row.status) || stopOn.includes(row.status)) return row;
+      if (Date.now() > deadline) throw new Error(`${run} is still ${row.status}`);
       await new Promise((r) => setTimeout(r, 100));
     }
   }
