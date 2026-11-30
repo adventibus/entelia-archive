@@ -550,8 +550,8 @@ pub fn finish(defs: &impl Defs, env: &impl Env, st: &mut impl State, a: &str) ->
     Ok(())
 }
 
-/// The specification's CrashEngine: no lease is held after it. (The service refines it: a restart
-/// keeps leases for one beat period so reconnecting workers keep them; formal/README.md §9.)
+/// The specification's CrashEngine: no lease is held after it. (The service instead keeps leases
+/// across a restart and times out unreturned ones per agent; formal/README.md §9.)
 pub fn recover(st: &mut impl State, agents: &[String]) {
     for a in agents {
         let mut l = st.lease(a);

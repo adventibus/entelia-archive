@@ -15,7 +15,7 @@ implementation to it.
 | joins | a join takes only promises it did not take before, by the rule of its condition, evaluated on the snapshot | `JoinRule`, `NoDuplicateJoin`, `JoinSound` | `core/kernel/tests/exec_conformance.rs`, `sdk/python/tests` (context) |
 | children | a child's result is its end: `ok`, `fail`, or `cancelled` after TERM or KILL; one child per spawn promise | `ChildResult`, `ChildPerSpawn` | kernel conformance, `service.rs` (children and failures) |
 | ending | `finish` and `fail` wait for every owned promise except timers, which they cancel; TERM cancels every owned promise | `TimersEndWithAgent`, `EndedOwnsNothingOpen` | kernel conformance |
-| restarts | a restarted engine resumes every run: a worker that reconnects within one beat period keeps its leases; the leases of one that does not are released and their steps run again under a new epoch; overdue timers fire | `CrashEngine` (refined: `formal/README.md` §9) | `service.rs` (restart, reconnect) |
+| restarts | a restarted engine resumes every run: a worker that reconnects within one beat period keeps its leases; the leases of one that does not are released and their steps run again under a new epoch; overdue timers fire | `TimeoutLease`, `ExpireLease` (`formal/README.md` §9) | `service.rs` (restart, reconnect) |
 
 ## The effects: as safe as their policy
 

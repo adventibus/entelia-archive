@@ -247,7 +247,6 @@ Safety holds with no fairness assumption.
 | `RunAfterEvent`, `NoSpuriousRun`, `HandledMonotonic` | a run is frozen only for an unhandled event; every commit and pending report handles a number above the one before; `handled` only grows | engine |
 | `PendingPreservesState` | a pending run changes nothing in $K$ | engine |
 | `ConsumeOnlySeen`, `ViewIsSnapshot` | a commit consumes only messages its run saw; a join is evaluated on the snapshot's view | engine |
-| `WakeAccounting` | every resolution's number is within its owner's sequence | engine |
 | `CommitBeforeLaunch` | $\mathrm{Launch}(p) \implies \exists t \in \mathit{log} : p \in \mathrm{Emitted}(t)$ | engine |
 | `NoLostIntent` | every committed transition's promises exist, effects with a journal record | engine |
 | `LeaseFencing`, `SingleAttempt` | only the current lease holder commits; at most one attempt can still commit | engine |
@@ -303,14 +302,16 @@ same instances as TLC, state by state, and compare state counts and every proper
 engine (`core/engine/src/service`) keeps each run as one store document holding that `State`, and
 calls these functions in one store transaction per change (`Service::act`).
 
-**Restarts refine `CrashEngine`.** In the specification a crash releases every lease at once and
+**Restarts, in the model.** In the specification a crash releases every lease at once and
 the next scheduling starts a new epoch. The service keeps leases in the run document with their
 deadlines, so a restart is invisible to them: a worker that reconnects within one beat period
 (`ENTELIA_BEAT_TTL`) resumes its session and keeps its leases (its reports are under the same
 epoch, as if no crash had happened); a lease whose session does not come back is released by the
-scheduler after that grace, which is the specification's `CrashEngine` followed by a new epoch.
-Both are behaviours of `Engine.tla` (a delayed crash is a crash), and `exec::recover` is what the
-conformance tests use for the immediate form. The mapping:
+scheduler after that grace, one agent at a time with the engine up. That is not `CrashEngine`
+(which releases every lease at once with the engine down): per agent it is `TimeoutLease` (the
+worker is gone), or `ExpireLease`, the bounded fault, if the worker is in fact still alive. A
+restart is therefore, in the model, no crash for the leases that survive it and a lease timeout
+or expiry for the others. `exec::recover` is `CrashEngine` itself, which the conformance tests use. The mapping:
 
 | TLA+ | Rust responsibility |
 |---|---|
@@ -327,7 +328,7 @@ conformance tests use for the immediate form. The mapping:
 | DispatchEffect, RetryInvocation | engine invocation manager (pinned version from the linker) |
 | ReceiveEffectResult | engine journal |
 | RecoverInvocation, ReconcileInvocation, DecideUnknown | engine recovery; provider reconcile with fencing where supported; operator decisions |
-| CrashEngine, RecoverEngine | `exec::recover`; the service: run documents in the store, leases released after the restart grace |
+| CrashEngine, RecoverEngine | `exec::recover`; the service keeps run documents in the store and releases unreturned leases after the restart grace (`TimeoutLease`/`ExpireLease` per agent, above) |
 | `snap`, `journal`, `lease`, `link` | store tables |
 | `aw`, `ew`, `rep`, `erep`, `receipts` | worker protocol messages |
 
@@ -357,14 +358,14 @@ action changes, restricted to $K$ and $D$ (contexts by digest).
 
    | Rust test | Models (TLC state counts must match) |
    |---|---|
-   | kernel `exec_conformance` | kernel-A, kernel-B, kernel-D, kernel-M |
-   | engine `exec_conformance` | A, B, C1, C1f, C1n, C1o, C1t, C2, M; with `--ignored`: D, Ds, D2 |
+   | kernel `exec_conformance` | kernel-A, kernel-E, kernel-J, kernel-L, kernel-M, kernel-P; with `--ignored`: kernel-D |
+   | engine `exec_conformance` | A, E, L, M, P, Pf, C1v; with `--ignored`: B, C1n, C1t, D, J-any, J-first, J-quorum |
 
 2. *Engine traces* (not done). Integration tests run the engine under injected faults (killed workers, dropped
    and duplicated reports, restarts, zombie effect workers) and record the trace above. Each trace is
    checked against `Engine.tla` with TLC trace validation: the spec is constrained to follow the
    trace, and every logged step must be an engine action or a stuttering step.
-3. *Runtime assertions* (not done). `CommitBeforeLaunch`, `ValidTransition`, `ObservationFinal`,
+3. *Runtime assertions* (not done). `CommitBeforeLaunch`, `ValidTransition`, `ResolutionFinality`,
    `LateResultRecorded` and `AtMostOnce` (against a test provider) as checks in test builds.
 
 Until 2 and 3 exist, nothing checks that the running engine (store, scheduler, routes) behaves
@@ -403,7 +404,8 @@ make mutations   # every planted bug in mutations.txt is caught; every checked p
 | live-Dterm | parent-child termination: TERM from the parent and from outside, worker faults | `TerminationCompletes`, `RootEnds` |
 
 **Results (round 3, this model).** Checked with TLC 2.19 on the final specifications; each model's
-output is in `results/<model>.txt`.
+output is in `results/<model>.txt`. A and the kernel models (`kernel-*`) were checked before the
+model files' last regeneration in this round: their rows are to be confirmed by a re-run.
 
 | Model | Distinct states | Result |
 |---|---|---|
