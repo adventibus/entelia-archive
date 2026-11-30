@@ -1,7 +1,2 @@
+tools/tla2tools.jar
 states/
-*.out
-*.aux
-*.log
-*.fls
-*.fdb_latexmk
-*.synctex.gz

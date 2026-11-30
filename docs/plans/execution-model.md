@@ -385,14 +385,18 @@ SDK definition → compiler → immutable agent graph
 | F4 | Which commit guard? | Both: the step compare-and-set and the lease epoch. |
 | F5 | When is First or Quorum ready if it cannot succeed? | As soon as success has become impossible (released, not stranded). |
 
-## 13. Being verified next
+## 13. Second round (normative text: `formal/README.md`)
 
-1. **Unknown and joins.** The invocation's real status (the journal) is separate from what the agent observes.
-   Compare "Unknown blocks the join until reconciled" with "the agent observes Unknown(invocation_ref) and
-   proceeds".
-2. **Termination and the journal.** Ending an agent settles its promises; the journal keeps tracking the
-   outside invocation (running, Unknown, completed after cancel). No record of a launched invocation is erased.
-3. **Subgraph scope.** Repeated calls, names local to a call, loops inside a subgraph, references to the
-   caller's promises, and the order of exit actions.
-4. **Effect recovery contract for workspaces.** A retried idempotent write must not overwrite a later write
-   by another effect.
+The formal specification is now the reference for these semantics; where this plan and
+`formal/README.md` differ, the specification wins.
+
+| Topic | Decision |
+|---|---|
+| Effect records | An effect has an observation (what the agent sees; final once settled) and a journal record (the real invocation; it outlives cancellation and the agent's end). |
+| Unknown | Observed by default: a lost non-repeatable invocation settles the promise as `unknown` and the agent decides; the journal stays Unknown until reconciled. Blocking until reconciled remains an option. |
+| Reconcile | Records the applied execution's actual result (having run is not having succeeded), or `absent` with the provider key fenced. |
+| FIN | Waits for everything the agent owns to settle; it cancels nothing. A transition that wants stragglers dropped says so with a cancel action. TERM and KILL cancel. |
+| Cancellation | A request, never a rollback. A result that arrives later is journaled (`after_cancel`); an Unknown record is never erased. |
+| Receipts | A duplicate of a committed report is answered "committed" again. |
+| Scope | Workspace files are an ordinary resource changed by effects (each effect's contract); subgraphs are SDK-level definition composition; neither is part of the kernel. Workspace authority is an engine access-control contract, outside the kernel. |
+| Layers | Kernel defines correct execution; the store guarantees it durably (a transaction contract); effects change the outside world. |

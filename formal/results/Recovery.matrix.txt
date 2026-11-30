@@ -1,3 +1,0 @@
-PASS Recovery A no-faults 41 distinct states found
-PASS Recovery C1 faults-idempotent-nonrepeatable 23078 distinct states found
-PASS Recovery C2 faults-readonly-deduplicated 29258 distinct states found

@@ -1,0 +1,186 @@
+---------------------------- MODULE Properties ----------------------------
+(***************************************************************************)
+(* What the engine guarantees, and the assumptions under which it does.    *)
+(*                                                                         *)
+(*   1. Refinement: every engine behaviour is a kernel behaviour.          *)
+(*   2. Kernel guarantees (defined in Kernel.tla), checked on the engine.  *)
+(*   3. Engine safety: commits, launches, results, the journal, receipts.  *)
+(*   4. Liveness, under the fairness assumptions stated below.             *)
+(*                                                                         *)
+(* Safety holds with no fairness assumption.  Assumptions are named as     *)
+(* such; everything else here is checked by TLC (models/).                 *)
+(***************************************************************************)
+EXTENDS Engine
+
+CONSTANT OperatorReconciles  \* liveness assumption: Unknown invocations are eventually reconciled
+
+----------------------------------------------------------------------------
+(* 1. Refinement.  The engine changes K only through kernel actions, so    *)
+(* every engine step is a kernel step or leaves K unchanged.               *)
+Refines == KS!KSpec
+
+(* 2. Kernel guarantees. *)
+ValidTransition       == KS!ValidTransition
+PromiseProvenance     == KS!PromiseProvenance
+ChildOwnership        == KS!ChildOwnership
+EndedOwnsNothingOpen  == KS!EndedOwnsNothingOpen
+MessageIntegrity      == KS!MessageIntegrity
+ContextOnlyByTransition == KS!ContextOnlyByTransition
+ObservationFinal      == KS!ObservationFinal
+TerminalIsolation     == KS!TerminalIsolation
+
+----------------------------------------------------------------------------
+(* 3. Engine safety. *)
+
+TypeOK ==
+    /\ KS!KTypeOK
+    /\ \A p \in DOMAIN journal : journal[p].st \in InvSt /\ prom[p].kind = "effect"
+    /\ faults \in 0..MaxFaults
+
+(* At most one attempt per agent can still commit: a live task of the      *)
+(* current lease, or a report the engine would accept.                     *)
+SingleAttempt ==
+    \A a \in Agents :
+        Cardinality({w \in aw : w.a = a /\ w.ep = lease[a].ep /\ lease[a].held})
+          + Cardinality({r \in rep : r.a = a /\ ~Stale(r)}) <= 1
+
+(* Only the current lease holder's attempt commits. *)
+LeaseFencing == \A c \in commits : c.held /\ c.ep = c.lep
+
+(* The handler saw the snapshot frozen for its step. *)
+CommitUsesFrozenSnapshot == \A c \in commits : c.sn = c.snap
+
+(* A frozen snapshot is not recomputed within its step. *)
+JoinStability ==
+    [][\A a \in Agents : snap[a] # NOSNAP /\ snap'[a] # NOSNAP => snap'[a] = snap[a]]_vars
+
+(* Commit before launch, with provenance: every launched invocation is an *)
+(* effect intent created by a transition already committed (in the log).  *)
+CommitBeforeLaunch ==
+    \A x \in launched : \E y \in log : x.p \in y.ids /\ prom[x.p].kind = "effect" /\ prom[x.p].e = x.e
+
+(* Every committed transition's intents are in the store, effects with a *)
+(* journal record.                                                         *)
+NoLostIntent ==
+    \A y \in log : \A p \in y.ids : p \in DOMAIN prom /\ (prom[p].kind = "effect" => p \in DOMAIN journal)
+
+(* Results.  A journaled result is the result of a real execution: of the *)
+(* reported epoch for a report, of the applied execution for a reconcile.  *)
+(* What the agent observed of an effect agrees with the journal.           *)
+ResultIntegrity ==
+    \A p \in DOMAIN journal :
+        /\ journal[p].st \in {"done_ok", "done_fail", "after_cancel"} =>
+             IF journal[p].src = "report"
+               THEN \E x \in exec : x.p = p /\ x.ep = journal[p].ep /\ x.r = journal[p].r
+               ELSE \E x \in Applied(p) : x.r = journal[p].r
+        /\ prom[p].obs \in {"ok", "fail"} =>
+             \/ journal[p].st = "done_" \o prom[p].obs
+             \/ journal[p].st = "absent" /\ prom[p].obs = "fail"
+
+(* Reconciling "did not run" is true when concluded and stays true. *)
+ReconcileTruth == \A p \in DOMAIN journal : journal[p].st = "absent" => Applied(p) = {}
+
+(* A deduplicated or non-repeatable effect changes the world at most once. *)
+AtMostOnce ==
+    \A p \in DOMAIN journal :
+        PolicyOf(prom[p].e) \in {"deduplicated", "non_repeatable"} => Cardinality(Applied(p)) <= 1
+
+(* A non-repeatable effect is invoked once at most. *)
+NoAutoRerun ==
+    \A p \in DOMAIN journal : PolicyOf(prom[p].e) = "non_repeatable" => journal[p].ep <= 1
+
+(* Every report of the current invocation the engine received is          *)
+(* journaled, also after cancellation and after the agent ended.          *)
+LateResultRecorded ==
+    \A x \in reported : journal[x.p].st \in {"done_ok", "done_fail", "after_cancel"}
+
+(* Cancellation is not rollback: it never erases a launched non-repeatable *)
+(* invocation from the journal.                                           *)
+NoForgottenInvocation ==
+    \A p \in DOMAIN journal :
+        PolicyOf(prom[p].e) = "non_repeatable" /\ journal[p].ep >= 1 => journal[p].st # "cancelled"
+
+(* An Unknown record changes only by learning the outcome: a report or a  *)
+(* reconcile.  Nothing the agent does (cancel, end) changes it.           *)
+UnknownTraceable ==
+    [][\A p \in DOMAIN journal :
+         journal[p].st = "unknown" => journal'[p].st \in {"unknown", "done_ok", "done_fail", "absent"}]_vars
+
+(* With ObserveUnknown no agent waits on an Unknown invocation; without it *)
+(* no agent observes unknown.                                              *)
+UnknownSemantics ==
+    \A p \in DOMAIN journal :
+        IF ObserveUnknown THEN journal[p].st = "unknown" => prom[p].obs # "pending"
+        ELSE prom[p].obs # "unknown"
+
+(* A worker never gets conflicting answers for one attempt (a lost commit *)
+(* response followed by a retry is answered "committed" again).           *)
+ReceiptConsistency ==
+    \A x, y \in receipts : x.a = y.a /\ x.k = y.k /\ x.ep = y.ep => x.st = y.st
+
+(* Every launch uses the version pinned at run start, which never changes. *)
+BindingStability == \A x \in launched : x.ver = link[x.e]
+LinkPinned == [][link' = link]_vars
+
+----------------------------------------------------------------------------
+(* 4. Liveness.                                                            *)
+(* Assumptions (weak fairness: a step that stays enabled is eventually     *)
+(* taken): the engine eventually takes each of its enabled steps and comes *)
+(* back after a crash; a live worker eventually runs its current task;     *)
+(* timers fire; if OperatorReconciles, Unknown invocations are eventually  *)
+(* reconciled.  Zombie tasks and the environment (signals) get none.       *)
+(* Faults are bounded, so every behaviour has a last fault.                *)
+LiveTask(w)   == w.ep = lease[w.a].ep /\ lease[w.a].held
+LiveEffect(w) == w.ep = journal[w.p].ep /\ journal[w.p].st \in {"running", "cancel_req"}
+
+Fairness ==
+    /\ \A a \in Agents :
+         /\ WF_vars(FreezeSnapshot(a)) /\ WF_vars(AcquireLease(a)) /\ WF_vars(TimeoutLease(a))
+         /\ WF_vars(ApplySignal(a)) /\ WF_vars(FinishAgent(a))
+    /\ WF_vars(\E w \in aw : LiveTask(w) /\ ExecuteHandler(w))
+    /\ WF_vars(\E r \in rep : CommitTransition(r))
+    /\ WF_vars(\E r \in rep : RejectReport(r))
+    /\ WF_vars(\E p \in DOMAIN journal : DispatchEffect(p))
+    /\ WF_vars(\E p \in DOMAIN journal : RecoverInvocation(p))
+    /\ WF_vars(\E p \in DOMAIN journal : RetryInvocation(p))
+    /\ OperatorReconciles => WF_vars(\E p \in DOMAIN journal : ReconcileInvocation(p))
+    /\ WF_vars(\E p \in DOMAIN prom : FireTimer(p))
+    /\ WF_vars(\E w \in ew : LiveEffect(w) /\ RunEffect(w))
+    /\ WF_vars(\E r \in erep : ReceiveEffectResult(r))
+    /\ WF_vars(RecoverEngine)
+
+LiveSpec == Spec /\ Fairness
+
+PidSpace == Agents \X (0..MaxStep) \X (1..3) \X (1..2)
+
+(* A runnable agent eventually commits its step, or a signal stops or ends it. *)
+RunnableRuns ==
+    \A a \in Agents, k \in 0..(MaxStep - 1) :
+        (agent[a].life = "active" /\ agent[a].step = k /\ KS!Ready(a))
+            ~> (agent[a].step > k \/ agent[a].life # "active")
+
+(* A committed invocation is eventually launched or no longer wanted. *)
+IntentDispatched ==
+    \A p \in PidSpace : (p \in DOMAIN journal /\ journal[p].st = "queued")
+                         ~> (p \in DOMAIN journal /\ journal[p].st # "queued")
+
+(* An awaited, launched effect eventually settles for the agent. *)
+EffectSettles ==
+    \A p \in PidSpace :
+        (p \in DOMAIN journal /\ journal[p].st = "running" /\ prom[p].obs = "pending")
+            ~> (p \in DOMAIN prom /\ prom[p].obs # "pending")
+
+(* A terminating agent eventually ends. *)
+TerminationCompletes == \A a \in Agents : agent[a].life = "terminating" ~> agent[a].life \in KS!Terminal
+
+(* The root eventually ends (for graphs that always reach FIN). *)
+RootEnds == \A a \in Roots : <>(agent[a].life \in KS!Terminal)
+
+(* The journal eventually knows what became of every launched invocation. *)
+FinalInv == {"done_ok", "done_fail", "after_cancel", "absent", "cancelled"}
+JournalResolves ==
+    \A p \in PidSpace :
+        (p \in DOMAIN journal /\ journal[p].st \in LiveInv \ {"cancelled"})
+            ~> (p \in DOMAIN journal /\ journal[p].st \in FinalInv)
+
+=============================================================================

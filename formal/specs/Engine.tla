@@ -1,0 +1,358 @@
+------------------------------ MODULE Engine ------------------------------
+(***************************************************************************)
+(* The engine: how the kernel's executions are kept correct with workers,  *)
+(* leases, a store, an invocation journal and failures.                    *)
+(*                                                                         *)
+(* The state is M = (K, D, W):                                             *)
+(*   K  the kernel's logical state (Kernel.tla): agent, prom, bound,       *)
+(*      inbox, sigq, nsig (+ history log, mail).  Durable.                 *)
+(*   D  execution management.  Durable: snap (frozen join snapshots),      *)
+(*      journal (one record per effect invocation), lease epochs, link     *)
+(*      (pinned versions).  Volatile, lost in a crash: up, lease holder.   *)
+(*   W  outside the engine: agent and effect worker tasks (aw, ew),        *)
+(*      reports in flight (rep, erep), commit receipts sent to workers     *)
+(*      (receipts), and what effects did in the world (exec).              *)
+(*   H  verification history, never read by an action: commits, launched, *)
+(*      reported, faults.                                                  *)
+(*                                                                         *)
+(* Store contract.  Every engine action is one serializable transaction    *)
+(* over K and D (a TLA+ step is atomic and steps interleave); K and the    *)
+(* durable part of D survive CrashEngine.  How SQLite or PostgreSQL        *)
+(* provide this is not modelled.                                           *)
+(*                                                                         *)
+(* The engine changes K only through the kernel's own actions (KS!...):   *)
+(*   CommitTransition    = KS!AgentTransition                              *)
+(*   ReceiveEffectResult, ReconcileInvocation, RecoverInvocation,         *)
+(*   FireTimer           = KS!ResolvePromise (or no change to K)           *)
+(*   ReceiveSignal       = KS!DeliverSignal                                *)
+(*   ApplySignal         = KS!ApplySignal                                  *)
+(*   FinishAgent         = KS!TerminateAgent                               *)
+(* every other action leaves K unchanged.  Properties.tla checks that      *)
+(* every behaviour of this machine is a behaviour of the kernel.           *)
+(*                                                                         *)
+(* The world.  An effect invocation may succeed, fail, run more than once  *)
+(* (a retry, or a worker declared lost that still runs), be delayed, or    *)
+(* report twice; a report may be lost.  A deduplicated effect's provider   *)
+(* applies one key (the promise id) once and returns that result again.    *)
+(* What an effect does to its target (files, APIs) is its own contract and *)
+(* is not modelled.                                                        *)
+(***************************************************************************)
+EXTENDS Graph, TLC
+
+CONSTANTS
+    Signals, MaxSignals,  \* as in Kernel.tla
+    Faults,               \* enabled faults: subset of {"lease","worker","engine","effect","report","dup"}
+    MaxFaults,            \* bound on faults per behaviour (model bound)
+    Versions,             \* versions the linker may pin an effect symbol to
+    ObserveUnknown        \* TRUE: a lost non-repeatable invocation settles the promise
+                          \* as unknown; FALSE: the promise stays pending until reconciled
+
+VARIABLES
+    agent, prom, bound, inbox, sigq, nsig, log, mail,   \* K
+    up, lease, snap, journal, link,                     \* D
+    aw, rep, ew, erep, exec, receipts,                  \* W
+    commits, launched, reported, faults                 \* H
+
+KS == INSTANCE Kernel
+
+kvars == <<agent, prom, bound, inbox, sigq, nsig, log, mail>>
+dvars == <<up, lease, snap, journal, link>>
+wvars == <<aw, rep, ew, erep, exec, receipts>>
+hvars == <<commits, launched, reported, faults>>
+vars  == <<kvars, dvars, wvars, hvars>>
+
+NOSNAP  == [none |-> TRUE, obs |-> <<>>, msgs |-> {}]
+InvSt   == {"queued", "running", "retry", "unknown", "cancel_req", "cancelled",
+            "done_ok", "done_fail", "after_cancel", "absent"}
+LiveInv == {"running", "retry", "unknown", "cancel_req", "cancelled"}
+Results == {"ok", "fail"}
+
+CanFault(f) == f \in Faults /\ faults < MaxFaults
+
+(* The engine consumes a report it reads; fault dup: delivered again later. *)
+Consume(set, r) ==
+    \/ set' = set \ {r} /\ UNCHANGED faults
+    \/ CanFault("dup") /\ UNCHANGED set /\ faults' = faults + 1
+
+(* Applied executions of p: those that changed the world. *)
+Applied(p) == {x \in exec : x.p = p /\ x.applied}
+
+(* The journal after cancellations made in this step: an invocation not   *)
+(* yet handed out never runs; a running one is asked to stop; an Unknown   *)
+(* or finished record is kept.  Cancellation never erases a record.       *)
+CancelInv(x) == CASE x = "queued" -> "cancelled" [] x = "running" -> "cancel_req"
+                  [] x = "retry" -> "cancelled" [] OTHER -> x
+JournalAfterCancel ==
+    [p \in DOMAIN journal |->
+       IF prom[p].obs = "pending" /\ prom'[p].obs = "cancelled"
+         THEN [journal[p] EXCEPT !.st = CancelInv(@)] ELSE journal[p]]
+
+(* A worker loses its lease when its agent leaves active. *)
+LeaseAfterLife ==
+    [b \in Agents |-> IF agent'[b].life # "active" THEN [lease[b] EXCEPT !.held = FALSE] ELSE lease[b]]
+
+----------------------------------------------------------------------------
+Init ==
+    /\ KS!KInit
+    /\ up = TRUE
+    /\ lease = [a \in Agents |-> [ep |-> 0, held |-> FALSE]]
+    /\ snap = [a \in Agents |-> NOSNAP]
+    /\ journal = [p \in {} |-> NONE]
+    /\ link \in [Effects -> Versions]
+    /\ aw = {} /\ rep = {} /\ ew = {} /\ erep = {} /\ exec = {} /\ receipts = {}
+    /\ commits = {} /\ launched = {} /\ reported = {} /\ faults = 0
+
+----------------------------------------------------------------------------
+(* One agent step.                                                         *)
+
+(* The first time the join is ready in this step, freeze what the handler  *)
+(* will see: the observations it reads and the messages it will consume.   *)
+FreezeSnapshot(a) ==
+    LET s == agent[a].st IN
+    /\ up /\ agent[a].life = "active" /\ snap[a] = NOSNAP /\ agent[a].step < MaxStep
+    /\ KS!Ready(a)
+    /\ snap' = [snap EXCEPT ![a] = [none |-> FALSE,
+                                    obs  |-> [p \in KS!TPids(a, s) \cup KS!DLPids(a, s) |-> prom[p].obs],
+                                    msgs |-> IF JoinOf(s).kind = "Message" THEN inbox[a] ELSE {}]]
+    /\ UNCHANGED <<kvars, up, lease, journal, link, wvars, hvars>>
+
+(* A new epoch for a worker; a retry reuses the frozen snapshot. *)
+AcquireLease(a) ==
+    /\ up /\ agent[a].life = "active" /\ snap[a] # NOSNAP /\ ~lease[a].held
+    /\ lease' = [lease EXCEPT ![a] = [ep |-> @.ep + 1, held |-> TRUE]]
+    /\ aw' = aw \cup {[a |-> a, ep |-> lease[a].ep + 1, k |-> agent[a].step, st |-> agent[a].st, sn |-> snap[a]]}
+    /\ UNCHANGED <<kvars, up, snap, journal, link, rep, ew, erep, exec, receipts, hvars>>
+
+(* The worker runs the handler on the snapshot: any outcome, any context. *)
+ExecuteHandler(w) ==
+    /\ w \in aw
+    /\ aw' = aw \ {w}
+    /\ \E o \in Outcomes(w.st), c \in Ctxs :
+         rep' = rep \cup {[a |-> w.a, ep |-> w.ep, k |-> w.k, o |-> o, c |-> c, sn |-> w.sn]}
+    /\ UNCHANGED <<kvars, dvars, ew, erep, exec, receipts, hvars>>
+
+(* Accepted only for the agent's current step and lease epoch while it is *)
+(* active: the kernel transition, the journal records of its effects, and *)
+(* the receipt, in one transaction.  Nothing is launched here.            *)
+CommitTransition(r) ==
+    LET a == r.a k == agent[a].step IN
+    /\ up /\ r \in rep
+    /\ r.k = k /\ agent[a].life = "active" /\ lease[a].held /\ r.ep = lease[a].ep
+    /\ Consume(rep, r)
+    /\ KS!AgentTransition(a, r.o, r.c, r.sn.msgs)
+    /\ LET new == {p \in DOMAIN prom' \ DOMAIN prom : prom'[p].kind = "effect"} IN
+       journal' = [p \in DOMAIN journal \cup new |->
+                     IF p \in new THEN [st |-> "queued", ep |-> 0, r |-> NONE, src |-> NONE]
+                     ELSE JournalAfterCancel[p]]
+    /\ snap'  = [snap EXCEPT ![a] = NOSNAP]
+    /\ lease' = [lease EXCEPT ![a].held = FALSE]
+    /\ receipts' = receipts \cup {[a |-> a, k |-> k, ep |-> r.ep, st |-> "committed"]}
+    /\ commits'  = commits \cup {[a |-> a, k |-> k, ep |-> r.ep, lep |-> lease[a].ep,
+                                  held |-> lease[a].held, sn |-> r.sn, snap |-> snap[a]]}
+    /\ UNCHANGED <<up, link, aw, ew, erep, exec, launched, reported>>
+
+(* A report not for the current step and epoch is answered and dropped.   *)
+(* A duplicate of a committed report is answered "committed" again (its    *)
+(* first answer may have been lost); anything else "rejected".            *)
+Stale(r) == r.k # agent[r.a].step \/ r.ep # lease[r.a].ep \/ ~lease[r.a].held \/ agent[r.a].life # "active"
+RejectReport(r) ==
+    /\ up /\ r \in rep /\ Stale(r)
+    /\ rep' = rep \ {r}
+    /\ receipts' = receipts \cup
+         {[a |-> r.a, k |-> r.k, ep |-> r.ep,
+           st |-> IF \E c \in commits : c.a = r.a /\ c.k = r.k /\ c.ep = r.ep THEN "committed" ELSE "rejected"]}
+    /\ UNCHANGED <<kvars, dvars, aw, ew, erep, exec, hvars>>
+
+----------------------------------------------------------------------------
+(* Effects.  Commit before launch: only a committed invocation launches.   *)
+
+DispatchEffect(p) ==
+    /\ up /\ journal[p].st = "queued" /\ prom[p].obs = "pending"
+    /\ agent[prom[p].owner].life \notin KS!Terminal
+    /\ journal' = [journal EXCEPT ![p].st = "running", ![p].ep = @ + 1]
+    /\ ew' = ew \cup {[p |-> p, ep |-> journal[p].ep + 1, ver |-> link[prom[p].e]]}
+    /\ launched' = launched \cup {[p |-> p, ep |-> journal[p].ep + 1, e |-> prom[p].e, ver |-> link[prom[p].e]]}
+    /\ UNCHANGED <<kvars, up, lease, snap, link, aw, rep, erep, exec, receipts, commits, reported, faults>>
+
+(* The world runs an invocation and reports.  A deduplicated provider that *)
+(* already applied the key returns that result without applying again.    *)
+RunEffect(w) ==
+    LET p == w.p
+        memo == {x \in Applied(p) : PolicyOf(prom[p].e) = "deduplicated"}
+    IN
+    /\ w \in ew
+    /\ ew' = ew \ {w}
+    /\ IF memo # {}
+         THEN LET x == CHOOSE y \in memo : TRUE IN
+              /\ exec' = exec \cup {[p |-> p, ep |-> w.ep, r |-> x.r, applied |-> FALSE]}
+              /\ erep' = erep \cup {[p |-> p, ep |-> w.ep, r |-> x.r]}
+         ELSE \E v \in Results :
+              /\ exec' = exec \cup {[p |-> p, ep |-> w.ep, r |-> v, applied |-> TRUE]}
+              /\ erep' = erep \cup {[p |-> p, ep |-> w.ep, r |-> v]}
+    /\ UNCHANGED <<kvars, dvars, aw, rep, receipts, hvars>>
+
+(* A report of the current invocation epoch is always journaled, also     *)
+(* after the promise was cancelled or its agent ended; it settles the      *)
+(* promise only while the agent still waits on it.  Others are dropped.   *)
+ReceiveEffectResult(r) ==
+    LET p == r.p
+        cur == r.ep = journal[p].ep /\ journal[p].st \in LiveInv
+        pend == prom[p].obs = "pending"
+    IN
+    /\ up /\ r \in erep
+    /\ journal' = IF cur THEN [journal EXCEPT ![p] = [st |-> IF @.st \in {"cancel_req", "cancelled"}
+                                                              THEN "after_cancel" ELSE "done_" \o r.r,
+                                                       ep |-> @.ep, r |-> r.r, src |-> "report"]]
+                  ELSE journal
+    /\ IF cur /\ pend THEN KS!ResolvePromise(p, r.r) ELSE UNCHANGED kvars
+    /\ reported' = IF r.ep = journal[p].ep THEN reported \cup {[p |-> p, ep |-> r.ep]} ELSE reported
+    /\ Consume(erep, r)
+    /\ UNCHANGED <<up, lease, snap, link, aw, rep, ew, exec, receipts, commits, launched>>
+
+(* Giving up on the current invocation.  Non-repeatable: Unknown (with     *)
+(* ObserveUnknown the agent observes unknown now).  Repeatable: retry, or  *)
+(* cancelled if cancellation was requested.  zombie: its worker may still  *)
+(* run.                                                                    *)
+GiveUp(p, zombie) ==
+    LET nr == PolicyOf(prom[p].e) = "non_repeatable"
+        nx == IF nr THEN "unknown" ELSE IF journal[p].st = "cancel_req" THEN "cancelled" ELSE "retry"
+    IN  /\ journal' = [journal EXCEPT ![p].st = nx]
+        /\ IF ObserveUnknown /\ nx = "unknown" /\ prom[p].obs = "pending"
+             THEN KS!ResolvePromise(p, "unknown") ELSE UNCHANGED kvars
+        /\ ew' = IF zombie THEN ew ELSE {w \in ew : w.p # p}
+
+Lost(p) ==
+    /\ journal[p].st \in {"running", "cancel_req"}
+    /\ ~\E w \in ew : w.p = p /\ w.ep = journal[p].ep
+    /\ ~\E r \in erep : r.p = p /\ r.ep = journal[p].ep
+
+(* Recovery: the invocation's lease times out after its work is gone. *)
+RecoverInvocation(p) ==
+    /\ up /\ Lost(p) /\ GiveUp(p, TRUE)
+    /\ UNCHANGED <<up, lease, snap, link, aw, rep, erep, exec, receipts, hvars>>
+
+(* Fault: the engine declares a crashed or still-running worker lost. *)
+LoseEffectWorker(p) ==
+    /\ up /\ CanFault("effect") /\ journal[p].st \in {"running", "cancel_req"}
+    /\ \E zombie \in BOOLEAN : GiveUp(p, zombie)
+    /\ faults' = faults + 1
+    /\ UNCHANGED <<up, lease, snap, link, aw, rep, erep, exec, receipts, commits, launched, reported>>
+
+(* Only repeatable invocations are retried, and only while awaited. *)
+RetryInvocation(p) ==
+    /\ up /\ journal[p].st = "retry" /\ prom[p].obs = "pending"
+    /\ journal' = [journal EXCEPT ![p].st = "running", ![p].ep = @ + 1]
+    /\ ew' = ew \cup {[p |-> p, ep |-> journal[p].ep + 1, ver |-> link[prom[p].e]]}
+    /\ launched' = launched \cup {[p |-> p, ep |-> journal[p].ep + 1, e |-> prom[p].e, ver |-> link[prom[p].e]]}
+    /\ UNCHANGED <<kvars, up, lease, snap, link, aw, rep, erep, exec, receipts, commits, reported, faults>>
+
+(* Ask the provider what became of an Unknown invocation.  If it was       *)
+(* applied, the journal records that execution's result (which may be      *)
+(* fail: having run is not having succeeded).  If not, the journal records *)
+(* absent and the key is fenced, so a still-running worker can no longer   *)
+(* apply it.  The promise takes the answer only if still pending.         *)
+ReconcileInvocation(p) ==
+    /\ up /\ journal[p].st = "unknown"
+    /\ IF Applied(p) # {}
+         THEN LET v == (CHOOSE x \in Applied(p) : TRUE).r IN
+              /\ journal' = [journal EXCEPT ![p] = [st |-> "done_" \o v, ep |-> @.ep, r |-> v, src |-> "reconcile"]]
+              /\ IF prom[p].obs = "pending" THEN KS!ResolvePromise(p, v) ELSE UNCHANGED kvars
+              /\ UNCHANGED ew
+         ELSE /\ journal' = [journal EXCEPT ![p] = [st |-> "absent", ep |-> @.ep, r |-> NONE, src |-> "reconcile"]]
+              /\ IF prom[p].obs = "pending" THEN KS!ResolvePromise(p, "fail") ELSE UNCHANGED kvars
+              /\ ew' = {w \in ew : w.p # p}
+    /\ UNCHANGED <<up, lease, snap, link, aw, rep, erep, exec, receipts, hvars>>
+
+FireTimer(p) ==
+    /\ up /\ prom[p].kind = "timer" /\ KS!ResolvePromise(p, "ok")
+    /\ UNCHANGED <<dvars, wvars, hvars>>
+
+----------------------------------------------------------------------------
+(* Signals and termination. *)
+
+ReceiveSignal(a, g) ==
+    /\ up /\ KS!DeliverSignal(a, g)
+    /\ UNCHANGED <<dvars, wvars, hvars>>
+
+ApplySignal(a) ==
+    /\ up /\ KS!ApplySignal(a)
+    /\ journal' = JournalAfterCancel
+    /\ lease' = LeaseAfterLife
+    /\ snap' = [b \in Agents |-> IF agent'[b].life \in {"terminating"} \cup KS!Terminal THEN NOSNAP ELSE snap[b]]
+    /\ UNCHANGED <<up, link, wvars, hvars>>
+
+FinishAgent(a) ==
+    /\ up /\ KS!TerminateAgent(a)
+    /\ UNCHANGED <<dvars, wvars, hvars>>
+
+----------------------------------------------------------------------------
+(* Agent attempts: loss, recovery, engine crash. *)
+
+(* Recovery: the lease times out after the attempt is really gone. *)
+TimeoutLease(a) ==
+    /\ up /\ lease[a].held
+    /\ ~\E w \in aw : w.a = a /\ w.ep = lease[a].ep
+    /\ ~\E r \in rep : r.a = a /\ r.ep = lease[a].ep /\ r.k = agent[a].step
+    /\ lease' = [lease EXCEPT ![a].held = FALSE]
+    /\ UNCHANGED <<kvars, up, snap, journal, link, wvars, hvars>>
+
+(* Fault: the lease expires while the worker is still alive. *)
+ExpireLease(a) ==
+    /\ up /\ CanFault("lease") /\ lease[a].held
+    /\ lease' = [lease EXCEPT ![a].held = FALSE]
+    /\ faults' = faults + 1
+    /\ UNCHANGED <<kvars, up, snap, journal, link, wvars, commits, launched, reported>>
+
+(* Fault: an agent worker crashes before reporting. *)
+LoseAgentWorker(w) ==
+    /\ CanFault("worker") /\ w \in aw
+    /\ aw' = aw \ {w}
+    /\ faults' = faults + 1
+    /\ UNCHANGED <<kvars, dvars, rep, ew, erep, exec, receipts, commits, launched, reported>>
+
+(* Fault: a message is lost: a handler result, an effect report, or a     *)
+(* receipt (the commit response).                                          *)
+DropReport(r) ==
+    /\ CanFault("report") /\ r \in rep
+    /\ rep' = rep \ {r} /\ faults' = faults + 1
+    /\ UNCHANGED <<kvars, dvars, aw, ew, erep, exec, receipts, commits, launched, reported>>
+
+DropEffectReport(r) ==
+    /\ CanFault("report") /\ r \in erep
+    /\ erep' = erep \ {r} /\ faults' = faults + 1
+    /\ UNCHANGED <<kvars, dvars, aw, rep, ew, exec, receipts, commits, launched, reported>>
+
+(* Fault: the engine crashes.  K and the durable part of D survive; lease  *)
+(* holders are lost.                                                       *)
+CrashEngine ==
+    /\ up /\ CanFault("engine")
+    /\ up' = FALSE
+    /\ lease' = [a \in Agents |-> [lease[a] EXCEPT !.held = FALSE]]
+    /\ faults' = faults + 1
+    /\ UNCHANGED <<kvars, snap, journal, link, wvars, commits, launched, reported>>
+
+RecoverEngine ==
+    /\ ~up /\ up' = TRUE
+    /\ UNCHANGED <<kvars, lease, snap, journal, link, wvars, hvars>>
+
+Rest == up /\ KS!AtRest /\ nsig = MaxSignals /\ UNCHANGED vars
+
+Next ==
+    \/ \E a \in Agents :
+         \/ FreezeSnapshot(a) \/ AcquireLease(a) \/ TimeoutLease(a) \/ ExpireLease(a)
+         \/ ApplySignal(a) \/ FinishAgent(a)
+         \/ \E g \in Signals : ReceiveSignal(a, g)
+    \/ \E w \in aw : ExecuteHandler(w) \/ LoseAgentWorker(w)
+    \/ \E r \in rep : CommitTransition(r) \/ RejectReport(r) \/ DropReport(r)
+    \/ \E p \in DOMAIN journal :
+         DispatchEffect(p) \/ RecoverInvocation(p) \/ LoseEffectWorker(p) \/ RetryInvocation(p)
+         \/ ReconcileInvocation(p)
+    \/ \E p \in DOMAIN prom : FireTimer(p)
+    \/ \E w \in ew : RunEffect(w)
+    \/ \E r \in erep : ReceiveEffectResult(r) \/ DropEffectReport(r)
+    \/ CrashEngine \/ RecoverEngine \/ Rest
+
+(* Safety is checked without fairness. *)
+Spec == Init /\ [][Next]_vars
+
+=============================================================================

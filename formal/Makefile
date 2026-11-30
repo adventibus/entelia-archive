@@ -1,52 +1,31 @@
-# Formal verification of the execution model (see README.md).
+# The formal checks (see README.md §10).  Needs Java 11+ and Python 3; TLC is downloaded once
+# into tools/ and checked by SHA-256.  Set TMPDIR to a disk with a few GB free.
 #
-#   make check       TLC: safety, liveness, composition, workspace; output in results/
-#   make mutations   every planted bug must be caught; output in results/
-#   make report      report/report.pdf (numbers taken from results/)
+#   make check       every model in models/            -> results/<model>.txt, results/check.txt
+#   make reach       every witness is reachable        -> results/reach.txt
+#   make mutations   every planted bug is caught       -> results/mutations.txt
 #   make all         all three
-#
-# The checks use the agent-formal-verify plugin's runners. SKILL_DIR is its formal-verify skill
-# directory (found under ~/.claude/plugins by default). Run B writes about 1 GB of TLC state under
-# TMPDIR: point it at a disk with room (/tmp is often a small tmpfs).
+#   make models      regenerate models/*.cfg from tools/models.py
 
 SHELL := bash
 .SHELLFLAGS := -eo pipefail -c
-SKILL_DIR ?= $(lastword $(sort $(wildcard $(HOME)/.claude/plugins/cache/*/agent-formal-verify/*/skills/formal-verify)))
-SPECS := $(CURDIR)/specs
-MATRIX := bash $(SKILL_DIR)/scripts/tlc-matrix.sh
-MUTATE := python3 $(SKILL_DIR)/scripts/mutate.py
+PY := python3
 
-.PHONY: all setup check safety liveness composition workspace mutations numbers report clean
+.PHONY: all check reach mutations models
 
-all: check mutations report
+all: check reach mutations
 
-setup:
-	@test -n "$(SKILL_DIR)" || { echo "set SKILL_DIR to the agent-formal-verify formal-verify skill"; exit 2; }
-	bash $(SKILL_DIR)/scripts/setup.sh tla
+check:
+	@mkdir -p results
+	$(PY) tools/verify.py check | tee results/check.txt
 
-check: safety liveness composition workspace
+reach:
+	@mkdir -p results
+	$(PY) tools/verify.py reach | tee results/reach.txt
 
-safety: setup
-	$(MATRIX) $(SPECS)/Execution.matrix | tee results/Execution.matrix.txt
+mutations:
+	@mkdir -p results
+	$(PY) tools/verify.py mutate | tee results/mutations.txt
 
-liveness: setup
-	$(MATRIX) $(SPECS)/Recovery.matrix | tee results/Recovery.matrix.txt
-
-composition: setup
-	$(MATRIX) $(SPECS)/Composition.matrix | tee results/Composition.matrix.txt
-
-workspace: setup
-	$(MATRIX) $(SPECS)/Workspace.matrix | tee results/Workspace.matrix.txt
-
-mutations: setup
-	for m in Execution Recovery Composition Workspace; do \
-	  $(MUTATE) $(SPECS)/$$m.mutations | tee results/$$m.mutations.txt; done
-
-numbers:
-	python3 numbers.py
-
-report: numbers
-	cd report && latexmk -pdf -interaction=nonstopmode -halt-on-error -quiet report.tex && latexmk -c
-
-clean:
-	cd report && latexmk -C
+models:
+	$(PY) tools/models.py

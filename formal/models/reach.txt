@@ -1,0 +1,16 @@
+# Witnesses: situations the properties depend on must be reachable (no vacuous pass).
+#   python3 tools/verify.py reach
+# <operator in MC.tla or KMC.tla> <model>
+RetriedInvocation    C1
+ReconciledUnknown    C1
+FencedAbsent         C1
+StaleReportRejected  C1
+ResultAfterCancel    C1t
+ObservedUnknown      C1o
+MessageConsumed      D
+SubtreeKilled        D
+ChildTerminatedByParent D
+StoppedWithResultInFlight Ds
+SpawnRefused         M
+BackgroundWork       B
+QuorumByDeadline     B
