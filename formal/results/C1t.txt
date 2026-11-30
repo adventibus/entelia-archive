@@ -2,8 +2,9 @@ TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
 Model checking completed. No error has been found.
   Estimates of the probability that TLC did not check all reachable states
   because two distinct states had the same fingerprint:
-  calculated (optimistic):  val = 8.9E-10
-  based on the actual fingerprints:  val = 2.5E-10
-288085 states generated, 78828 distinct states found, 0 states left on queue.
-The depth of the complete state graph search is 26.
-The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 10 and the 95th percentile is 3).
+  calculated (optimistic):  val = 8.0E-7
+  based on the actual fingerprints:  val = 4.9E-6
+8592263 states generated, 2370928 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 38.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 11 and the 95th percentile is 4).
+Elapsed 164.4s

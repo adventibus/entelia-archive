@@ -1,0 +1,11 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Checking 3 branches of temporal properties for the complete state space with 51204 total distinct states at (2026-11-30 17:42:04)
+Finished checking temporal properties in 00s at 2026-11-30 17:42:04
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 3.1E-11
+50555 states generated, 17068 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 33.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 6 and the 95th percentile is 3).
+Elapsed 2.6s

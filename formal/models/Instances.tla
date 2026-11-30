@@ -1,79 +1,142 @@
 ----------------------------- MODULE Instances -----------------------------
 (***************************************************************************)
-(* The small graphs the models check, selected by the constant Instance.   *)
+(* The instance graphs checked by TLC.  Each state lists its declaration   *)
+(* (To, Uses) and the transition shapes its handler may return (Trans);    *)
+(* WellFormed checks that every shape is within the declaration.  Bad(s)   *)
+(* are shapes outside it that a faulty worker may propose (the engine must *)
+(* refuse them).                                                           *)
 (*                                                                         *)
-(*  A  one agent, one effect:                                              *)
-(*       s1 -go/emit e1->x-> s2 [AllOf x] -done-> FIN                      *)
-(*  B  parallel effects, a timer, a quorum or a deadline, a loop:          *)
-(*       p -fan/emit e1 x2, e2 ->x, timer->dl-> w [Or(QuorumOf 2 x, Fired dl)] *)
-(*       w -again-> p   (earlier effects finish in the background)         *)
-(*       w -done/cancel x-> FIN                                            *)
-(*  C  two effects joined; the policies come from the model:               *)
-(*       q -go/emit ea, eb ->x-> v [AllOf x] -done-> FIN                   *)
-(*     eb's provider can reconcile iff ReconcileB                          *)
-(*  D  parent and child; the parent signals its child; the child waits     *)
-(*     for an effect, a message or a deadline (the LLM-agent pattern):     *)
-(*       p0 -spawn/spawn kid, emit e1->x-> p1 [AllOf x]                    *)
-(*       p1 -stop/signal TERM to kid-> p2 [AllOf kid] -done-> FIN          *)
-(*       c0 -work/emit e2->y, timer->t-> c1 [Or(AnyOf y, Msg, Fired t)]    *)
-(*       c1 -again-> c1, -done-> FIN                                       *)
-(*  M  mutual spawn: A spawns B, B spawns A, a third level is refused      *)
+(*  A  r: s1 -emit [e1]->x-> s2 -join All(x)-> s3 -finish                   *)
+(*  B  r: p -emit [e1 x2, e2, timer]->x-> w;                                *)
+(*        w -join Quorum(2, x.effects.unjoined)-> d | -go-> p | -cancel x-> g *)
+(*        d, g -finish                                                     *)
+(*  C  r: q -emit [ea, eb]->x-> v -join All(x)-> f -finish                  *)
+(*  E  r: s0 -emit [e1 x0..2]->x-> s1 -join All(x)-> s2 -finish             *)
+(*  J  r: p -emit [e1 x3, timer]->x-> w;                                    *)
+(*        w -join <JoinOp>(x.effects)-> late | -go-> late;                 *)
+(*        late -join All(x.effects.unjoined)-> f | -join First(unjoined)    *)
+(*        or All(x.timer)-> f | -finish; f -finish                         *)
+(*  L  r: p0 -spawn kid-> p1 -join All(kid.unjoined)-> p0 | -> p2;          *)
+(*        p2 -finish;  k1, k2: c0 -finish | -fail   (a loop spawns twice;  *)
+(*        the third spawn is refused by the limit)                         *)
+(*  P  r: o -emit [e1, timer]->x-> w;  w -join Any(x.unjoined)-> w2 | -go-> w2 *)
+(*        | -finish;  w2 -go-> w | -join All(x)-> w | -drop x.joined-> w   *)
+(*        | -finish (messages: USR)                                        *)
+(*  D  r: p0 -spawn kid-> p1 -signal TERM kid-> p2 | -join All(kid)-> p2;  *)
+(*        p2 -finish;  k: c0 -emit [e2, timer]->y-> c1;                     *)
+(*        c1 -join Any(y.unjoined)-> c1 | -finish                          *)
+(*  M  r: a0 -spawn kid-> a1 | -finish; a1 -join All(kid)-> a2 -finish;    *)
+(*     k1 the same from b0; k2 the same from a0 (its spawn is refused)     *)
+(*  T  r: tp0 -spawn kid-> tp1 -signal TERM kid-> tp2 -join All(kid)-> tp3   *)
+(*        -finish;  k: tc0 -emit [e1]->y-> tc1 -join All(y)-> tc2 -finish   *)
 (***************************************************************************)
 EXTENDS Graph
 
-CONSTANTS Instance, PolicyA, PolicyB, ReconcileB   \* the policies of ea/eb in C; eb reconcilable
+CONSTANTS Instance, PolicyA, PolicyB, ReconcileB, JoinOp
 
-MCAgents == CASE Instance = "D" -> {"r", "k"} [] Instance = "M" -> {"r", "k1", "k2"} [] OTHER -> {"r"}
+X(l)  == Sel(l, "any", "any")
+XE(l) == Sel(l, "effect", "any")
+XU(l) == Sel(l, "any", "unjoined")
+XEU(l) == Sel(l, "effect", "unjoined")
+JoinOpRule(s) == CASE JoinOp = "any" -> AnyOf(s) [] JoinOp = "first" -> FirstOf(s) [] OTHER -> QuorumOf(2, s)
+
+MCAgents == CASE Instance \in {"D", "T"} -> {"r", "k"} [] Instance \in {"M", "L"} -> {"r", "k1", "k2"} [] OTHER -> {"r"}
 MCRoots  == {"r"}
-MCStates == CASE Instance = "A" -> {"s1", "s2"}
-              [] Instance = "B" -> {"p", "w"}
-              [] Instance = "C" -> {"q", "v"}
-              [] Instance = "D" -> {"p0", "p1", "p2", "c0", "c1"}
-              [] Instance = "M" -> {"a0", "a1", "b0", "b1"}
+MCLabels == CASE Instance \in {"D", "L", "M", "T"} -> {"kid", "y"} [] OTHER -> {"x"}
+
+MCStatesOf == [A |-> {"s1", "s2", "s3"}, B |-> {"p", "w", "d", "g"}, C |-> {"q", "v", "f"},
+               E |-> {"s0", "s1", "s2"}, J |-> {"p", "w", "late", "f"}, L |-> {"p0", "p1", "p2", "c0"},
+               P |-> {"o", "w", "w2"}, D |-> {"p0", "p1", "p2", "c0", "c1"},
+               M |-> {"a0", "a1", "a2", "b0", "b1", "b2"}, T |-> {"tp0", "tp1", "tp2", "tp3", "tc0", "tc1", "tc2"}]
+MCStates == MCStatesOf[Instance]
+
 MCStartOf(a) == CASE Instance = "A" -> "s1" [] Instance = "B" -> "p" [] Instance = "C" -> "q"
+                  [] Instance = "E" -> "s0" [] Instance = "J" -> "p" [] Instance = "P" -> "o"
+                  [] Instance = "L" -> IF a = "r" THEN "p0" ELSE "c0"
                   [] Instance = "D" -> IF a = "r" THEN "p0" ELSE "c0"
                   [] Instance = "M" -> IF a = "k1" THEN "b0" ELSE "a0"
-MCOutcomes(s) == CASE s = "s1" -> {"go"} [] s = "s2" -> {"done"}
-                   [] s = "p" -> {"fan"} [] s = "w" -> {"again", "done"}
-                   [] s = "q" -> {"go"} [] s = "v" -> {"done"}
-                   [] s = "p0" -> {"spawn"} [] s = "p1" -> {"stop"} [] s = "p2" -> {"done"}
-                   [] s = "c0" -> {"work"} [] s = "c1" -> {"again", "done"}
-                   [] s \in {"a0", "b0"} -> {"call", "stop"} [] s \in {"a1", "b1"} -> {"done"}
-MCTarget(s, o) == CASE s = "s1" -> "s2" [] s = "p" -> "w"
-                    [] s = "w" -> IF o = "again" THEN "p" ELSE FIN
-                    [] s = "q" -> "v" [] s = "p0" -> "p1" [] s = "p1" -> "p2" [] s = "c0" -> "c1"
-                    [] s = "c1" -> IF o = "again" THEN "c1" ELSE FIN
-                    [] s = "a0" -> IF o = "call" THEN "a1" ELSE FIN
-                    [] s = "b0" -> IF o = "call" THEN "b1" ELSE FIN
-                    [] OTHER -> FIN
-MCActs(s, o) == CASE s = "s1" -> <<Eff("e1", "x", 1)>>
-                  [] s = "p" -> <<Eff("e1", "x", 2), Eff("e2", "x", 1), Tmr("dl")>>
-                  [] s = "w" /\ o = "done" -> <<Cnl("x")>>
-                  [] s = "q" -> <<Eff("ea", "x", 1), Eff("eb", "x", 1)>>
-                  [] s = "p0" -> <<Spw("kid"), Eff("e1", "x", 1)>>
-                  [] s = "p1" -> <<Sig("kid", "TERM")>>
-                  [] s = "c0" -> <<Eff("e2", "y", 1), Tmr("t")>>
-                  [] s \in {"a0", "b0"} /\ o = "call" -> <<Spw("kid")>>
-                  [] OTHER -> <<>>
-MCJoinOf(s) == CASE s = "s2" -> Join("or", {AllOf("x")})
-                 [] s = "w"  -> Join("or", {QuorumOf(2, "x"), Fired("dl")})
-                 [] s = "v"  -> Join("or", {AllOf("x")})
-                 [] s = "p1" -> Join("or", {AllOf("x")})
-                 [] s = "p2" -> Join("or", {AllOf("kid")})
-                 [] s = "c1" -> Join("or", {AnyOf("y"), Msg, Fired("t")})
-                 [] s \in {"a1", "b1"} -> Join("or", {AllOf("kid")})
-                 [] OTHER -> Always
-MCBinds   == {"x", "dl", "kid", "y", "t"}
+                  [] Instance = "T" -> IF a = "r" THEN "tp0" ELSE "tc0"
+
+\* The shapes per state (the handler's possible choices).
+MCTrans(s) ==
+  CASE Instance = "A" ->
+         CASE s = "s1" -> {T("s2", EmitA(<<EffItem("e1", 1, 1)>>, "x"))}
+           [] s = "s2" -> {T("s3", JoinA(Only(AllOf(X("x")))))}
+           [] OTHER    -> {T(FIN, FinishA)}
+    [] Instance = "B" ->
+         CASE s = "p" -> {T("w", EmitA(<<EffItem("e1", 2, 2), EffItem("e2", 1, 1), TmrItem>>, "x"))}
+           [] s = "w" -> {T("d", JoinA(Only(QuorumOf(2, XEU("x"))))), T("p", GoA), T("g", CancelA(XEU("x")))}
+           [] OTHER   -> {T(FIN, FinishA)}
+    [] Instance = "C" ->
+         CASE s = "q" -> {T("v", EmitA(<<EffItem("ea", 1, 1), EffItem("eb", 1, 1)>>, "x"))}
+           [] s = "v" -> {T("f", JoinA(Only(AllOf(X("x")))))}
+           [] OTHER   -> {T(FIN, FinishA)}
+    [] Instance = "E" ->
+         CASE s = "s0" -> {T("s1", EmitA(<<EffItem("e1", 0, 2)>>, "x"))}
+           [] s = "s1" -> {T("s2", JoinA(Only(AllOf(X("x")))))}
+           [] OTHER    -> {T(FIN, FinishA)}
+    [] Instance = "J" ->
+         CASE s = "p"    -> {T("w", EmitA(<<EffItem("e1", 3, 3), TmrItem>>, "x"))}
+           [] s = "w"    -> {T("late", JoinA(Only(JoinOpRule(XE("x"))))), T("late", GoA)}
+           [] s = "late" -> {T("f", JoinA(Only(AllOf(XEU("x"))))), T(FIN, FinishA),
+                             T("f", JoinA(Cond("or", {FirstOf(XEU("x")), AllOf(Sel("x", "timer", "any"))})))}
+           [] OTHER      -> {T(FIN, FinishA)}
+    [] Instance = "L" ->
+         CASE s = "p0" -> {T("p1", SpawnA(1, 1, "kid"))}
+           [] s = "p1" -> {T("p0", JoinA(Only(AllOf(XU("kid"))))), T("p2", JoinA(Only(AllOf(XU("kid")))))}
+           [] s = "p2" -> {T(FIN, FinishA)}
+           [] OTHER    -> {T(FIN, FinishA), T(FAIL, FailA)}
+    [] Instance = "P" ->
+         CASE s = "o"  -> {T("w", EmitA(<<EffItem("e1", 1, 1), TmrItem>>, "x"))}
+           [] s = "w"  -> {T("w2", JoinA(Only(AnyOf(XU("x"))))), T("w2", GoA), T(FIN, FinishA)}
+           [] OTHER    -> {T("w", GoA), T("w", JoinA(Only(AllOf(X("x"))))), T("w", DropA(Sel("x", "any", "joined"))),
+                           T(FIN, FinishA)}
+    [] Instance = "D" ->
+         CASE s = "p0" -> {T("p1", SpawnA(1, 1, "kid"))}
+           [] s = "p1" -> {T("p2", SignalA(X("kid"), "TERM")), T("p2", JoinA(Only(AllOf(X("kid")))))}
+           [] s = "c0" -> {T("c1", EmitA(<<EffItem("e2", 1, 1), TmrItem>>, "y"))}
+           [] s = "c1" -> {T("c1", JoinA(Only(AnyOf(XU("y"))))), T(FIN, FinishA)}
+           [] OTHER    -> {T(FIN, FinishA)}
+    [] Instance = "M" ->
+         CASE s \in {"a0", "b0"} -> {T(IF s = "a0" THEN "a1" ELSE "b1", SpawnA(1, 1, "kid")), T(FIN, FinishA)}
+           [] s \in {"a1", "b1"} -> {T(IF s = "a1" THEN "a2" ELSE "b2", JoinA(Only(AllOf(X("kid")))))}
+           [] OTHER              -> {T(FIN, FinishA)}
+    [] Instance = "T" ->
+         CASE s = "tp0" -> {T("tp1", SpawnA(1, 1, "kid"))}
+           [] s = "tp1" -> {T("tp2", SignalA(X("kid"), "TERM"))}
+           [] s = "tp2" -> {T("tp3", JoinA(Only(AllOf(X("kid")))))}
+           [] s = "tc0" -> {T("tc1", EmitA(<<EffItem("e1", 1, 1)>>, "y"))}
+           [] s = "tc1" -> {T("tc2", JoinA(Only(AllOf(X("y")))))}
+           [] OTHER     -> {T(FIN, FinishA)}
+
+\* The declarations, derived so that each shape is within them (WellFormed checks it).
+MCTo(s)   == {tr.to : tr \in {x \in MCTrans(s) : x.to \in MCStates}}
+MCUses(s) ==
+    LET em == {tr.act : tr \in {x \in MCTrans(s) : x.act.k = "emit"}}
+        es == {it.e : it \in UNION {{a.items[i] : i \in 1..Len(a.items)} : a \in em}} \ {NONE}
+        sp == {tr.act : tr \in {x \in MCTrans(s) : x.act.k = "spawn"}}
+        Max(e) == LET H == {a.items[i].hi : <<a, i>> \in {<<a2, i2>> \in em \X (1..3) : i2 <= Len(a2.items) /\ a2.items[i2].e = e}}
+                  IN CHOOSE h \in H : \A z \in H : z <= h
+    IN [i \in es \cup (IF sp # {} THEN {CHILD} ELSE {}) |-> IF i = CHILD THEN 1 ELSE Max(i)]
+
+\* Outside the declaration: a target not in To, a list over its maximum.
+MCBad(s) ==
+    CASE Instance = "A" /\ s = "s1" -> {T("s3", GoA), T("s2", EmitA(<<EffItem("e1", 2, 2)>>, "x"))}
+      [] OTHER -> {}
+
 MCCtxs    == IF Instance \in {"A", "C"} THEN {"c0", "c1"} ELSE {"c0"}
-MCEffects == CASE Instance = "C" -> {"ea", "eb"} [] Instance = "M" -> {} [] Instance = "A" -> {"e1"}
-               [] OTHER -> {"e1", "e2"}
+MCEffects == CASE Instance = "C" -> {"ea", "eb"} [] Instance \in {"M", "L"} -> {} [] Instance = "D" -> {"e2"}
+               [] Instance = "B" -> {"e1", "e2"} [] OTHER -> {"e1"}
 MCPolicyOf(e) == CASE e = "ea" -> PolicyA [] e = "eb" -> PolicyB
                    [] e = "e2" -> "non_repeatable" [] OTHER -> "idempotent"
 MCReconcilable(e) == IF e = "eb" THEN ReconcileB ELSE TRUE
-MCChildFor(a, b) == CASE Instance = "D" /\ a = "r" /\ b = "kid" -> "k"
-                      [] Instance = "M" /\ a = "r" /\ b = "kid" -> "k1"
-                      [] Instance = "M" /\ a = "k1" /\ b = "kid" -> "k2"
-                      [] OTHER -> NONE
 
-ASSUME WellFormed
+\* Child slots, by spawn promise id (NONE: refused by a limit).
+MCChildFor(p) ==
+    CASE Instance \in {"D", "T"} /\ p = <<"r", 0, 1>> -> "k"
+      [] Instance = "M" /\ p = <<"r", 0, 1>>  -> "k1"
+      [] Instance = "M" /\ p = <<"k1", 0, 1>> -> "k2"
+      [] Instance = "L" /\ p = <<"r", 0, 1>>  -> "k1"
+      [] Instance = "L" /\ p = <<"r", 2, 1>>  -> "k2"
+      [] OTHER -> NONE
 =============================================================================

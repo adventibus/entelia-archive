@@ -1,50 +1,75 @@
 # Planted bugs.  Each one changes a copy of one spec file; TLC runs the named model checking only
-# the named property, which must fail.  Lines after "- " are replaced by lines after "+ ".
+# the named property (or reach witness), which must fail.  Lines after "- " are replaced by lines
+# after "+ ".
 #   python3 tools/verify.py mutate
 
-# --- Kernel: what a correct execution is -------------------------------------------------------
+# --- Kernel: what a correct execution is ---
 
-mutation the kernel ignores the outcome's target
+mutation the kernel ignores the transition's target
 file specs/Kernel.tla
 model kernel-A
 detects ValidTransition
--                                                  !.st   = IF t = FIN THEN s ELSE t,
-+                                                  !.st   = s,
+-                                                   !.st   = IF final THEN s ELSE tr.to,
++                                                   !.st   = s,
 
-mutation a transition is not recorded, so its promises have no provenance
+mutation the kernel commits a shape outside the state's declaration
+file specs/Kernel.tla
+model kernel-A
+detects OneAction
+-     /\ tr \in Trans(s) /\ c \in Ctxs /\ M \subseteq inbox[a]
++     /\ tr \in Trans(s) \cup {T(s, GoA)} /\ c \in Ctxs /\ M \subseteq inbox[a]
+
+mutation a promise records the wrong origin state
 file specs/Kernel.tla
 model kernel-A
 detects PromiseProvenance
--     /\ log'   = log \cup {[a |-> a, k |-> k, s |-> s, o |-> o, ctx |-> c, msgs |-> M, args |-> X, ids |-> ids]}
-+     /\ log'   = log
+-                      args |-> IF p \in DOMAIN X THEN X[p] ELSE NONE, ost |-> s,
++                      args |-> IF p \in DOMAIN X THEN X[p] ELSE NONE, ost |-> tr.to,
 
-mutation a message delivery moves the agent
-file specs/Kernel.tla
-model kernel-D
-detects ContextOnlyByTransition
--                      inbox' = [inbox EXCEPT ![a] = @ \cup {h.m}] /\ UNCHANGED <<agent, prom>>
-+                      inbox' = [inbox EXCEPT ![a] = @ \cup {h.m}] /\ agent' = [agent EXCEPT ![a].step = @ + 1] /\ UNCHANGED prom
-
-mutation a transition leaves the messages it consumed in the inbox
-file specs/Kernel.tla
-model kernel-D
-detects MessageIntegrity
--     /\ inbox' = [inbox EXCEPT ![a] = @ \ M]
-+     /\ inbox' = inbox
-
-mutation a settled promise can settle again
+mutation a label takes a promise its agent does not own
 file specs/Kernel.tla
 model kernel-A
-detects ObservationFinal
--     /\ p \in DOMAIN prom /\ prom[p].obs = "pending"
-+     /\ p \in DOMAIN prom
+detects LabelIntegrity
+-                  IF act.k \in {"emit", "spawn"} /\ l = act.label THEN @[l] \cup ids
++                  IF act.k \in {"emit", "spawn"} /\ l = act.label THEN @[l] \cup ids \cup {<<"z", 0, 1>>}
 
-mutation an ended agent can still take a transition
+mutation a join records a step other than its own
 file specs/Kernel.tla
-model kernel-D
-detects TerminalIsolation
--     /\ agent[a].life = "active" /\ k < MaxStep /\ Ready(a)
-+     /\ agent[a].life \in {"active", "killed"} /\ k < MaxStep /\ Ready(a)
+model kernel-A
+detects JoinSound
+-                   ELSE IF p \in J THEN [prom[p] EXCEPT !.joined = {k}]
++                   ELSE IF p \in J THEN [prom[p] EXCEPT !.joined = {k + 1}]
+
+mutation a resolution marks the promise joined
+file specs/Kernel.tla
+model kernel-A
+detects JoinedByLog
+-     /\ prom' = [prom EXCEPT ![p].obs = v, ![p].val = x, ![p].rs = seq[prom[p].owner] + 1]
++     /\ prom' = [prom EXCEPT ![p].obs = v, ![p].val = x, ![p].rs = seq[prom[p].owner] + 1, ![p].joined = {0}]
+
+mutation All holds before its promises resolve
+file specs/Kernel.tla
+model kernel-A
+detects JoinOnResolved
+-     CASE r.op = "all"    -> \A p \in S : SetAt(p, m)
+-       [] r.op = "any"    -> \E p \in S : SetAt(p, m)
+-       [] r.op = "first"  -> \E p \in S : OkAt(p, m)
+-       [] r.op = "quorum" -> Cardinality({p \in S : OkAt(p, m)}) >= r.q
+- RuleTakes
++     CASE r.op = "all"    -> TRUE
++       [] r.op = "any"    -> \E p \in S : SetAt(p, m)
++       [] r.op = "first"  -> \E p \in S : OkAt(p, m)
++       [] r.op = "quorum" -> Cardinality({p \in S : OkAt(p, m)}) >= r.q
++ RuleTakes
+
+mutation Quorum takes every ok promise instead of the q earliest
+file specs/Kernel.tla
+model kernel-J
+detects JoinRule
+-       [] r.op = "quorum" -> Earliest({p \in S : OkAt(p, m)}, r.q)
+- CondHolds
++       [] r.op = "quorum" -> {p \in S : OkAt(p, m)}
++ CondHolds
 
 mutation KILL ends the agent but not its children
 file specs/Kernel.tla
@@ -55,10 +80,46 @@ detects ChildOwnership
 
 mutation a terminating agent ends while it still owns open promises
 file specs/Kernel.tla
-model kernel-B
+model kernel-P
 detects EndedOwnsNothingOpen
 -     /\ agent[a].life = "terminating" /\ Open(a) = {}
 +     /\ agent[a].life = "terminating"
+
+mutation finish leaves the agent's timers running
+file specs/Kernel.tla
+model kernel-P
+detects TimersEndWithAgent
+-                     ELSE IF act.k \in {"finish", "fail"} THEN {p \in Open(a) : prom[p].kind = "timer"}
++                     ELSE IF act.k \in {} THEN {p \in Open(a) : prom[p].kind = "timer"}
+
+mutation a failed child is reported ok to its parent
+file specs/Kernel.tla
+model kernel-L
+detects ChildResult
+-              THEN /\ prom' = [prom EXCEPT ![pp].obs = CASE how = "finish" -> "ok" [] how = "fail" -> "fail"
++              THEN /\ prom' = [prom EXCEPT ![pp].obs = CASE how = "finish" -> "ok" [] how = "fail" -> "ok"
+
+mutation a spawn promise forgets the child it started
+file specs/Kernel.tla
+model kernel-L
+detects ChildPerSpawn
+-                      child |-> IF p \in Spawned THEN Kid(p) ELSE NONE,
++                      child |-> NONE,
+
+mutation two resolutions share one event number
+file specs/Kernel.tla
+model kernel-J
+detects UniqueOkOrder
+-     /\ seq'  = Bump({prom[p].owner})
+-     /\ UNCHANGED <<agent, lab, inbox, sigq, nsig, log, mail, stops>>
++     /\ UNCHANGED <<seq, agent, lab, inbox, sigq, nsig, log, mail, stops>>
+
+mutation a transition leaves the messages it consumed in the inbox
+file specs/Kernel.tla
+model kernel-P
+detects MessageIntegrity
+-     /\ inbox' = [inbox EXCEPT ![a] = @ \ M]
++     /\ inbox' = inbox
 
 mutation an ended agent is recorded with an unknown life
 file specs/Kernel.tla
@@ -67,23 +128,136 @@ detects KTypeOK
 -     /\ agent' = [agent EXCEPT ![a].life = "done"]
 +     /\ agent' = [agent EXCEPT ![a].life = "finished"]
 
-# --- Engine: commit, launch, fencing, snapshots ----------------------------------------------
+mutation a handler fault changes the context
+file specs/Kernel.tla
+model kernel-A
+detects ContextAtomicity
+-     /\ agent' = [agent EXCEPT ![a].life = "faulted"]
++     /\ agent' = [agent EXCEPT ![a].life = "faulted", ![a].ctx = "c1"]
 
-mutation the engine launches a handler result's effects before committing it
+mutation TERM re-cancels promises that already resolved
+file specs/Kernel.tla
+model kernel-D
+detects ResolutionFinality
+-     LET P == Open(a) IN
++     LET P == Owned(a) IN
+
+mutation a join records again promises joined before
+file specs/Kernel.tla
+model kernel-P
+detects NoDuplicateJoin
+- CondTakes(a, act.cond, m) \ {p \in Owned(a) : prom[p].joined # {}} ELSE {}
++ CondTakes(a, act.cond, m) ELSE {}
+
+mutation cancelling a promise marks it joined
+file specs/Kernel.tla
+model kernel-P
+detects JoinAtomicity
+- Cancelled(r, n) == IF r.kind = "child" THEN r ELSE [r EXCEPT !.obs = "cancelled", !.rs = n]
++ Cancelled(r, n) == IF r.kind = "child" THEN r ELSE [r EXCEPT !.obs = "cancelled", !.rs = n, !.joined = {0}]
+
+mutation a commit resets the event sequence
+file specs/Kernel.tla
+model kernel-A
+detects SeqMonotonic
+-     /\ seq'   = Bump({a} \cup kids)
++     /\ seq'   = [seq EXCEPT ![a] = 0]
+
+mutation CONT revives an ended agent
+file specs/Kernel.tla
+model kernel-D
+detects TerminalIsolation
+-                 [] h.k = "CONT" /\ L \in {"stopped", "faulted"} ->
++                 [] h.k = "CONT" /\ L \in {"stopped", "faulted", "done"} ->
+
+# --- Engine: runs, activation, commits ---
+
+mutation a pending run records an event number above the agent's sequence
+file specs/Engine.tla
+model P
+detects TypeOK
+-     /\ handled' = [handled EXCEPT ![a] = r.sn.seq]
+-     /\ receipts' = receipts \cup {[a |-> a, k |-> r.k, ep |-> r.ep, st |-> "pending"]}
++     /\ handled' = [handled EXCEPT ![a] = r.sn.seq + 5]
++     /\ receipts' = receipts \cup {[a |-> a, k |-> r.k, ep |-> r.ep, st |-> "pending"]}
+
+mutation a run is frozen without an unhandled event
+file specs/Engine.tla
+model P
+detects NoSpuriousRun
+-     /\ seq[a] > handled[a]
+-     /\ snap' = [snap EXCEPT ![a] = [none |-> FALSE, seq |-> seq[a],
++     /\ snap' = [snap EXCEPT ![a] = [none |-> FALSE, seq |-> seq[a],
+
+mutation a frozen snapshot outlives the handled event
+file specs/Engine.tla
+model P
+detects RunAfterEvent
+-     /\ snap'    = [snap EXCEPT ![a] = NOSNAP]
+-     /\ lease'   = [lease EXCEPT ![a].held = FALSE]
+-     /\ handled' = [handled EXCEPT ![a] = r.sn.seq]
+-     /\ receipts' = receipts \cup {[a |-> a, k |-> r.k, ep |-> r.ep, st |-> "pending"]}
++     /\ snap'    = snap
++     /\ lease'   = [lease EXCEPT ![a].held = FALSE]
++     /\ handled' = [handled EXCEPT ![a] = r.sn.seq]
++     /\ receipts' = receipts \cup {[a |-> a, k |-> r.k, ep |-> r.ep, st |-> "pending"]}
+
+mutation the handled number goes back on a commit
+file specs/Engine.tla
+model P
+detects HandledMonotonic
+-     /\ handled' = [handled EXCEPT ![a] = r.sn.seq]
+-     /\ receipts' = receipts \cup {[a |-> a, k |-> k, ep |-> r.ep, st |-> "committed"]}
++     /\ handled' = [handled EXCEPT ![a] = 0]
++     /\ receipts' = receipts \cup {[a |-> a, k |-> k, ep |-> r.ep, st |-> "committed"]}
+
+mutation a pending run consumes the inbox
+file specs/Engine.tla
+model P
+detects PendingPreservesState
+-     /\ UNCHANGED <<kvars, up, journal, link, aw, ew, erep, exec, commits, launched, reported>>
++     /\ inbox' = [inbox EXCEPT ![a] = {}]
++     /\ UNCHANGED <<agent, prom, lab, sigq, nsig, seq, log, mail, stops, up, journal, link, aw, ew, erep, exec, commits, launched, reported>>
+
+mutation the engine accepts consumed messages the run never saw
+file specs/Engine.tla
+model P
+detects ConsumeOnlySeen
+-     /\ r.msgs \subseteq r.sn.msgs
+- 
++     /\ TRUE
++ 
+
+mutation a join is evaluated on the live state instead of the snapshot
+file specs/Engine.tla
+model J-any
+detects ViewIsSnapshot
+-     /\ KS!AgentTransition(a, r.tr, r.c, r.msgs, r.n, r.x, KS!Norm(a, r.sn.seq))
++     /\ KS!AgentTransition(a, r.tr, r.c, r.msgs, r.n, r.x, KS!Norm(a, seq[a]))
+
+mutation the engine launches a transition's effects before committing it
 file specs/Engine.tla
 model A
 detects CommitBeforeLaunch
--                                 x |-> X, sn |-> w.sn]}
+-                   rep' = rep \cup {Report("result", w, tr, c, M, N, X)}
+-           /\ UNCHANGED faults
+-        \/ /\ ~MustAct(w.a, w.st, w.sn)
+-           /\ rep' = rep \cup {Report("pending", w, NOTR, NONE, {}, <<>>, NOARGS)}
 -           /\ UNCHANGED faults
 -        \/ /\ CanFault("handler")
--           /\ rep' = rep \cup {[kind |-> "fault", a |-> w.a, ep |-> w.ep, k |-> w.k, o |-> NONE, c |-> NONE,
--                                x |-> NOARGS, sn |-> w.sn]}
+-           /\ rep' = rep \cup {Report("fault", w, NOTR, NONE, {}, <<>>, NOARGS)}
 -           /\ faults' = faults + 1
--     /\ UNCHANGED <<kvars, dvars, ew, erep, exec, receipts, commits, launched, reported>>
-+                                 x |-> X, sn |-> w.sn]}
-+               /\ launched' = launched \cup {[p |-> q, ep |-> 1, e |-> "e1", ver |-> link["e1"]] : q \in DOMAIN X}
+-     /\ UNCHANGED <<kvars, dvars, ew, erep, exec, receipts, commits, launched, reported, pendings>>
++                   /\ rep' = rep \cup {Report("result", w, tr, c, M, N, X)}
++                   /\ launched' = launched \cup {[p |-> q, ep |-> 1, e |-> "e1", ver |-> link["e1"]] : q \in DOMAIN X}
 +           /\ UNCHANGED faults
-+     /\ UNCHANGED <<kvars, dvars, ew, erep, exec, receipts, commits, reported>>
++        \/ /\ ~MustAct(w.a, w.st, w.sn)
++           /\ rep' = rep \cup {Report("pending", w, NOTR, NONE, {}, <<>>, NOARGS)}
++           /\ UNCHANGED <<faults, launched>>
++        \/ /\ CanFault("handler")
++           /\ rep' = rep \cup {Report("fault", w, NOTR, NONE, {}, <<>>, NOARGS)}
++           /\ faults' = faults + 1 /\ UNCHANGED launched
++     /\ UNCHANGED <<kvars, dvars, ew, erep, exec, receipts, commits, reported, pendings>>
 
 mutation the commit does not write the journal records of its effects
 file specs/Engine.tla
@@ -96,8 +270,8 @@ mutation the commit does not check the lease epoch
 file specs/Engine.tla
 model C1
 detects LeaseFencing
--     /\ r.k = k /\ agent[a].life = "active" /\ lease[a].held /\ r.ep = lease[a].ep
-+     /\ r.k = k /\ agent[a].life = "active" /\ lease[a].held
+- Current(r) == r.k = agent[r.a].step /\ agent[r.a].life = "active" /\ lease[r.a].held /\ r.ep = lease[r.a].ep
++ Current(r) == r.k = agent[r.a].step /\ agent[r.a].life = "active" /\ lease[r.a].held
 
 mutation every lease has the same epoch
 file specs/Engine.tla
@@ -108,28 +282,27 @@ detects SingleAttempt
 +     /\ lease' = [lease EXCEPT ![a] = [ep |-> 1, held |-> TRUE]]
 +     /\ aw' = aw \cup {[a |-> a, ep |-> 1, k |-> agent[a].step, st |-> agent[a].st, sn |-> snap[a]]}
 
-mutation a new lease recomputes the join snapshot
+mutation a new lease re-freezes the snapshot
 file specs/Engine.tla
-model B
-detects JoinStability
--     /\ UNCHANGED <<kvars, up, snap, journal, link, rep, ew, erep, exec, receipts, hvars>>
-+     /\ snap' = [snap EXCEPT ![a] = [none |-> FALSE, obs |-> [p \in KS!ReadPids(a, agent[a].st) |-> [st |-> prom[p].obs, val |-> prom[p].val]], msgs |-> snap[a].msgs]]
-+     /\ UNCHANGED <<kvars, up, journal, link, rep, ew, erep, exec, receipts, hvars>>
+model P
+detects SnapshotFixed
+-     /\ UNCHANGED <<kvars, up, snap, journal, link, handled, rep, ew, erep, exec, receipts, hvars>>
++     /\ snap' = [snap EXCEPT ![a] = [@ EXCEPT !.msgs = inbox[a]]]
++     /\ UNCHANGED <<kvars, up, journal, link, handled, rep, ew, erep, exec, receipts, hvars>>
 
-mutation the handler is given the live observations instead of the frozen snapshot
+mutation the handler is given the live inbox instead of the frozen snapshot
 file specs/Engine.tla
-model B
+model P
 detects CommitUsesFrozenSnapshot
 -     /\ aw' = aw \cup {[a |-> a, ep |-> lease[a].ep + 1, k |-> agent[a].step, st |-> agent[a].st, sn |-> snap[a]]}
-+     /\ aw' = aw \cup {[a |-> a, ep |-> lease[a].ep + 1, k |-> agent[a].step, st |-> agent[a].st, sn |-> [snap[a] EXCEPT !.obs = [p \in KS!ReadPids(a, agent[a].st) |-> [st |-> prom[p].obs, val |-> prom[p].val]]]]}
++     /\ aw' = aw \cup {[a |-> a, ep |-> lease[a].ep + 1, k |-> agent[a].step, st |-> agent[a].st, sn |-> [snap[a] EXCEPT !.msgs = inbox[a]]]}
 
-mutation messages are taken from the inbox when the snapshot is frozen
+mutation the snapshot keeps statuses but not result values
 file specs/Engine.tla
-model D
-detects MessageIntegrity
--     /\ UNCHANGED <<kvars, up, lease, journal, link, wvars, hvars>>
-+     /\ inbox' = [inbox EXCEPT ![a] = @ \ snap'[a].msgs]
-+     /\ UNCHANGED <<agent, prom, bound, sigq, nsig, log, mail, up, lease, journal, link, wvars, hvars>>
+model A
+detects SnapshotStability
+-                                     obs  |-> [p \in Labelled(a) |-> [st |-> prom[p].obs, val |-> prom[p].val,
++                                     obs  |-> [p \in Labelled(a) |-> [st |-> prom[p].obs, val |-> NONE,
 
 mutation the engine ends an agent without the kernel's termination rule
 file specs/Engine.tla
@@ -137,7 +310,7 @@ model D
 detects Refines
 -     /\ up /\ KS!TerminateAgent(a)
 +     /\ up /\ agent[a].life = "terminating" /\ agent' = [agent EXCEPT ![a].life = "done"]
-+     /\ UNCHANGED <<prom, bound, inbox, sigq, nsig, log, mail, stops>>
++     /\ UNCHANGED <<prom, lab, inbox, sigq, nsig, seq, log, mail, stops>>
 
 mutation a duplicate of a committed report is answered "rejected"
 file specs/Engine.tla
@@ -146,20 +319,44 @@ detects ReceiptConsistency
 -            st |-> IF \E c \in commits : c.a = r.a /\ c.k = r.k /\ c.ep = r.ep THEN "committed"
 +            st |-> IF FALSE THEN "committed"
 
-# --- Engine: effects, the journal, Unknown ---------------------------------------------------
+mutation a handler fault discards the snapshot
+file specs/Engine.tla
+model C1f
+detects FaultKeepsSnapshot
+-     /\ UNCHANGED <<up, snap, journal, link, handled, aw, ew, erep, exec, commits, launched, reported, pendings>>
++     /\ snap' = [snap EXCEPT ![a] = NOSNAP]
++     /\ UNCHANGED <<up, journal, link, handled, aw, ew, erep, exec, commits, launched, reported, pendings>>
+
+mutation handler faults are never reported (the operator path is never exercised)
+file specs/Engine.tla
+model C1f
+detects reach:FaultThenCommitted
+-     /\ KS!FaultAgent(a)
++     /\ FALSE
+
+mutation a resolution can be recorded with an event number the agent never had
+file specs/Engine.tla
+model C1
+detects TypeOK
+-     /\ IF cur /\ pend THEN KS!ResolvePromise(p, r.r, r.val) ELSE UNCHANGED kvars
++     /\ IF cur /\ pend THEN prom' = [prom EXCEPT ![p].obs = r.r, ![p].val = r.val, ![p].rs = seq[prom[p].owner] + 1] /\ UNCHANGED <<agent, lab, inbox, sigq, nsig, seq, log, mail, stops>> ELSE UNCHANGED kvars
+
+# --- Engine: effects, the journal, Unknown ---
 
 mutation dispatch re-resolves the effect symbol instead of using the pinned version
 file specs/Engine.tla
 model A
 detects BindingStability
+-     /\ journal' = [journal EXCEPT ![p].st = "running", ![p].ep = @ + 1]
 -     /\ ew' = ew \cup {[p |-> p, ep |-> journal[p].ep + 1, ver |-> link[prom[p].e], args |-> prom[p].args]}
 -     /\ launched' = launched \cup {[p |-> p, ep |-> journal[p].ep + 1, e |-> prom[p].e, ver |-> link[prom[p].e]]}
--     /\ UNCHANGED <<kvars, up, lease, snap, link, aw, rep, erep, exec, receipts, commits, reported, faults>>
+-     /\ UNCHANGED <<kvars, up, lease, snap, link, handled, aw, rep, erep, exec, receipts, commits, reported, faults, pendings>>
 - 
 - (* The world runs
++     /\ journal' = [journal EXCEPT ![p].st = "running", ![p].ep = @ + 1]
 +     /\ ew' = ew \cup {[p |-> p, ep |-> journal[p].ep + 1, ver |-> CHOOSE v \in Versions : TRUE, args |-> prom[p].args]}
 +     /\ launched' = launched \cup {[p |-> p, ep |-> journal[p].ep + 1, e |-> prom[p].e, ver |-> CHOOSE v \in Versions : TRUE]}
-+     /\ UNCHANGED <<kvars, up, lease, snap, link, aw, rep, erep, exec, receipts, commits, reported, faults>>
++     /\ UNCHANGED <<kvars, up, lease, snap, link, handled, aw, rep, erep, exec, receipts, commits, reported, faults, pendings>>
 + 
 + (* The world runs
 
@@ -167,11 +364,11 @@ mutation dispatch re-links the effect symbols while the run is going
 file specs/Engine.tla
 model A
 detects LinkPinned
--     /\ UNCHANGED <<kvars, up, lease, snap, link, aw, rep, erep, exec, receipts, commits, reported, faults>>
+-     /\ UNCHANGED <<kvars, up, lease, snap, link, handled, aw, rep, erep, exec, receipts, commits, reported, faults, pendings>>
 - 
 - (* The world runs
 +     /\ link' \in [Effects -> Versions]
-+     /\ UNCHANGED <<kvars, up, lease, snap, aw, rep, erep, exec, receipts, commits, reported, faults>>
++     /\ UNCHANGED <<kvars, up, lease, snap, handled, aw, rep, erep, exec, receipts, commits, reported, faults, pendings>>
 + 
 + (* The world runs
 
@@ -220,9 +417,9 @@ detects LateResultRecorded
 mutation a late result overwrites what the agent observed
 file specs/Engine.tla
 model C1t
-detects ObservationFinal
+detects ResolutionFinality
 -     /\ IF cur /\ pend THEN KS!ResolvePromise(p, r.r, r.val) ELSE UNCHANGED kvars
-+     /\ IF cur THEN prom' = [prom EXCEPT ![p].obs = r.r, ![p].val = r.val] /\ UNCHANGED <<agent, bound, inbox, sigq, nsig, log, mail, stops>> ELSE UNCHANGED kvars
++     /\ IF cur THEN prom' = [prom EXCEPT ![p].obs = r.r, ![p].val = r.val] /\ UNCHANGED <<agent, lab, inbox, sigq, nsig, seq, log, mail, stops>> ELSE UNCHANGED kvars
 
 mutation cancellation erases an Unknown invocation from the journal
 file specs/Engine.tla
@@ -245,6 +442,42 @@ detects UnknownSemantics
 -         /\ IF ObserveUnknown /\ nx = "unknown" /\ prom[p].obs = "pending"
 +         /\ IF FALSE
 
+mutation a retry sends different arguments than the committed ones
+file specs/Engine.tla
+model C1v
+detects ArgumentStability
+-     /\ ew' = ew \cup {[p |-> p, ep |-> journal[p].ep + 1, ver |-> link[prom[p].e], args |-> prom[p].args]}
+-     /\ launched' = launched \cup {[p |-> p, ep |-> journal[p].ep + 1, e |-> prom[p].e, ver |-> link[prom[p].e]]}
+-     /\ UNCHANGED <<kvars, up, lease, snap, link, handled, aw, rep, erep, exec, receipts, commits, reported, faults, pendings>>
+- 
+- (* Reconcile
++     /\ ew' = ew \cup {[p |-> p, ep |-> journal[p].ep + 1, ver |-> link[prom[p].e], args |-> CHOOSE v \in Args : v # prom[p].args]}
++     /\ launched' = launched \cup {[p |-> p, ep |-> journal[p].ep + 1, e |-> prom[p].e, ver |-> link[prom[p].e]]}
++     /\ UNCHANGED <<kvars, up, lease, snap, link, handled, aw, rep, erep, exec, receipts, commits, reported, faults, pendings>>
++ 
++ (* Reconcile
+
+mutation the engine settles a promise with a value other than the reported one
+file specs/Engine.tla
+model C1v
+detects ResultIdentity
+-     /\ IF cur /\ pend THEN KS!ResolvePromise(p, r.r, r.val) ELSE UNCHANGED kvars
++     /\ IF cur /\ pend THEN KS!ResolvePromise(p, r.r, IF r.r = "ok" THEN CHOOSE v \in Vals : v # r.val ELSE NONE) ELSE UNCHANGED kvars
+
+mutation reconcile is used on a provider that does not support it
+file specs/Engine.tla
+model C1n
+detects ReconcileOnlyIfSupported
+-     /\ up /\ journal[p].st = "unknown" /\ Reconcilable(prom[p].e)
++     /\ up /\ journal[p].st = "unknown"
+
+mutation an operator's decision is recorded as a fact about the world
+file specs/Engine.tla
+model C1n
+detects ResultIntegrity
+-          /\ journal' = [journal EXCEPT ![p] = [@ EXCEPT !.st = "decided", !.dec = v]]
++          /\ journal' = [journal EXCEPT ![p] = [@ EXCEPT !.st = "done_" \o v, !.r = v, !.val = y, !.src = "report"]]
+
 mutation a journal record gets an unknown status
 file specs/Engine.tla
 model C1
@@ -252,7 +485,46 @@ detects TypeOK
 -         nx == IF nr THEN "unknown" ELSE IF journal[p].st = "cancel_req" THEN "cancelled" ELSE "retry"
 +         nx == IF nr THEN "unknown" ELSE IF journal[p].st = "cancel_req" THEN "cancelled" ELSE "retrying"
 
-# --- Liveness: each fairness assumption is needed ---------------------------------------------
+mutation the engine ignores a transition it must refuse
+file specs/Engine.tla
+model A
+detects deadlock
+-     \/ \E r \in rep : CommitTransition(r) \/ ReportPending(r) \/ HandlerFault(r) \/ RejectInvalid(r)
++     \/ \E r \in rep : CommitTransition(r) \/ ReportPending(r) \/ HandlerFault(r)
+
+mutation the engine never refuses an invalid transition
+file specs/Engine.tla
+model A
+detects reach:InvalidRefused
+- RejectInvalid(r) == r.kind = "result" /\ ~Valid(r) /\ FaultRun(r, "invalid")
++ RejectInvalid(r) == FALSE
+
+mutation a resolution empties the agent's labels
+file specs/Kernel.tla
+model kernel-A
+detects LabelsByCommit
+-     /\ seq'  = Bump({prom[p].owner})
+-     /\ UNCHANGED <<agent, lab, inbox, sigq, nsig, log, mail, stops>>
++     /\ seq'  = Bump({prom[p].owner})
++     /\ lab' = [lab EXCEPT ![prom[p].owner] = [l \in Labels |-> {}]]
++     /\ UNCHANGED <<agent, inbox, sigq, nsig, log, mail, stops>>
+
+mutation freezing a snapshot marks earlier events handled
+file specs/Engine.tla
+model P
+detects HandledByRun
+-     /\ UNCHANGED <<kvars, up, lease, journal, link, handled, wvars, hvars>>
++     /\ handled' = [handled EXCEPT ![a] = seq[a] - 1]
++     /\ UNCHANGED <<kvars, up, lease, journal, link, wvars, hvars>>
+
+mutation "earliest" takes the latest resolution
+file specs/Kernel.tla
+model kernel-J
+detects JoinRule
+- Before(p, q) == \/ prom[p].rs < prom[q].rs
++ Before(p, q) == \/ prom[p].rs > prom[q].rs
+
+# --- Liveness: each fairness assumption is needed ---
 
 mutation the engine never dispatches committed invocations
 file specs/Properties.tla
@@ -261,12 +533,12 @@ detects IntentDispatched
 -     /\ WF_vars(\E p \in DOMAIN journal : DispatchEffect(p))
 +     /\ TRUE
 
-mutation a lost agent attempt is never timed out
+mutation an activated agent is never given a run
 file specs/Properties.tla
-model live-C1
-detects RunnableRuns
+model live-P
+detects NoLostWake
 -          /\ WF_vars(FreezeSnapshot(a)) /\ WF_vars(AcquireLease(a)) /\ WF_vars(TimeoutLease(a))
-+          /\ WF_vars(FreezeSnapshot(a)) /\ WF_vars(AcquireLease(a))
++          /\ WF_vars(AcquireLease(a)) /\ WF_vars(TimeoutLease(a))
 
 mutation a lost invocation is never given up
 file specs/Properties.tla
@@ -284,7 +556,7 @@ detects EffectSettles
 
 mutation a terminating agent is never ended
 file specs/Properties.tla
-model live-D
+model live-Dterm
 detects TerminationCompletes
 -          /\ WF_vars(ApplySignal(a)) /\ WF_vars(FinishAgent(a))
 +          /\ WF_vars(ApplySignal(a))
@@ -302,73 +574,3 @@ model live-C1t
 detects JournalResolves
 - LiveEffect(w) == w.ep = journal[w.p].ep /\ journal[w.p].st \in {"running", "cancel_req"}
 + LiveEffect(w) == w.ep = journal[w.p].ep /\ journal[w.p].st = "running"
-
-# --- Round 3: arguments and values, handler faults, TERM while finishing, readiness, reconcile ---
-
-mutation a retry sends different arguments than the committed ones
-file specs/Engine.tla
-model C1
-detects ArgumentStability
--     /\ up /\ journal[p].st = "retry" /\ prom[p].obs = "pending"
--     /\ journal' = [journal EXCEPT ![p].st = "running", ![p].ep = @ + 1]
--     /\ ew' = ew \cup {[p |-> p, ep |-> journal[p].ep + 1, ver |-> link[prom[p].e], args |-> prom[p].args]}
-+     /\ up /\ journal[p].st = "retry" /\ prom[p].obs = "pending"
-+     /\ journal' = [journal EXCEPT ![p].st = "running", ![p].ep = @ + 1]
-+     /\ ew' = ew \cup {[p |-> p, ep |-> journal[p].ep + 1, ver |-> link[prom[p].e], args |-> CHOOSE v \in Args : v # prom[p].args]}
-
-mutation the engine settles a promise with a value other than the reported one
-file specs/Engine.tla
-model C1
-detects ResultIdentity
--     /\ IF cur /\ pend THEN KS!ResolvePromise(p, r.r, r.val) ELSE UNCHANGED kvars
-+     /\ IF cur /\ pend THEN KS!ResolvePromise(p, r.r, IF r.r = "ok" THEN CHOOSE v \in Vals : v # r.val ELSE NONE) ELSE UNCHANGED kvars
-
-mutation the snapshot keeps statuses but not result values
-file specs/Engine.tla
-model A
-detects SnapshotStability
--                                     obs  |-> [p \in KS!ReadPids(a, s) |-> [st |-> prom[p].obs, val |-> prom[p].val]],
-+                                     obs  |-> [p \in KS!ReadPids(a, s) |-> [st |-> prom[p].obs, val |-> NONE]],
-
-mutation a handler fault discards the snapshot
-file specs/Engine.tla
-model C1f
-detects FaultKeepsSnapshot
--     /\ UNCHANGED <<up, snap, journal, link, aw, ew, erep, exec, commits, launched, reported>>
-+     /\ snap' = [snap EXCEPT ![a] = NOSNAP]
-+     /\ UNCHANGED <<up, journal, link, aw, ew, erep, exec, commits, launched, reported>>
-
-mutation a handler fault is treated as a lost worker (retried without an operator)
-file specs/Engine.tla
-model C1f
-detects reach:FaultThenCommitted
--     /\ KS!FaultAgent(a)
-+     /\ FALSE
-
-mutation reconcile is used on a provider that does not support it
-file specs/Engine.tla
-model C1n
-detects ReconcileOnlyIfSupported
--     /\ up /\ journal[p].st = "unknown" /\ Reconcilable(prom[p].e)
-+     /\ up /\ journal[p].st = "unknown"
-
-mutation an operator's decision is recorded as a fact about the world
-file specs/Engine.tla
-model C1n
-detects ResultIntegrity
--          /\ journal' = [journal EXCEPT ![p] = [@ EXCEPT !.st = "decided", !.dec = v]]
-+          /\ journal' = [journal EXCEPT ![p] = [@ EXCEPT !.st = "done_" \o v, !.r = v, !.val = y, !.src = "report"]]
-
-mutation TERM is ignored by an agent that is finishing (terminating after FIN)
-file specs/Kernel.tla
-model C1t
-detects reach:TermWhileFinishing
--            term == h.k = "TERM" /\ L \in {"active", "stopped", "faulted", "terminating"}
-+            term == h.k = "TERM" /\ L \in {"active", "stopped", "faulted"}
-
-mutation a message-or-deadline join that fired by its deadline cannot move
-file specs/Kernel.tla
-model D
-detects reach:ConsumedNothingByDeadline
--     IF HasMsg(agent[a].st) /\ inbox[a] # {} THEN SUBSET inbox[a] \ {{}} ELSE {{}}
-+     IF HasMsg(agent[a].st) THEN SUBSET inbox[a] \ {{}} ELSE {{}}

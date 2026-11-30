@@ -194,11 +194,18 @@ def mutate(labels):
             print(f"{'DETECTED' if not hit else 'MISSED  '} {m['detects']:24} {m['model']:8} {m['label']}")
             failed += hit
             continue
-        kind = kind_of(text, m["detects"])
-        if kind is None:
-            sys.exit(f"{m['label']}: model {m['model']} does not check {m['detects']}")
-        ok, _, out = tlc(only(text, m["detects"], kind), mutate=mut)
-        caught = not ok and re.search(r"is violated|were violated|Deadlock reached", out)
+        if m["detects"] == "deadlock":
+            # The bug leaves the system stuck: check for deadlock only (no properties).
+            body = "\n".join(l for l in text.splitlines() if not l.startswith(("INVARIANTS", "PROPERTIES")))
+            ok, _, out = tlc(body + "\n", mutate=mut, deadlock=True)
+            caught = not ok and "Deadlock reached" in out
+        else:
+            kind = kind_of(text, m["detects"])
+            if kind is None:
+                sys.exit(f"{m['label']}: model {m['model']} does not check {m['detects']}")
+            # Only a violation of the named property counts; deadlocks are not checked.
+            ok, _, out = tlc(only(text, m["detects"], kind), mutate=mut, deadlock=False)
+            caught = not ok and re.search(r"is violated|were violated", out)
         print(f"{'DETECTED' if caught else 'MISSED  '} {m['detects']:24} {m['model']:8} {m['label']}")
         if not caught:
             failed += 1

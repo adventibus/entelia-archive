@@ -7,7 +7,7 @@ questions:
 |---|---|
 | What is a correct agent execution? | `specs/Kernel.tla` |
 | Does it stay correct with workers, a store and failures? | `specs/Engine.tla` + refinement (`specs/Properties.tla`) |
-| Does the Rust implementation follow it? | trace conformance (§9; **not done yet**) |
+| Does the Rust implementation follow it? | state-space conformance of `core/kernel/src/exec.rs` and `core/engine/src/exec.rs` (§9); not yet the running engine |
 
 The specification is checked with TLC on small instances (§10). A pass means TLC explored every
 ordering of the modelled steps in those instances and found no violation; it is not a proof for all
@@ -18,11 +18,12 @@ its consistency is each effect's contract), subgraph composition (the SDK compos
 submits an ordinary agent definition), SDK syntax, and queue scheduling policy.
 
 ```
-specs/Graph.tla       the graph: states, readiness, transitions, actions; what the compiler accepts
-specs/Kernel.tla      the ideal machine: five actions, no workers or failures; kernel guarantees
+specs/Graph.tla       the graph: states, their declarations (to, uses), actions; what the compiler accepts
+specs/Kernel.tla      the ideal machine: six actions, no workers or failures; kernel guarantees
 specs/Engine.tla      the distributed machine: workers, leases, store, journal, failures
 specs/Properties.tla  refinement, engine safety, liveness and their assumptions
-models/               the instance graphs (Instances.tla), the TLC runs (*.cfg), reach witnesses
+models/               the instance graphs (Instances.tla), the TLC runs (*.cfg), reach witnesses;
+                      models/extended/ holds optional long runs that make check skips
 mutations.txt         planted bugs, each with the property that must catch it
 tools/verify.py       the runner (pinned TLC, no other dependency); tools/models.py writes models/*.cfg
 results/              TLC output of the last run
@@ -32,46 +33,47 @@ results/              TLC output of the last run
 
 ## 1. Graph model
 
-An agent is a graph $G = (S, s_0, \Sigma, J, T)$.
+An agent is a graph of states. A state **declares** what it may do — `To(s)`, the states it may go to
+(and $\mathsf{FIN}$, $\mathsf{FAIL}$), and `Uses(s)`, the imports it may start with a maximum per
+transition (an effect, or `child` for spawned agents). Its handler **decides**, at run time, what it
+does. A handler run ends in exactly one of:
 
-* $S$ — states; $s_0$ — the entry state.
-* $\Sigma(s)$ — the outcomes the handler of $s$ may return. A handler is pure computation; it
-  returns an outcome and the next context, never a next state.
-* $J(s)$ — readiness: when the handler of $s$ may run. A join over promises, optionally or'ed with a
-  deadline.
-* $T(s, o) = (\mathit{target}, \mathit{actions})$ — the target is a state or $\mathsf{FIN}$; the
-  actions are the intents the transition creates:
+* a **transition**: a target and **one** action, the next context, the messages it consumes;
+* **pending**: nothing commits (the engine runs the handler again on the agent's next event, §4);
+* a **fault**.
 
-| Action | Creates |
+| Action | Effect when the transition commits |
 |---|---|
-| `Eff(e, b, n)` | $n$ invocations of effect $e$; promises bound to name $b$ |
-| `Spw(b)` | the child agent `ChildFor(a, b)`; its promise bound to $b$ (refused, and failed at once, if the slot is taken or there is none) |
-| `Tmr(b)` | a timer; its promise bound to $b$ |
-| `Sig(b, s)` | the control signal $s \in \{\mathsf{STOP, CONT, TERM, KILL}\}$ for the children bound to $b$ |
-| `Cnl(b)` | a cancellation request for the open promises bound to $b$ |
+| `go` | none |
+| `emit(items, l)` | items are `n ∈ lo..hi` invocations of an effect (arguments from the handler) or a timer; their promises join label `l` |
+| `spawn(l)` | `n ∈ lo..hi` children `ChildFor(p)` (a spawn the limits refuse fails at once); their promises join `l` |
+| `join(cond)` | record, on the run's view, the promises the condition takes (below) |
+| `cancel(sel)`, `signal(sel, g)`, `drop(sel)` | cancel the selected open promises (a child gets TERM); send STOP/CONT/TERM/KILL to the selected children; remove the selected promises from their label |
+| `finish`, `fail` | the agent becomes terminating (how: finish / fail); its own pending timers are cancelled |
 
-There are no other node types: no Compute, Start or Await. Waiting is readiness. A **promise id** is
-$\langle a, k, i, j \rangle$ — agent, step of the committed transition, action index, item index — so
-it depends on the committed transition, never on the attempt that produced it.
+The model checks a finite set of **transition shapes** per state, `Trans(s)` — the choices a handler
+may make, each within the declaration (`WellFormed`, assumed by every model). Counts, arguments, the
+next context and the consumed messages are chosen by the handler.
 
-**Joins.** Let $T$ be the promises bound to the join's names, $\mathit{OK} \subseteq T$ those observed
-ok and $\mathit{Open} \subseteq T$ those still pending.
+**Ids.** A promise id is $\langle a, k, n \rangle$ — agent, step of the committed transition, position
+in its list — issued when the transition commits. A child's slot is `ChildFor` of its spawn promise,
+so a loop that spawns again starts another child.
 
-| Join | Ready when |
-|---|---|
-| `Ready` | always |
-| `All` | $\mathit{Open} = \emptyset$ |
-| `Any` | $\mathit{Open} \ne T$ |
-| `First` | $\mathit{OK} \ne \emptyset \lor \mathit{Open} = \emptyset$ |
-| `Quorum(q)` | $\lvert\mathit{OK}\rvert \ge q \;\lor\; \lvert\mathit{OK}\rvert + \lvert\mathit{Open}\rvert < q$ |
-| `Message` | the inbox is not empty |
-| $\ldots \lor$ `Deadline(dl)` | also when the timer bound to `dl` is ok |
+**Selections and joins.** A selection is a label filtered by kind (effect, timer, child) and by joined
+(any, unjoined, joined). "Resolved" is any final resolution (ok, fail, unknown, cancelled).
 
-Readiness is monotone: promises only settle, and an inbox shrinks only by the agent's own
-transition. A ready state stays ready until it moves.
+| Rule | Holds on the view when | Takes |
+|---|---|---|
+| `All(S)` | every promise in S resolved | all of S |
+| `Any(S)` | at least one resolved | the resolved ones |
+| `First(S)` | at least one resolved ok | the ok one resolved earliest |
+| `Quorum(q, S)` | at least q resolved ok | the q ok ones resolved earliest |
 
-**Compiler rule (definite binding).** Every name a join reads must be bound on every path into its
-state (`WellFormed` in `Graph.tla`).
+`And`/`Or` combine rules (all hold / at least one holds; the union of what the holding rules take). A
+join records what its rules take minus what the agent joined before; it may record nothing. "Earliest"
+is by event number (below), then by id; ok resolutions never share a number.
+
+## 2. Runtime state
 
 ## 2. Runtime state
 
@@ -79,19 +81,21 @@ The whole state is $M = (K, D, W)$ plus verification history $H$.
 
 | Part | Variable | Meaning | Changed by | Durable |
 |---|---|---|---|---|
-| $K$ | `agent[a]` | life, current state, step, context, spawn promise, why it ends | kernel actions only | yes |
-| | `prom[p]` | kind, owner, child, **observation** `obs` | AgentTransition (create), ResolvePromise, ApplySignal, TerminateAgent | yes |
-| | `bound[a]` | name → promises of the last transition that bound it | AgentTransition | yes |
+| $K$ | `agent[a]` | life (absent, active, stopped, faulted, terminating, done, killed), current state, step, context, spawn promise, why it ends (finish, fail, signal) | kernel actions only | yes |
+| | `prom[p]` | kind, owner, label, child, origin state, **arguments** `args`, **resolution** `obs`, value `val`, event number `rs`, `joined` (the step that joined it) | AgentTransition (create, cancel, join), ResolvePromise, ApplySignal, TerminateAgent | yes |
+| | `lab[a][l]` | the promises in label `l` (membership only) | AgentTransition (emit, spawn, drop) | yes |
 | | `inbox[a]`, `sigq[a]` | delivered messages; queued signals | DeliverSignal, ApplySignal, AgentTransition | yes |
-| $D$ | `snap[a]` | the frozen join snapshot of the current step | FreezeSnapshot, commit, signals | yes |
+| | `seq[a]` | the agent's **event sequence**: entering a state (a commit, the start, CONT), a resolution of one of its promises, a message reaching its inbox | kernel actions | yes |
+| $D$ | `snap[a]` | the frozen snapshot of the current run: its event number, every promise in the agent's labels, the inbox | FreezeSnapshot, commit, pending, signals | yes |
+| | `handled[a]` | the event number of the last run that ended in a commit or pending | CommitTransition, ReportPending | yes |
 | | `journal[p]` | the **invocation record** of an effect: status, epoch, result, source | commit, dispatch, results, recovery, reconcile, cancellation | yes |
 | | `lease[a]` | epoch (durable) and holder (volatile) | AcquireLease, commit, timeouts, crash | epoch yes, holder no |
 | | `link` | effect → pinned version | never after start | yes |
 | | `up` | the engine is running | crash, recover | no |
 | $W$ | `aw`, `ew` | agent and effect worker tasks (live, slow or zombie) | the engine hands out; workers take | outside |
 | | `rep`, `erep`, `receipts` | reports to the engine; answers to workers | workers, network | outside |
-| | `exec` | what effects did in the world: $\langle p, \mathit{ep}, r, \mathit{applied}\rangle$ | effect workers | outside |
-| $H$ | `log`, `mail`, `commits`, `launched`, `reported`, `faults` | history for properties; never read by an action | | — |
+| | `exec` | what effects did in the world: $\langle p, \mathit{ep}, \mathit{args}, r, \mathit{val}, \mathit{applied}\rangle$ | effect workers | outside |
+| $H$ | `log`, `mail`, `stops`, `commits`, `pendings`, `launched`, `reported`, `faults` | history for properties; never read by an action | | — |
 
 An effect has **two records**: the observation `prom[p].obs` (pending → ok | fail | unknown |
 cancelled; final once settled) is what the agent sees; the journal `journal[p].st` tracks the real
@@ -107,29 +111,24 @@ ended.
 | `cancel_req` | running when cancelled; the provider was asked to stop |
 | `done_ok`, `done_fail` | the outcome is known (reported or reconciled) |
 | `after_cancel` | the result arrived after cancellation; kept |
-| `absent` | reconciled as never applied, with the provider key fenced |
+| `absent` | reconciled as never applied, with the provider key fenced (only a provider that supports reconcile) |
+| `decided` | an operator decided an Unknown the provider cannot reconcile; recorded as a decision, not a fact |
 | `cancelled` | cancelled before it ran, or a repeatable invocation given up after cancellation |
 
 ## 3. Kernel actions
 
-The kernel (`Kernel.tla`) is the ideal machine. Every step is one of five atomic actions; there is
-no catch-all environment step.
+The kernel (`Kernel.tla`) is the ideal machine. Every step is one of six atomic actions. There is
+**no readiness** in the kernel: an active agent may commit any shape its state declares; when it runs
+is the engine's business (activation, §4).
 
 | Action | Precondition | Effect |
 |---|---|---|
-| **AgentTransition**$(a, o, c, M)$ | $a$ active; $\mathit{Ready}(a)$; $o \in \Sigma(s)$; $M$ a nonempty subset of the inbox for a Message join, else $\emptyset$ | step $+1$, state $\to$ target, context $\to c$; every promise of the transition created and bound; children started; cancel actions applied; signal actions queued; $M$ consumed; to $\mathsf{FIN}$: life terminating |
-| **ResolvePromise**$(p, v)$ | $p$ an open effect ($v \in$ {ok, fail, unknown}) or timer ($v$ = ok) | `obs` $\to v$ |
+| **AgentTransition**$(a, tr, c, M, N, X, m)$ | $a$ active, below the step bound; $tr \in \mathit{Trans}(s)$; $M \subseteq \mathit{inbox}[a]$; $N$ counts within the bounds; $X$ the arguments of every effect item; $m$ a view (an event number); a join's condition holds on the view $m$ | step $+1$, state $\to$ target, context $\to c$; the one action applies (promises created with their origin and label, children started, joins recorded, cancels, signals, drops; finish/fail cancel own timers and make $a$ terminating); $M$ consumed; an entry event for $a$ (and each new child) |
+| **FaultAgent**$(a)$ | $a$ active, below the step bound | $a$ faulted: the handler raised or returned something its state does not allow; nothing commits |
+| **ResolvePromise**$(p, v, x)$ | $p$ an open effect ($v \in$ {ok, fail, unknown}) or timer ($v$ = ok) | resolution $v$, value $x$, the owner's next event number |
 | **DeliverSignal**$(a, g)$ | signal budget left | $g$ queued for $a$; USR carries a new message |
-| **ApplySignal**$(a)$ | a signal is queued | the oldest applies (§6) |
-| **TerminateAgent**$(a)$ | $a$ terminating; nothing it owns is open | $a$ done; its spawn promise in the parent settles (ok if it finished, cancelled if it was terminated) |
-
-Example. With `s1 -go/emit e1->x-> s2 [All x] -done-> FIN`:
-
-$$
-\langle s1, 0, c_0 \rangle \xrightarrow{\textsf{AgentTransition}(r,\,go,\,c_1,\,\emptyset)}
-\langle s2, 1, c_1 \rangle,\ \mathit{prom}[\langle r,0,1,1\rangle].obs = \mathsf{pending}
-\xrightarrow{\textsf{ResolvePromise}(\langle r,0,1,1\rangle,\,ok)} \cdots
-$$
+| **ApplySignal**$(a)$ | a signal is queued | the oldest applies (§6); CONT and USR are events |
+| **TerminateAgent**$(a)$ | $a$ terminating; nothing it owns is open | $a$ done; its spawn promise in the parent resolves (ok with the final context if it finished, fail if it failed, cancelled if terminated) — an event for the parent |
 
 ## 4. Engine actions
 
@@ -138,20 +137,26 @@ actions; all its other bookkeeping is in $D$ and $W$.
 
 | Engine action | Kernel action | Engine responsibility |
 |---|---|---|
-| FreezeSnapshot | — | the first time the join is ready, store what the handler will see |
+| FreezeSnapshot | — | **activation**: only when the agent has an unhandled event ($\mathit{seq}[a] > \mathit{handled}[a]$); freeze the event number, every promise in its labels and its inbox |
 | AcquireLease | — | a new epoch; the task carries the frozen snapshot |
-| ExecuteHandler | — | a worker computes an outcome and context (any) |
-| **CommitTransition** | AgentTransition | accept only for the current step and epoch; one transaction: kernel transition + journal records + receipt |
-| RejectReport | — | answer a stale report; a duplicate of a committed one is answered "committed" again |
+| ExecuteHandler | — | a worker returns a transition (any shape, or one outside the declaration from a faulty worker), pending, or a handler fault |
+| **CommitTransition** | AgentTransition | accept only for the current step and epoch, and only a valid transition (its shape is allowed, a join holds on the snapshot's view, it consumes only messages the run saw); one transaction: kernel transition with the snapshot's view + journal records + receipt + `handled` := the snapshot's number |
+| ReportPending | — | pending for the current step and epoch: `handled` := the snapshot's number, release the lease; nothing in $K$ changes |
+| **HandlerFault**, **RejectInvalid** | FaultAgent | a handler fault, or a transition the engine refuses: release the lease, keep the snapshot |
+| RejectReport | — | answer a stale report; a report sent again gets the answer the first one got |
 | DispatchEffect | — | hand a committed, queued invocation to an effect worker under a new epoch, at the pinned version |
 | RunEffect | — | the world executes it (a deduplicating provider applies a key once) |
 | **ReceiveEffectResult** | ResolvePromise or none | journal every current-epoch result; settle the promise only if still pending |
 | **RecoverInvocation**, LoseEffectWorker | ResolvePromise(unknown) or none | give up on a lost invocation: retry (repeatable), Unknown (non-repeatable) |
 | RetryInvocation | — | repeatable only, only while awaited |
-| **ReconcileInvocation** | ResolvePromise or none | ask the provider: the applied execution's result, or absent (and fence the key) |
+| **ReconcileInvocation** | ResolvePromise or none | only if the provider supports it: the applied execution's result and value, or absent (and fence the key) |
+| **DecideUnknown** | ResolvePromise or none | provider cannot reconcile: an operator's decision, recorded as a decision |
 | **FireTimer** | ResolvePromise(ok) | |
 | **ReceiveSignal / ApplySignal / FinishAgent** | DeliverSignal / ApplySignal / TerminateAgent | plus: drop leases of agents that leave active; journal cancellations |
 | TimeoutLease, ExpireLease, LoseAgentWorker, Drop…, CrashEngine, RecoverEngine | — | recovery and faults |
+
+An event that arrives while a run decides has a larger number than the run's snapshot, so the agent
+runs again after it: no lost wake. A run is never given without an unhandled event: no busy loop.
 
 **Store contract.** Every engine action is one serializable transaction over $K \cup D$; $K$ and
 the durable part of $D$ survive `CrashEngine`. The model states this contract; how SQLite or
@@ -165,8 +170,16 @@ PostgreSQL provide it is not modelled.
 * **One commit per step.** A report commits only if its step is the agent's step, its epoch the
   current lease epoch, the lease held and the agent active. A crash before the commit loses nothing
   durable: the step runs again on the same frozen snapshot.
-* **Receipts.** A worker whose commit response was lost and who reports again is answered
-  "committed", never "rejected".
+* **Receipts.** A worker whose response was lost and who reports again gets the same answer
+  ("committed", "faulted"), never a conflicting one.
+* **Arguments and results.** An invocation's arguments are fixed when its transition commits; every
+  execution, including every retry, uses them. A result carries a value; the value the agent observes
+  comes from an execution of that very invocation, and a frozen snapshot holds the same values on every
+  retry of the step.
+* **Handler faults are not worker loss.** A lost worker (crash, expired lease) is retried
+  automatically on the same snapshot. A handler that raises or returns an undeclared outcome or an
+  invalid payload faults the agent: nothing commits, the snapshot is kept, and an operator resumes it
+  (CONT: retry the step) or aborts it (TERM, KILL).
 * **Effects by policy.**
 
 | Policy | When an invocation is lost |
@@ -179,10 +192,12 @@ PostgreSQL provide it is not modelled.
   and the agent decides; the journal stays Unknown until reconciled. *Block*: the promise stays
   pending until reconciled. Both are safe; only *observe* lets agents finish when nobody
   reconciles. Recommendation: observe by default.
-* **Reconcile.** If the provider applied the invocation, the journal records **that execution's
-  result** — it may be a failure; having run is not having succeeded. If not, the journal records
-  `absent` and the key is fenced, so a still-running worker can no longer apply it. Without a fence,
-  "did not run" is not a sound conclusion.
+* **Reconcile is an optional provider capability.** A provider that supports it answers whether a
+  key was applied and fences it. If it was applied, the journal records **that execution's result** —
+  it may be a failure; having run is not having succeeded. If not, the journal records `absent` and the
+  key is fenced, so a still-running worker can no longer apply it. Without support, an Unknown stays
+  Unknown until an operator decides; the decision is recorded as `decided`, never as a fact, and a
+  result that arrives later is still journaled.
 
 ## 6. Signal and termination semantics
 
@@ -191,17 +206,20 @@ Signals are queued durably and applied one at a time, serialised with commits.
 | Signal | In life | Effect |
 |---|---|---|
 | STOP | active | stopped: no handler runs; an in-flight result can no longer commit |
-| CONT | stopped | active |
-| TERM | active, stopped | terminating: open effects and timers cancelled, open children sent TERM |
+| CONT | stopped, faulted | active, and an event (a faulted agent retries its step on the same snapshot) |
+| TERM | active, stopped, faulted | terminating (how: signal): open effects and timers cancelled, open children sent TERM |
+| TERM | terminating (finishing after FIN) | stays terminating (how: finish): what is still open is cancelled; its own result stands |
 | KILL | any live | the agent and its whole subtree killed in one step; every open promise they own cancelled, and the subtree root's spawn promise |
-| USR | any | the message joins the inbox |
+| USR | any | the message joins the inbox (an event) |
 
 A signal that does not apply in the current life is dropped. STOP and CONT concern the target agent
 only; stopping a subtree is a separate, explicit control. A parent waiting on a stopped child waits
 until the child is continued.
 
-**Termination.** Reaching $\mathsf{FIN}$ waits for everything the agent owns to settle; it cancels
-nothing (a transition that wants stragglers dropped says `Cnl(b)`). TERM and KILL cancel.
+**Termination.** `finish` and `fail` wait for every effect and child the agent owns to settle (also
+ones dropped from their label) and cancel only the agent's own pending timers (a transition that
+wants other stragglers dropped cancels them first). TERM and KILL cancel — TERM also
+for an agent already finishing, whose own result (its final transition) stands.
 **Cancellation is a request, not a rollback:** an effect or timer promise settles cancelled at once,
 but an invocation already handed out may still run; its result is journaled as `after_cancel`, and an
 Unknown invocation stays Unknown. The agent's lifecycle and the invocation's are independent records.
@@ -212,33 +230,45 @@ Safety holds with no fairness assumption.
 
 | Property | Guarantee | Where |
 |---|---|---|
-| `ContextOnlyByTransition` | $\mathit{ctx}'_a \ne \mathit{ctx}_a \lor st'_a \ne st_a \lor \mathit{step}'_a \ne \mathit{step}_a \implies$ a new committed transition of $a$ records exactly $\mathit{ctx}'_a$ and step | kernel |
-| `ValidTransition` | every committed transition follows a declared edge; one per step, steps dense | kernel |
-| `PromiseProvenance` | every promise was created by a committed transition | kernel |
-| `ObservationFinal` | a settled observation never changes | kernel |
+| `ContextAtomicity` | the context, state and step change only by a committed transition, to exactly what it recorded | kernel |
+| `ValidTransition`, `OneAction` | every committed transition is a shape its state allows, with one action within the declaration; one per step, steps dense, each along a declared target | kernel |
+| `PromiseProvenance` | every promise was created by a committed transition of its owner, with that transition's arguments, label and origin state | kernel |
+| `LabelIntegrity` | a label holds only its agent's own promises | kernel |
+| `JoinSound`, `JoinedByLog`, `JoinOnResolved`, `JoinRule` | a recorded join took exactly what its rule takes on the members and the view it saw (re-evaluated from history), minus earlier joins; only owned, resolved promises | kernel |
+| `NoDuplicateJoin`, `JoinAtomicity` | `joined` is set once, only by its owner's join | kernel |
+| `ResolutionFinality` | a resolution, its value and number never change; arguments, label, origin never change | kernel |
+| `SeqMonotonic` | the event sequence only grows | kernel |
+| `UniqueOkOrder` | ok resolutions of one agent have distinct numbers | kernel |
+| `ChildOwnership`, `ChildPerSpawn`, `ChildResult` | a live child has a live owner and an open spawn promise; a spawn starts exactly the child its id names; the spawn promise resolves as the child ended (ok, fail, cancelled) | kernel |
+| `EndedOwnsNothingOpen`, `TimersEndWithAgent` | an ended agent owns nothing open; a terminating or ended agent owns no open timer | kernel |
 | `TerminalIsolation` | an ended agent never changes and gets no new promise | kernel |
-| `EndedOwnsNothingOpen` | an ended agent owns no open promise | kernel |
-| `ChildOwnership` | a live child has a live owner and an open spawn promise | kernel |
 | `MessageIntegrity` | every message is queued, in the inbox, or consumed by exactly one transition | kernel |
 | `Refines` | every engine behaviour is a kernel behaviour | refinement |
+| `RunAfterEvent`, `NoSpuriousRun`, `HandledMonotonic` | a run is frozen only for an unhandled event; every commit and pending report handles a number above the one before; `handled` only grows | engine |
+| `PendingPreservesState` | a pending run changes nothing in $K$ | engine |
+| `ConsumeOnlySeen`, `ViewIsSnapshot` | a commit consumes only messages its run saw; a join is evaluated on the snapshot's view | engine |
+| `WakeAccounting` | every resolution's number is within its owner's sequence | engine |
 | `CommitBeforeLaunch` | $\mathrm{Launch}(p) \implies \exists t \in \mathit{log} : p \in \mathrm{Emitted}(t)$ | engine |
 | `NoLostIntent` | every committed transition's promises exist, effects with a journal record | engine |
 | `LeaseFencing`, `SingleAttempt` | only the current lease holder commits; at most one attempt can still commit | engine |
-| `JoinStability`, `CommitUsesFrozenSnapshot` | a frozen snapshot is never recomputed; the handler saw it | engine |
+| `SnapshotFixed`, `CommitUsesFrozenSnapshot`, `SnapshotStability`, `FaultKeepsSnapshot` | a frozen snapshot is never recomputed; the handler saw it; it holds the final resolution, value, number and joined of every settled promise; a faulted agent keeps it | engine |
 | `ReceiptConsistency` | one attempt never gets conflicting answers | engine |
-| `ResultIntegrity` | a journaled result is the result of a real execution (same epoch for a report, the applied one for a reconcile); the observation agrees with the journal | engine |
-| `ReconcileTruth` | `absent` is true when concluded and stays true | engine |
+| `ResultIntegrity`, `ResultIdentity` | a journaled result and value are those of a real execution; the observation agrees with the journal or a recorded decision; an ok value came from that invocation | engine |
+| `ArgumentStability` | every execution and every task uses the arguments committed with the intent | engine |
+| `ReconcileOnlyIfSupported`, `ReconcileTruth` | only a provider that supports it is asked; `absent` is true when concluded and stays true | engine |
 | `AtMostOnce`, `NoAutoRerun` | deduplicated and non-repeatable effects change the world at most once; non-repeatable are invoked at most once | engine |
-| `LateResultRecorded` | every current-epoch result received is journaled, also after cancellation | engine |
-| `NoForgottenInvocation`, `UnknownTraceable` | cancellation never erases a launched non-repeatable invocation; an Unknown record changes only by learning the outcome | engine |
-| `UnknownSemantics` | observing: no agent waits on an Unknown; blocking: no agent sees unknown | engine |
-| `BindingStability`, `LinkPinned` | every launch uses the version pinned at run start | engine |
+| `LateResultRecorded`, `NoForgottenInvocation`, `UnknownTraceable`, `UnknownSemantics` | as before: late results journaled; cancellation never erases a launched non-repeatable invocation; Unknown changes only by learning or a decision; observing vs blocking | engine |
+| `BindingStability`, `LinkPinned`, `JournalWithinPidSpace` | every launch uses the version pinned at run start; every invocation is one the graph can create | engine |
 
 **Liveness** (`LiveSpec`). *Assumptions*: weak fairness for the engine's steps (it eventually takes
 each enabled step and recovers from a crash), live workers eventually run their current task, timers
-fire, and — where `OperatorReconciles` — Unknown invocations are eventually reconciled. Zombie tasks
+fire, and — where `OperatorReconciles` — Unknown invocations are eventually reconciled by the
+provider or decided by an operator. Zombie tasks
 and the environment get no fairness; faults are bounded, so every behaviour has a last fault.
-*Guarantees*: a runnable agent eventually commits its step (`RunnableRuns`); a committed invocation
+Liveness models also assume a well-behaved body (`LiveBody`): when some shape of its state is
+possible on the snapshot it does not return pending, and its joins hold (`HonestJoins`).
+*Guarantees*: an agent with an unhandled event below the step bound eventually runs past it
+(`NoLostWake`); a committed invocation
 is eventually launched or no longer wanted (`IntentDispatched`); an awaited effect eventually
 settles for the agent (`EffectSettles`); a terminating agent ends (`TerminationCompletes`); the root
 ends (`RootEnds`, for graphs that always reach FIN); the journal eventually knows what became of every
@@ -262,26 +292,42 @@ engine.
 
 ## 9. Rust implementation mapping
 
-**The Rust code in `core/` today implements protocol 2, not this model.** `core/kernel` has
-`apply_transition`, `apply_outcome`, `apply_signal`, `resolve_wait` over a record with an embedded
-lease; `core/engine` keeps invocations in `invoke.rs` with a different status set. Nothing in this
-directory verifies that code. The target mapping for the protocol-3 implementation:
+Two Rust modules implement this model, and are checked against it:
+
+* `core/kernel/src/exec.rs`: the kernel, `reduce(graph, state, event)`, one event per kernel action.
+* `core/engine/src/exec.rs`: the engine logic over a `State` (K + D), one function per engine
+  action; it changes K only through `reduce`.
+
+`core/kernel/tests/exec_conformance.rs` and `core/engine/tests/exec_conformance.rs` explore the
+same instances as TLC, state by state, and compare state counts and every property. The running
+engine (`core/engine/src/service`) keeps each run as one store document holding that `State`, and
+calls these functions in one store transaction per change (`Service::act`).
+
+**Restarts refine `CrashEngine`.** In the specification a crash releases every lease at once and
+the next scheduling starts a new epoch. The service keeps leases in the run document with their
+deadlines, so a restart is invisible to them: a worker that reconnects within one beat period
+(`ENTELIA_BEAT_TTL`) resumes its session and keeps its leases (its reports are under the same
+epoch, as if no crash had happened); a lease whose session does not come back is released by the
+scheduler after that grace, which is the specification's `CrashEngine` followed by a new epoch.
+Both are behaviours of `Engine.tla` (a delayed crash is a crash), and `exec::recover` is what the
+conformance tests use for the immediate form. The mapping:
 
 | TLA+ | Rust responsibility |
 |---|---|
 | `Graph.tla` (`WellFormed`, `DefB`) | compiler: definition → graph, definite binding |
 | `Ready`, `Consumable` | kernel: readiness evaluation (pure) |
 | AgentTransition | kernel: `reduce(graph, record, HandlerResult) → (record, intents)` |
+| FaultAgent | kernel: `reduce(…, HandlerFault)` |
 | ResolvePromise | kernel: `reduce(…, PromiseSettled)` |
 | DeliverSignal, ApplySignal | kernel: `reduce(…, Signal)` |
 | TerminateAgent | kernel: `reduce(…, ChildEnded)` / termination check |
 | FreezeSnapshot | engine: durable snapshot write |
-| AcquireLease, TimeoutLease | engine scheduler: leases, epochs |
-| CommitTransition, RejectReport | engine: one store transaction (kernel record + journal + receipt); step CAS and epoch check |
+| AcquireLease, TimeoutLease | `exec::acquire_lease`, `exec::timeout_lease`; the service's scheduler tick |
+| CommitTransition, HandlerFault, RejectReport | engine: one store transaction (kernel record + journal + receipt); step CAS and epoch check; handler-result validation |
 | DispatchEffect, RetryInvocation | engine invocation manager (pinned version from the linker) |
 | ReceiveEffectResult | engine journal |
-| RecoverInvocation, ReconcileInvocation | engine recovery; provider reconcile with fencing |
-| CrashEngine, RecoverEngine | store durability; runtime reconstruction from the store |
+| RecoverInvocation, ReconcileInvocation, DecideUnknown | engine recovery; provider reconcile with fencing where supported; operator decisions |
+| CrashEngine, RecoverEngine | `exec::recover`; the service: run documents in the store, leases released after the restart grace |
 | `snap`, `journal`, `lease`, `link` | store tables |
 | `aw`, `ew`, `rep`, `erep`, `receipts` | worker protocol messages |
 
@@ -296,19 +342,33 @@ directory verifies that code. The target mapping for the protocol-3 implementati
 `action` is one of the engine actions of §4; the other fields are the values of the variables that
 action changes, restricted to $K$ and $D$ (contexts by digest).
 
-**Conformance plan.**
+**Conformance.**
 
-1. *Kernel vectors.* With `reduce` a pure function, TLC enumerates the reachable
-   (record, event) pairs of the kernel models and exports each with the kernel's result; a Rust test
-   replays every vector through `core/kernel::reduce` and requires identical output.
-2. *Engine traces.* Integration tests run the engine under injected faults (killed workers, dropped
+1. *State-space conformance* (done). `core/kernel/tests/exec_conformance.rs` explores every state
+   `reduce` reaches on the kernel models, enumerating the same events as `KNext`;
+   `core/engine/tests/exec_conformance.rs` does the same for `Machine` on the engine models, with the
+   world (worker tasks, reports in flight, executions, the fault budget) modelled as in `Engine.tla`.
+   In every state the safety properties of §7 are checked, on every step the action properties, and
+   the number of distinct states must equal TLC's for the same model (read from `results/`). Both
+   share the instance graphs (`core/kernel/tests/support/instances.rs`, a copy of
+   `models/Instances.tla`). Equal counts with every property holding is strong evidence that the code
+   and the specification admit the same behaviours at these sizes; it is not a state-by-state
+   comparison and not a proof for other sizes.
+
+   | Rust test | Models (TLC state counts must match) |
+   |---|---|
+   | kernel `exec_conformance` | kernel-A, kernel-B, kernel-D, kernel-M |
+   | engine `exec_conformance` | A, B, C1, C1f, C1n, C1o, C1t, C2, M; with `--ignored`: D, Ds, D2 |
+
+2. *Engine traces* (not done). Integration tests run the engine under injected faults (killed workers, dropped
    and duplicated reports, restarts, zombie effect workers) and record the trace above. Each trace is
    checked against `Engine.tla` with TLC trace validation: the spec is constrained to follow the
    trace, and every logged step must be an engine action or a stuttering step.
-3. *Runtime assertions.* `CommitBeforeLaunch`, `ValidTransition`, `ObservationFinal`,
+3. *Runtime assertions* (not done). `CommitBeforeLaunch`, `ValidTransition`, `ObservationFinal`,
    `LateResultRecorded` and `AtMostOnce` (against a test provider) as checks in test builds.
 
-Until these exist, a passing TLC run says nothing about the Rust code.
+Until 2 and 3 exist, nothing checks that the running engine (store, scheduler, routes) behaves
+as `Machine` does.
 
 ## 10. Verification results and limitations
 
@@ -322,14 +382,35 @@ make reach       # every witness in models/reach.txt is reachable
 make mutations   # every planted bug in mutations.txt is caught; every checked property has one
 ```
 
+**What each model is for.** Each property is checked on the smallest model that exercises it.
+
+| Model | Purpose | Checks |
+|---|---|---|
+| kernel-A, E, J, L, P, D, M | every behaviour the kernel alone allows on each graph | kernel guarantees |
+| A | basic execution; two argument and result values; two link versions; transitions outside the declaration refused | safety; liveness (live-A) |
+| B | fan-out, quorum, loop, cancel | safety |
+| C1, C2 | every fault kind × every policy; C1 with two argument and result values | safety; liveness (live-C1) |
+| C1f | handler faults, resumed or aborted by an operator | safety |
+| C1n | a provider that cannot reconcile; operator decisions | safety; liveness (live-C1n) |
+| C1o | Unknown observed by the agent | safety; liveness with nobody reconciling (live-C1o) |
+| C1t | TERM while invoking and while finishing | safety; liveness (live-C1t) |
+| E | an emit of 0..2 items; worker and report faults | safety |
+| J-any, J-first, J-quorum | each join rule over three effects bounded by a timer; the rest joined later | safety |
+| L | a loop that spawns twice; a child that fails; a third spawn refused | safety |
+| P, Pf | pending and activation: resolutions, a timer and messages racing runs; read vs consumed; a lost worker or lease | safety; liveness (live-P: `NoLostWake`) |
+| D, Ds, D2 | parent and child: TERM, KILL, messages; repeated STOP/CONT; faults | safety |
+| M | mutual spawn, refused third level, KILL | safety |
+| live-Dterm | parent-child termination: TERM from the parent and from outside, worker faults | `TerminationCompletes`, `RootEnds` |
+
 RESULTS_PLACEHOLDER
 
 **Limitations.**
 
-* Bounded instances: at most 3 agents, 2–3 steps per agent, 3 effects per step, 2 faults, 4 signals.
+* Bounded instances: at most 3 agents, 2–3 steps per agent, 3 effects per step, 2 faults, 4 signals,
+  two argument and two result values.
   No claim for larger sizes or unbounded recursion.
 * The model is the design, written by hand; it is not extracted from code.
-* Handlers are abstract (any outcome, any context); time is abstract (timers fire at any moment);
+* Handlers are abstract (any shape of their state, any context); time is abstract (timers fire at any moment);
   agents are pre-allocated slots; effect targets (files, APIs) are not modelled.
 * Refinement covers $K$; worker and effect internals are not part of the kernel's meaning.
 * The store's transaction contract is assumed, not checked against SQLite or PostgreSQL.

@@ -21,12 +21,26 @@ Refines == KS!KSpec
 
 (* 2. Kernel guarantees. *)
 ValidTransition       == KS!ValidTransition
+OneAction             == KS!OneAction
 PromiseProvenance     == KS!PromiseProvenance
+LabelIntegrity        == KS!LabelIntegrity
+LabelsByCommit        == KS!LabelsByCommit
+JoinSound             == KS!JoinSound
+JoinedByLog           == KS!JoinedByLog
+JoinOnResolved        == KS!JoinOnResolved
+JoinRule              == KS!JoinRule
 ChildOwnership        == KS!ChildOwnership
 EndedOwnsNothingOpen  == KS!EndedOwnsNothingOpen
+TimersEndWithAgent    == KS!TimersEndWithAgent
+ChildResult           == KS!ChildResult
+ChildPerSpawn         == KS!ChildPerSpawn
+UniqueOkOrder         == KS!UniqueOkOrder
 MessageIntegrity      == KS!MessageIntegrity
-ContextOnlyByTransition == KS!ContextOnlyByTransition
-ObservationFinal      == KS!ObservationFinal
+ContextAtomicity      == KS!ContextAtomicity
+ResolutionFinality    == KS!ResolutionFinality
+NoDuplicateJoin       == KS!NoDuplicateJoin
+JoinAtomicity         == KS!JoinAtomicity
+SeqMonotonic          == KS!SeqMonotonic
 TerminalIsolation     == KS!TerminalIsolation
 
 ----------------------------------------------------------------------------
@@ -36,6 +50,26 @@ TypeOK ==
     /\ KS!KTypeOK
     /\ \A p \in DOMAIN journal : journal[p].st \in InvSt /\ prom[p].kind = "effect"
     /\ faults \in 0..MaxFaults
+    /\ \A a \in Agents : handled[a] \in 0..seq[a]
+
+(* Activation.  A run is frozen only for an unhandled event, and the run's *)
+(* number is above the one handled before: no run without a new event.    *)
+RunAfterEvent == \A a \in Agents : snap[a] # NOSNAP => snap[a].seq > handled[a]
+NoSpuriousRun ==
+    /\ \A x \in pendings : x.sq > x.hb
+    /\ \A c \in commits : c.sn.seq > c.hb
+HandledMonotonic == [][\A a \in Agents : handled'[a] >= handled[a]]_vars
+(* handled moves only when a run ends in a commit or pending. *)
+HandledByRun == [][handled' # handled => commits' # commits \/ pendings' # pendings]_vars
+(* A pending run changes nothing in the kernel. *)
+PendingPreservesState == [][pendings' # pendings => UNCHANGED kvars]_vars
+(* A commit consumes only messages its run saw. *)
+ConsumeOnlySeen == \A c \in commits : c.msgs \subseteq c.sn.msgs
+(* A committed join was evaluated on the snapshot's view, not a later one. *)
+ViewIsSnapshot ==
+    \A x \in log : x.act.k = "join" =>
+        \E c \in commits : c.a = x.a /\ c.k = x.k /\ x.m <= c.sn.seq
+                          /\ \A p \in KS!Owned(x.a) : KS!IsSet(p) /\ prom[p].rs <= c.sn.seq => prom[p].rs <= x.m
 
 (* At most one attempt per agent can still commit: a live task of the      *)
 (* current lease, or a report the engine would accept.                     *)
@@ -47,11 +81,11 @@ SingleAttempt ==
 (* Only the current lease holder's attempt commits. *)
 LeaseFencing == \A c \in commits : c.held /\ c.ep = c.lep
 
-(* The handler saw the snapshot frozen for its step. *)
+(* The handler saw the snapshot frozen for its run. *)
 CommitUsesFrozenSnapshot == \A c \in commits : c.sn = c.snap
 
-(* A frozen snapshot is not recomputed within its step. *)
-JoinStability ==
+(* A frozen snapshot is not recomputed within its run. *)
+SnapshotFixed ==
     [][\A a \in Agents : snap[a] # NOSNAP /\ snap'[a] # NOSNAP => snap'[a] = snap[a]]_vars
 
 (* Commit before launch, with provenance: every launched invocation is an *)
@@ -98,7 +132,9 @@ ArgumentStability ==
 SnapshotStability ==
     \A a \in Agents : snap[a] # NOSNAP =>
         \A p \in DOMAIN snap[a].obs :
-            snap[a].obs[p].st \in KS!Settled => snap[a].obs[p] = [st |-> prom[p].obs, val |-> prom[p].val]
+            /\ snap[a].obs[p].st \in KS!Settled =>
+                 snap[a].obs[p] = [st |-> prom[p].obs, val |-> prom[p].val, rs |-> prom[p].rs, joined |-> prom[p].joined]
+            /\ snap[a].obs[p].joined = prom[p].joined
 
 (* A faulted agent keeps its snapshot: resuming retries the same step on   *)
 (* the same view.                                                          *)
@@ -169,7 +205,7 @@ Fairness ==
          /\ WF_vars(FreezeSnapshot(a)) /\ WF_vars(AcquireLease(a)) /\ WF_vars(TimeoutLease(a))
          /\ WF_vars(ApplySignal(a)) /\ WF_vars(FinishAgent(a))
     /\ WF_vars(\E w \in aw : LiveTask(w) /\ ExecuteHandler(w))
-    /\ WF_vars(\E r \in rep : CommitTransition(r))
+    /\ WF_vars(\E r \in rep : CommitTransition(r) \/ ReportPending(r) \/ HandlerFault(r) \/ RejectInvalid(r))
     /\ WF_vars(\E r \in rep : RejectReport(r))
     /\ WF_vars(\E p \in DOMAIN journal : DispatchEffect(p))
     /\ WF_vars(\E p \in DOMAIN journal : RecoverInvocation(p))
@@ -188,23 +224,25 @@ LiveSpec == Spec /\ Fairness
 (* checks that every invocation actually created is in this set, so the   *)
 (* liveness properties below quantify over every real invocation and over  *)
 (* no impossible one.                                                      *)
-RECURSIVE ReachAt(_, _)
-ReachAt(a, k) == IF k = 0 THEN {StartOf(a)}
-                 ELSE UNION {{Target(s, o) : o \in Outcomes(s)} : s \in ReachAt(a, k - 1)} \ {FIN}
-PidSpace ==
-    UNION {UNION {UNION {{it.p : it \in {x \in Items(a, k, s, o) : x.act.k = "effect"}} : o \in Outcomes(s)} :
-                  s \in ReachAt(a, k)} :
-           <<a, k>> \in Agents \X (0..(MaxStep - 1))}
+ItemBound == LET H == {SumTo([i \in 1..Len(Entries(tr.act)) |-> Entries(tr.act)[i].hi], Len(Entries(tr.act))) :
+                         tr \in UNION {Trans(s) : s \in States}} \cup {0}
+             IN  CHOOSE h \in H : \A x \in H : x <= h
+PidSpace == {<<a, k, n>> : a \in Agents, k \in 0..(MaxStep - 1), n \in 1..ItemBound}
 
 (* Every invocation the engine records is one the graph can create (the   *)
 (* liveness properties rely on it).                                        *)
 JournalWithinPidSpace == DOMAIN journal \subseteq PidSpace
 
-(* A runnable agent eventually commits its step, or a signal stops or ends it. *)
-RunnableRuns ==
-    \A a \in Agents, k \in 0..(MaxStep - 1) :
-        (agent[a].life = "active" /\ agent[a].step = k /\ KS!Ready(a))
-            ~> (agent[a].step > k \/ agent[a].life # "active")
+(* No lost wake: an active agent with an unhandled event below the step    *)
+(* bound eventually runs past it (handles it, commits, or stops being       *)
+(* active).                                                                 *)
+SeqBound == 2 * MaxStep + 2 * ItemBound + MaxSignals + 2
+(* Liveness models check that NoLostWake's bound is never exceeded. *)
+SeqWithinBound == \A a \in Agents : seq[a] <= SeqBound
+NoLostWake ==
+    \A a \in Agents, n \in 1..SeqBound :
+        (agent[a].life = "active" /\ agent[a].step < MaxStep /\ seq[a] = n /\ handled[a] < n)
+            ~> (handled[a] >= n \/ agent[a].life # "active" \/ agent[a].step = MaxStep)
 
 (* A committed invocation is eventually launched or no longer wanted. *)
 IntentDispatched ==

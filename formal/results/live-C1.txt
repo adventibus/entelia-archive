@@ -1,11 +1,46 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Checking 58 branches of temporal properties for the current state space with 261696 total distinct states at (2026-11-30 17:09:40)
-Checking 58 branches of temporal properties for the complete state space with 2216818 total distinct states at (2026-11-30 17:10:01)
+Checking 32 branches of temporal properties for the current state space with 110400 total distinct states at (2026-11-30 21:25:33)
+Finished checking temporal properties in 00s at 2026-11-30 21:25:33
+Checking 32 branches of temporal properties for the current state space with 2221056 total distinct states at (2026-11-30 21:26:33)
+Finished checking temporal properties in 01s at 2026-11-30 21:26:35
+Checking 32 branches of temporal properties for the current state space with 4017696 total distinct states at (2026-11-30 21:27:35)
+Finished checking temporal properties in 02s at 2026-11-30 21:27:38
+Checking 32 branches of temporal properties for the current state space with 5732992 total distinct states at (2026-11-30 21:28:38)
+Finished checking temporal properties in 04s at 2026-11-30 21:28:42
+Checking 32 branches of temporal properties for the current state space with 7168832 total distinct states at (2026-11-30 21:29:42)
+Finished checking temporal properties in 06s at 2026-11-30 21:29:49
+Checking 32 branches of temporal properties for the current state space with 8546848 total distinct states at (2026-11-30 21:30:49)
+Finished checking temporal properties in 07s at 2026-11-30 21:30:57
+Checking 32 branches of temporal properties for the current state space with 9957936 total distinct states at (2026-11-30 21:31:57)
+Finished checking temporal properties in 10s at 2026-11-30 21:32:07
+Checking 32 branches of temporal properties for the current state space with 11332395 total distinct states at (2026-11-30 21:33:07)
+Finished checking temporal properties in 14s at 2026-11-30 21:33:22
+Checking 32 branches of temporal properties for the current state space with 12547424 total distinct states at (2026-11-30 21:34:22)
+Finished checking temporal properties in 13s at 2026-11-30 21:34:35
+Checking 32 branches of temporal properties for the current state space with 15093776 total distinct states at (2026-11-30 21:36:35)
+Finished checking temporal properties in 16s at 2026-11-30 21:36:51
+Checking 32 branches of temporal properties for the current state space with 17740672 total distinct states at (2026-11-30 21:38:51)
+Finished checking temporal properties in 18s at 2026-11-30 21:39:10
+Checking 32 branches of temporal properties for the current state space with 20126176 total distinct states at (2026-11-30 21:41:10)
+Finished checking temporal properties in 21s at 2026-11-30 21:41:31
+Checking 32 branches of temporal properties for the current state space with 22854657 total distinct states at (2026-11-30 21:43:31)
+Finished checking temporal properties in 24s at 2026-11-30 21:43:55
+Checking 32 branches of temporal properties for the current state space with 26011344 total distinct states at (2026-11-30 21:45:55)
+Finished checking temporal properties in 27s at 2026-11-30 21:46:23
+Checking 32 branches of temporal properties for the current state space with 29137280 total distinct states at (2026-11-30 21:48:23)
+Finished checking temporal properties in 30s at 2026-11-30 21:48:53
+Checking 32 branches of temporal properties for the current state space with 33542540 total distinct states at (2026-11-30 21:51:53)
+Finished checking temporal properties in 37s at 2026-11-30 21:52:31
+Checking 32 branches of temporal properties for the current state space with 36896059 total distinct states at (2026-11-30 21:54:31)
+Finished checking temporal properties in 41s at 2026-11-30 21:55:12
+Checking 32 branches of temporal properties for the complete state space with 39298592 total distinct states at (2026-11-30 21:56:48)
+Finished checking temporal properties in 38s at 2026-11-30 21:57:27
 Model checking completed. No error has been found.
   Estimates of the probability that TLC did not check all reachable states
   because two distinct states had the same fingerprint:
-  calculated (optimistic):  val = 2.2E-10
-  based on the actual fingerprints:  val = 5.5E-11
-146237 states generated, 38221 distinct states found, 0 states left on queue.
-The depth of the complete state graph search is 24.
+  calculated (optimistic):  val = 1.5E-7
+  based on the actual fingerprints:  val = 3.3E-8
+3555127 states generated, 1228081 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 36.
 The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 10 and the 95th percentile is 3).
+Elapsed 1918.2s
