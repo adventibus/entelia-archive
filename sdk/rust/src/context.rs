@@ -1,21 +1,30 @@
 //! What a handler sees and returns.
 //!
 //! Reads never end the handler: `ctx.input`, `ctx.data`, `ctx.promises(..)`, `ctx.joinable(..)`,
-//! `ctx.results(..)`, `ctx.messages`. Every change IS the end of the handler: it returns exactly one
-//! transition (`go`, `emit`, `spawn`, `join`, `cancel`, `signal`, `drop`, `finish`, `fail`) or
-//! `pending()`. The engine commits the transition with `ctx.data` as the next context, or faults
-//! the step with the reason if it breaks the state's declaration.
+//! `ctx.results(..)`, `ctx.messages`, `ctx.events`. Every change IS the end of the handler: it
+//! returns exactly one transition (`go`, `emit`, `spawn`, `join`, `cancel`, `signal`, `drop`,
+//! `finish`, `fail`) or `pending()`. The engine commits the transition with `ctx.data` as the next
+//! context, or faults the step with the reason if it breaks the state's declaration.
 //!
 //! Everything here is computed from the frozen snapshot of the run; nothing reaches outside.
 
 use crate::agent::{Child, Item, FAIL, FINISH};
-use crate::conditions::{pid_order, Cond, IntoSelection, Op, Selection};
+use crate::conditions::{pid_order, Cond, ConditionError, IntoSelection, Op, Selection};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
 /// A transition the state's declaration does not allow (reported to the engine as a fault).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransitionError(pub String);
+
+/// A selection a transition may carry: it names a label or at least one id (the engine refuses
+/// one that names nothing).
+fn named(sel: &Selection) -> Result<&Selection, TransitionError> {
+    if sel.label.is_none() && sel.ids.as_ref().is_none_or(|ids| ids.is_empty()) {
+        return Err(TransitionError("a selection names a label or at least one id".into()));
+    }
+    Ok(sel)
+}
 
 impl std::fmt::Display for TransitionError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -84,7 +93,7 @@ impl PromiseView {
     }
 }
 
-/// A view of the snapshot's promises: one label, filtered (in id order).
+/// A view of the snapshot's promises: one label (or ids across labels), filtered (in id order).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Promises {
     items: Vec<PromiseView>,
@@ -170,10 +179,21 @@ impl Promises {
         self.items.get(i)
     }
 
-    /// This view as a selection. Panics if the view names no label (`ctx.promises_by_ids`).
+    /// This view as a selection: its label, or (without one) its ids across the agent's labels.
+    /// Panics if it names neither (`ctx.all_promises()`); see `try_selection`.
     pub fn selection(&self) -> Selection {
-        let label = self.label.clone().expect("a selection names a label: ctx.promises(label)");
-        Selection { label, kind: self.kind.clone(), joined: self.joined.clone(), ids: self.narrowed.then(|| self.ids()) }
+        self.try_selection().unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// This view as a selection; an error if it names neither a label nor ids.
+    pub fn try_selection(&self) -> Result<Selection, ConditionError> {
+        let ids = self.narrowed.then(|| self.ids());
+        if self.label.is_none() && ids.is_none() {
+            return Err(ConditionError(
+                "a selection names a label or ids: ctx.promises(label) or ctx.promises_by_ids(ids)".into(),
+            ));
+        }
+        Ok(Selection { label: self.label.clone(), kind: self.kind.clone(), joined: self.joined.clone(), ids })
     }
 }
 
@@ -226,6 +246,10 @@ pub struct Context {
     pub seq: u64,
     /// The inbox as frozen: `[{id, body}]`.
     pub messages: Vec<Value>,
+    /// What activated this run: the resolutions since the agent's last run, in order
+    /// (`{kind: "resolved", promise, status, seq}`). None: it entered its state, a message
+    /// arrived, or CONT.
+    pub events: Vec<Value>,
     promises: Vec<PromiseView>,
 }
 
@@ -266,6 +290,7 @@ impl Context {
             declaration: if task["declaration"].is_object() { task["declaration"].clone() } else { json!({}) },
             seq: snap["seq"].as_u64().unwrap_or(0),
             messages: snap["messages"].as_array().cloned().unwrap_or_default(),
+            events: snap["events"].as_array().cloned().unwrap_or_default(),
             promises,
             task,
         }
@@ -283,21 +308,30 @@ impl Context {
         Promises::new(self.promises.clone(), None, false)
     }
 
-    /// The snapshot's promises with these ids (no label: not a selection).
-    pub fn promises_by_ids<I: IntoIterator<Item = S>, S: AsRef<str>>(&self, ids: I) -> Promises {
+    /// The snapshot's promises with these ids, across the agent's labels (a selection without a
+    /// label: the engine refuses ids that are not the agent's own promises).
+    ///
+    /// An id this run cannot see (unknown, another agent's, dropped) is an error, never silently
+    /// left out: a selection must not shrink unseen.
+    pub fn promises_by_ids<I: IntoIterator<Item = S>, S: AsRef<str>>(&self, ids: I) -> Result<Promises, TransitionError> {
         let wanted: Vec<String> = ids.into_iter().map(|s| s.as_ref().to_string()).collect();
-        Promises::new(self.promises.iter().filter(|p| wanted.contains(&p.id)).cloned().collect(), None, true)
+        let unseen: Vec<&String> = wanted.iter().filter(|id| !self.promises.iter().any(|p| &p.id == *id)).collect();
+        if !unseen.is_empty() {
+            return Err(TransitionError(format!("no promise {} in this agent's labels", unseen.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "))));
+        }
+        Ok(Promises::new(self.promises.iter().filter(|p| wanted.contains(&p.id)).cloned().collect(), None, true))
     }
 
-    /// The values of the joined promises of a label (in id order).
-    pub fn results(&self, label: &str) -> Vec<Value> {
-        self.promises(label).iter().filter(|p| p.joined.is_some()).map(|p| p.value.clone()).collect()
+    /// The joined promises of a label, in id order: each with its status, value and error
+    /// (`ctx.results("search").iter().filter(|r| r.ok()).map(|r| &r.value)`).
+    pub fn results(&self, label: &str) -> Vec<PromiseView> {
+        self.promises(label).iter().filter(|p| p.joined.is_some()).cloned().collect()
     }
 
     fn members(&self, sel: &Selection) -> Vec<&PromiseView> {
         self.promises
             .iter()
-            .filter(|p| p.label == sel.label)
+            .filter(|p| sel.label.as_ref().is_none_or(|l| p.label == *l))
             .filter(|p| sel.kind.as_ref().is_none_or(|k| p.kind == *k))
             .filter(|p| match sel.joined.as_str() {
                 "unjoined" => p.joined.is_none(),
@@ -415,6 +449,9 @@ impl Context {
     /// Join what the condition takes, and go to a state (the condition must hold: check `joinable`).
     pub fn join(&self, cond: &Cond, to: &str) -> Result<Transition, TransitionError> {
         self.check_target(to)?;
+        for r in &cond.rules {
+            named(&r.sel)?;
+        }
         if !self.joinable(cond) {
             return Err(TransitionError("the join's condition does not hold on this run's snapshot (check ctx.joinable first)".into()));
         }
@@ -424,7 +461,7 @@ impl Context {
     /// Cancel the selected promises, and go to a state.
     pub fn cancel(&self, sel: impl IntoSelection, to: &str) -> Result<Transition, TransitionError> {
         self.check_target(to)?;
-        Ok(self.t(to, json!({"kind": "cancel", "sel": sel.into_selection().wire()})))
+        Ok(self.t(to, json!({"kind": "cancel", "sel": named(&sel.into_selection())?.wire()})))
     }
 
     /// Signal the selected children (STOP, CONT, TERM or KILL), and go to a state.
@@ -433,13 +470,13 @@ impl Context {
             return Err(TransitionError("a signal is STOP, CONT, TERM or KILL".into()));
         }
         self.check_target(to)?;
-        Ok(self.t(to, json!({"kind": "signal", "sel": sel.into_selection().wire(), "sig": sig})))
+        Ok(self.t(to, json!({"kind": "signal", "sel": named(&sel.into_selection())?.wire(), "sig": sig})))
     }
 
     /// Drop the selected promises, and go to a state.
     pub fn drop(&self, sel: impl IntoSelection, to: &str) -> Result<Transition, TransitionError> {
         self.check_target(to)?;
-        Ok(self.t(to, json!({"kind": "drop", "sel": sel.into_selection().wire()})))
+        Ok(self.t(to, json!({"kind": "drop", "sel": named(&sel.into_selection())?.wire()})))
     }
 
     /// End the agent with a result.

@@ -267,3 +267,33 @@ def test_canonical_json_is_the_shared_fixture():
     fixture = json.loads((ROOT.parent.parent / "fixtures" / "canonical.json").read_text())
     for case in fixture["cases"]:
         assert canonical(json.loads(case["json"])).decode() == case["canonical"], case["json"]
+
+
+def test_ids_select_across_labels_and_results_are_promise_views():
+    ps = {
+        "r/1.1": {"kind": "effect", "status": "ok", "label": "a", "value": {"inline": 1}, "rs": 2, "joined": 3},
+        "r/1.2": {"kind": "effect", "status": "fail", "label": "a", "error": {"class": "x"}, "rs": 3, "joined": 3},
+        "r/2.1": {"kind": "timer", "status": "ok", "label": "b", "rs": 4, "joined": None},
+    }
+    task = _task("s", ps)
+    task["snapshot"]["events"] = [{"kind": "resolved", "promise": "r/2.1", "status": "ok", "seq": 4}]
+    ctx = Context(task)
+    both = ctx.promises(ids=["r/1.2", "r/2.1"])
+    assert both.selection().wire() == {"label": None, "kind": None, "joined": "any", "ids": ["r/1.2", "r/2.1"]}
+    assert ctx.evaluate(demo.All(both)) == (True, ["r/2.1"])  # r/1.2 was joined before
+    with pytest.raises(ValueError):
+        ctx.promises().selection()  # neither a label nor ids
+    rs = ctx.results("a")
+    assert [r.value for r in rs if r.ok] == [1] and [r.error for r in rs if not r.ok] == [{"class": "x"}]
+    assert ctx.events == [{"kind": "resolved", "promise": "r/2.1", "status": "ok", "seq": 4}]
+
+
+def test_an_id_the_run_cannot_see_is_an_error_not_left_out():
+    from entelia.context import TransitionError
+
+    ps = {"r/1.1": {"kind": "effect", "status": "ok", "label": "a", "rs": 1, "joined": None}}
+    ctx = Context(_task("s", ps))
+    for ids, label in ((["r/1.1", "r/9.9"], None), (["r/1.1"], "b")):
+        with pytest.raises(TransitionError):
+            ctx.promises(label, ids=ids)
+    assert ctx.promises(ids=["r/1.1"]).ids == ["r/1.1"]

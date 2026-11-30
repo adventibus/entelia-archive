@@ -60,7 +60,7 @@ const Total = defineAgent({
     split: state({ to: ["gather"], uses: { adder: 2 } }, (ctx) => ctx.spawn([adder({ a: 1, b: 2 }), adder({ a: 3, b: 4 })], { label: "parts", to: "gather" })),
     gather: state({ to: ["scale"] }, (ctx) => (ctx.joinable(All("parts")) ? ctx.join(All("parts"), { to: "scale" }) : ctx.pending())),
     scale: state({ to: ["multiply"], uses: { ask: 1 } }, (ctx) => {
-      ctx.data.sum = ctx.results("parts").reduce((a, b) => a + b, 0);
+      ctx.data.sum = ctx.results("parts").reduce((a, r) => a + r.value, 0);
       return ctx.emit(ask({ question: "Multiply by?", schema: { type: "integer" } }), { label: "factor", to: "multiply" });
     }),
     multiply: state({ to: [FINISH] }, (ctx) => {
@@ -82,7 +82,7 @@ const Race = defineAgent({
       if (ctx.joinable(All("deadline"))) return ctx.join(All("deadline"), { to: "late" });
       return ctx.pending();
     }),
-    take: state({ to: [FINISH] }, (ctx) => ctx.finish({ first: ctx.results("tries") })),
+    take: state({ to: [FINISH] }, (ctx) => ctx.finish({ first: ctx.results("tries").map((r) => r.value) })),
     late: state({ to: [FAIL] }, (ctx) => ctx.fail("too late")),
   },
 });
@@ -227,6 +227,36 @@ test("a join records only the members not joined before", () => {
   assert.deepEqual(ctx.evaluate(Quorum(2, "x")), [true, ["r/1.1"]]);
   assert.deepEqual(ctx.evaluate(All("x")), [true, ["r/1.1", "r/1.2"]]);
   assert.equal(ctx.joinable(First("x")), true);
+});
+
+test("an id the run cannot see is an error, not left out", () => {
+  const ctx = new Context({ run: "r", agent: "r", state: "s", step: 3, input: {}, data: {}, declaration: { to: ["next"], uses: {} },
+    snapshot: { seq: 1, promises: { "r/1.1": { kind: "effect", status: "ok", label: "a", rs: 1, joined: null } }, messages: [] } });
+  assert.throws(() => ctx.promises(null, ["r/1.1", "r/9.9"]), TransitionError);
+  assert.throws(() => ctx.promises("b", ["r/1.1"]), TransitionError);
+  assert.deepEqual(ctx.promises(null, ["r/1.1"]).ids, ["r/1.1"]);
+});
+
+test("ids select across labels and results are promise views", () => {
+  const ps = {
+    "r/1.1": { kind: "effect", status: "ok", label: "a", value: { inline: 1 }, rs: 2, joined: 3 },
+    "r/1.2": { kind: "effect", status: "fail", label: "a", error: { class: "x" }, rs: 3, joined: 3 },
+    "r/2.1": { kind: "timer", status: "ok", label: "b", rs: 4, joined: null },
+  };
+  const t: any = task("s", ps);
+  t.snapshot.events = [{ kind: "resolved", promise: "r/2.1", status: "ok", seq: 4 }];
+  const ctx = new Context(t);
+  const both = ctx.promises(null, ["r/2.1", "r/1.2"]);
+  assert.deepEqual(both.selection().wire(), { label: null, kind: null, joined: "any", ids: ["r/1.2", "r/2.1"] });
+  assert.deepEqual(ctx.evaluate(All(both)), [true, ["r/2.1"]]); // r/1.2 was joined before
+  assert.deepEqual(ctx.cancel(both, { to: "next" }).body.transition.action, { kind: "cancel", sel: { label: null, kind: null, joined: "any", ids: ["r/1.2", "r/2.1"] } });
+  assert.throws(() => ctx.promises().selection()); // neither a label nor ids
+  assert.throws(() => new Selection(null));
+  const rs = ctx.results("a");
+  assert.deepEqual(rs.filter((r) => r.ok).map((r) => r.value), [1]);
+  assert.deepEqual(rs.filter((r) => !r.ok).map((r) => r.error), [{ class: "x" }]);
+  assert.deepEqual(ctx.events, [{ kind: "resolved", promise: "r/2.1", status: "ok", seq: 4 }]);
+  assert.deepEqual(new Context(task("s")).events, []);
 });
 
 test("a heartbeat drops only the lease the engine dropped", () => {

@@ -139,9 +139,9 @@ class Promises:
         return [p.value for p in self._items]
 
     def selection(self) -> Selection:
-        if self.label is None:
-            raise ValueError("a selection names a label: ctx.promises(label=...)")
         ids = tuple(self.ids) if self.narrowed else None
+        if self.label is None and ids is None:
+            raise ValueError("a selection names a label or ids: ctx.promises(label=...) or ctx.promises(ids=[...])")
         return Selection(self.label, self.kind, self.joined, ids)
 
     def __iter__(self) -> Iterator[PromiseView]:
@@ -183,6 +183,10 @@ class Context:
         snap = task.get("snapshot") or {}
         self.seq: int = snap.get("seq", 0)
         self.messages: list[dict[str, Any]] = list(snap.get("messages") or [])
+        #: What activated this run: the resolutions since the agent's last run, in order
+        #: (`{"kind": "resolved", "promise", "status", "seq"}`). None: it entered its state, a
+        #: message arrived, or CONT.
+        self.events: list[dict[str, Any]] = list(snap.get("events") or [])
         values = values or {}
         self._promises: dict[str, PromiseView] = {}
         for pid, p in (snap.get("promises") or {}).items():
@@ -201,17 +205,24 @@ class Context:
             items = [p for p in items if p.label == label]
         if ids is not None:
             wanted = set(ids)
+            # an id this run cannot see (unknown, another agent's, dropped) is an error, never
+            # silently left out: a selection must not shrink unseen
+            unseen = sorted(wanted - {p.id for p in items}, key=pid_order)
+            if unseen:
+                where = f"in label {label!r}" if label is not None else "in this agent's labels"
+                raise TransitionError(f"no promise {', '.join(unseen)} {where}")
             items = [p for p in items if p.id in wanted]
         return Promises(items, label, narrowed=ids is not None)
 
-    def results(self, label: str) -> list[Any]:
-        """The values of the joined promises of a label (in id order)."""
-        return [p.value for p in self.promises(label=label) if p.joined is not None]
+    def results(self, label: str) -> list[PromiseView]:
+        """The joined promises of a label, in id order: each with its status, value and error
+        (`[r.value for r in ctx.results("search") if r.ok]`)."""
+        return [p for p in self.promises(label=label) if p.joined is not None]
 
     def _members(self, sel: Selection) -> list[PromiseView]:
         out = []
         for p in self._promises.values():
-            if p.label != sel.label:
+            if sel.label is not None and p.label != sel.label:
                 continue
             if sel.kind is not None and p.kind != sel.kind:
                 continue

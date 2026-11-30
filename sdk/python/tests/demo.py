@@ -80,7 +80,7 @@ class Total(Agent):
 
     @state(to=["multiply"], uses={ask: 1})
     def scale(self, ctx):
-        ctx.data["sum"] = sum(ctx.results("parts"))
+        ctx.data["sum"] = sum(r.value for r in ctx.results("parts"))
         return ctx.emit(self.ask(question="Multiply by?", schema={"type": "integer"}), label="factor", to="multiply")
 
     @state(to=[FINISH])
@@ -151,7 +151,7 @@ class Race(Agent):
 
     @state(to=[FINISH])
     def take(self, ctx):
-        return ctx.finish({"first": ctx.results("tries")})
+        return ctx.finish({"first": [r.value for r in ctx.results("tries")]})
 
     @state(to=[FAIL])
     def late(self, ctx):

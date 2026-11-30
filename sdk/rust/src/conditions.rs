@@ -9,18 +9,21 @@
 //! | `quorum(n, sel)`| at least n resolved ok        | the n ok ones resolved earliest     |
 //!
 //! "Resolved" is any final resolution: ok, fail, unknown or cancelled. A selection is a label
-//! (`"jobs"`), a filtered view (`&ctx.promises("jobs").unjoined()`), or a `Selection`. Conditions
-//! are flat: combine rules with `&` or with `|`, not both.
+//! (`"jobs"`), a filtered view (`&ctx.promises("jobs").unjoined()`, or ids across the agent's
+//! labels: `&ctx.promises_by_ids([..])`), or a `Selection`. Conditions are flat: combine rules with
+//! `&` or with `|`, not both.
 //!
 //! `ctx.joinable(&cond)` evaluates the rule the engine evaluates; the engine re-checks every join
 //! on its own copy of the snapshot and refuses one that does not hold.
 
 use serde_json::{json, Value};
 
-/// A label, filtered by kind and joined, optionally narrowed to ids.
+/// A label (or, without one, ids across the agent's labels), filtered by kind and joined,
+/// optionally narrowed to ids. A selection names a label or ids; the engine refuses ids that are
+/// not the agent's own promises.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Selection {
-    pub label: String,
+    pub label: Option<String>,
     /// `effect`, `child` or `timer` (None: any kind).
     pub kind: Option<String>,
     /// `any`, `unjoined` or `joined`.
@@ -30,7 +33,12 @@ pub struct Selection {
 
 impl Selection {
     pub fn new(label: &str) -> Selection {
-        Selection { label: label.into(), kind: None, joined: "any".into(), ids: None }
+        Selection { label: Some(label.into()), kind: None, joined: "any".into(), ids: None }
+    }
+
+    /// These ids, across the agent's labels (no label).
+    pub fn ids<I: IntoIterator<Item = S>, S: AsRef<str>>(ids: I) -> Selection {
+        Selection { label: None, kind: None, joined: "any".into(), ids: Some(ids.into_iter().map(|s| s.as_ref().to_string()).collect()) }
     }
 
     pub fn wire(&self) -> Value {

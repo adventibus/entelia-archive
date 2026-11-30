@@ -203,3 +203,29 @@ fn canonical_json_matches_the_shared_fixture() {
         assert_eq!(entelia_sdk::canonical(&given), case["canonical"].as_str().unwrap(), "{}", case["json"]);
     }
 }
+
+#[test]
+fn ids_select_across_labels_and_results_are_promise_views() {
+    let ps = json!({
+        "r/1.1": {"kind": "effect", "status": "ok", "label": "a", "value": {"inline": 1}, "rs": 2, "joined": 3},
+        "r/1.2": {"kind": "effect", "status": "fail", "label": "a", "error": {"class": "x"}, "rs": 3, "joined": 3},
+        "r/2.1": {"kind": "timer", "status": "ok", "label": "b", "rs": 4, "joined": null},
+    });
+    let mut t = task(ps);
+    t["snapshot"]["events"] = json!([{"kind": "resolved", "promise": "r/2.1", "status": "ok", "seq": 4}]);
+    let ctx = Context::new(t, HashMap::new());
+    assert!(ctx.promises_by_ids(["r/1.2", "r/9.9"]).is_err(), "an id the run cannot see is an error");
+    let both = ctx.promises_by_ids(["r/2.1", "r/1.2"]).unwrap();
+    let wire = json!({"label": null, "kind": null, "joined": "any", "ids": ["r/1.2", "r/2.1"]});
+    assert_eq!(both.selection().wire(), wire);
+    assert_eq!(Selection::ids(["r/2.1", "r/1.2"]).wire(), wire);
+    assert_eq!(ctx.evaluate(&all(&both)), (true, vec!["r/2.1".to_string()])); // r/1.2 was joined before
+    let cancel = ctx.cancel(&both, "next").unwrap();
+    assert_eq!(cancel.body["transition"]["action"], json!({"kind": "cancel", "sel": wire}));
+    assert!(ctx.all_promises().try_selection().is_err()); // neither a label nor ids
+    let rs = ctx.results("a");
+    assert_eq!(rs.iter().filter(|r| r.ok()).map(|r| r.value.clone()).collect::<Vec<_>>(), vec![json!(1)]);
+    assert_eq!(rs.iter().filter(|r| !r.ok()).map(|r| r.error.clone()).collect::<Vec<_>>(), vec![json!({"class": "x"})]);
+    assert_eq!(ctx.events, vec![json!({"kind": "resolved", "promise": "r/2.1", "status": "ok", "seq": 4})]);
+    assert!(Context::new(task(json!({})), HashMap::new()).events.is_empty());
+}

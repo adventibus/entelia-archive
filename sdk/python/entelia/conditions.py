@@ -22,12 +22,17 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Selection:
-    """A label, filtered by kind and joined, optionally narrowed to ids."""
+    """A label (or, without one, ids across the agent's labels), filtered by kind and joined,
+    optionally narrowed to ids. The engine refuses ids that are not the agent's own promises."""
 
-    label: str
+    label: str | None
     kind: str | None = None  # "effect" | "child" | "timer"
     joined: str = "any"  # "any" | "unjoined" | "joined"
     ids: tuple[str, ...] | None = None
+
+    def __post_init__(self) -> None:
+        if self.label is None and not self.ids:
+            raise ValueError("a selection names a label or at least one id")
 
     def wire(self) -> dict[str, t.Any]:
         return {"label": self.label, "kind": self.kind, "joined": self.joined,

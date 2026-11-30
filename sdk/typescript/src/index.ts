@@ -401,13 +401,15 @@ const byPid = (a: string, b: string) => compareTuples(pidOrder(a), pidOrder(b));
 export type KindFilter = "effect" | "child" | "timer";
 export type JoinedFilter = "any" | "unjoined" | "joined";
 
-/** A label, filtered by kind and joined, optionally narrowed to ids. */
+/** A label (or, without one, ids across the agent's labels), filtered by kind and joined,
+ * optionally narrowed to ids. The engine refuses ids that are not the agent's own promises. */
 export class Selection {
-  readonly label: string;
+  readonly label: string | null;
   readonly kind: KindFilter | null;
   readonly joined: JoinedFilter;
   readonly ids: string[] | null;
-  constructor(label: string, kind: KindFilter | null = null, joined: JoinedFilter = "any", ids: string[] | null = null) {
+  constructor(label: string | null, kind: KindFilter | null = null, joined: JoinedFilter = "any", ids: string[] | null = null) {
+    if (label === null && ids === null) throw new Error("a selection names a label or ids");
     this.label = label;
     this.kind = kind;
     this.joined = joined;
@@ -538,7 +540,7 @@ export class PromiseView {
   }
 }
 
-/** A view of the snapshot's promises: one label, filtered. */
+/** A view of the snapshot's promises: one label (or ids across labels), filtered. */
 export class Promises implements Iterable<PromiseView> {
   readonly items: PromiseView[];
   readonly label: string | null;
@@ -613,8 +615,9 @@ export class Promises implements Iterable<PromiseView> {
     return p;
   }
   selection(): Selection {
-    if (this.label === null) throw new Error("a selection names a label: ctx.promises(label)");
-    return new Selection(this.label, this.kind, this.joinedFilter, this.narrowed ? this.ids : null);
+    const ids = this.narrowed ? this.ids : null;
+    if (this.label === null && ids === null) throw new Error("a selection names a label or ids: ctx.promises(label) or ctx.promises(null, ids)");
+    return new Selection(this.label, this.kind, this.joinedFilter, ids);
   }
   [Symbol.iterator](): Iterator<PromiseView> {
     return this.items[Symbol.iterator]();
@@ -644,6 +647,9 @@ export class Context {
   readonly declaration: Data;
   readonly seq: number;
   readonly messages: Data[];
+  /** What activated this run: the resolutions since the agent's last run, in order
+   * (`{kind: "resolved", promise, status, seq}`). None: it entered its state, a message arrived, or CONT. */
+  readonly events: Data[];
   private readonly all: Map<string, PromiseView> = new Map();
   private readonly definition: AgentDefinition | null;
 
@@ -662,6 +668,7 @@ export class Context {
     const snap = task.snapshot ?? {};
     this.seq = snap.seq ?? 0;
     this.messages = [...(snap.messages ?? [])];
+    this.events = [...(snap.events ?? [])];
     for (const [pid, p] of Object.entries<Data>(snap.promises ?? {})) {
       this.all.set(pid, new PromiseView({
         id: pid, kind: p.kind ?? "", status: p.status ?? "pending", label: p.label ?? "",
@@ -678,19 +685,27 @@ export class Context {
     if (label !== null) items = items.filter((p) => p.label === label);
     if (ids !== null) {
       const wanted = new Set(ids);
+      // an id this run cannot see (unknown, another agent's, dropped) is an error, never silently
+      // left out: a selection must not shrink unseen
+      const seen = new Set(items.map((p) => p.id));
+      const unseen = [...wanted].filter((id) => !seen.has(id)).sort();
+      if (unseen.length) {
+        throw new TransitionError(`no promise ${unseen.join(", ")} ${label !== null ? `in label ${JSON.stringify(label)}` : "in this agent's labels"}`);
+      }
       items = items.filter((p) => wanted.has(p.id));
     }
     return new Promises(items, label, null, "any", ids !== null);
   }
 
-  /** The values of the joined promises of a label (in id order). */
-  results(label: string): any[] {
-    return this.promises(label).items.filter((p) => p.isJoined).map((p) => p.value);
+  /** The joined promises of a label, in id order: each with its status, value and error
+   * (`ctx.results("search").filter((r) => r.ok).map((r) => r.value)`). */
+  results(label: string): PromiseView[] {
+    return this.promises(label).items.filter((p) => p.isJoined);
   }
 
   private members(sel: Selection): PromiseView[] {
     return [...this.all.values()].filter((p) =>
-      p.label === sel.label
+      (sel.label === null || p.label === sel.label)
       && (sel.kind === null || p.kind === sel.kind)
       && !(sel.joined === "unjoined" && p.isJoined)
       && !(sel.joined === "joined" && !p.isJoined)

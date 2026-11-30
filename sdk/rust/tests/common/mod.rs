@@ -3,7 +3,7 @@
 #![allow(dead_code)]
 
 use entelia_sdk::{all, call, child, first, timer, AgentDef, EffectDef, EffectError, StateDecl, FAIL, FINISH};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::process::{Child as Process, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -79,7 +79,7 @@ pub fn total() -> AgentDef {
             Ok(ctx.join(&all("parts"), "scale")?)
         })
         .state("scale", StateDecl::new().to(["multiply"]).uses("ask", 1), |ctx| {
-            let sum: i64 = ctx.results("parts").iter().filter_map(Value::as_i64).sum();
+            let sum: i64 = ctx.results("parts").iter().filter_map(|r| r.value.as_i64()).sum();
             ctx.data.insert("sum".into(), json!(sum));
             Ok(ctx.emit([call("ask", json!({"question": "Multiply by?", "schema": {"type": "integer"}}))], "factor", "multiply")?)
         })
@@ -139,7 +139,7 @@ pub fn race() -> AgentDef {
             }
             Ok(ctx.pending())
         })
-        .state("take", StateDecl::new().to([FINISH]), |ctx| Ok(ctx.finish(json!({"first": ctx.results("tries")}))?))
+        .state("take", StateDecl::new().to([FINISH]), |ctx| Ok(ctx.finish(json!({"first": ctx.results("tries").into_iter().map(|r| r.value).collect::<Vec<_>>()}))?))
         .state("late", StateDecl::new().to([FAIL]), |ctx| Ok(ctx.fail(json!("too late"))?))
 }
 

@@ -15,7 +15,7 @@
 //!         }
 //!         Ok(ctx.emit(queries.into_iter().map(|q| call("web", json!({"q": q}))), "search", "gather")?)
 //!     })
-//!     .state("gather", StateDecl::new().to([FINISH]), |ctx| Ok(ctx.finish(json!(ctx.results("search")))?));
+//!     .state("gather", StateDecl::new().to([FINISH]), |ctx| Ok(ctx.finish(json!(ctx.results("search").into_iter().filter(|r| r.ok()).map(|r| r.value).collect::<Vec<_>>()))?));
 //! assert!(research.digest().starts_with("sha256:"));
 //! ```
 //!
