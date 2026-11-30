@@ -40,7 +40,7 @@ class Survey(Agent):
 
     @state(to=["report"], uses={ask: 1})
     def review(self, ctx):
-        ctx.data["findings"] = sorted(ctx.results("sites"), key=lambda f: f["site"])
+        ctx.data["findings"] = sorted((r.value for r in ctx.results("sites")), key=lambda f: f["site"])
         grades = ", ".join(f"{f['site']}: {f['grade']}" for f in ctx.data["findings"])
         question = f"Approve the survey? {grades}"
         return ctx.emit(self.ask(question=question, schema={"type": "boolean"}), label="approval", to="report")

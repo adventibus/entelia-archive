@@ -57,8 +57,11 @@ event number at which the promise resolved; "earliest" means smallest `rs`, then
 **Labels** are engine-managed collections: `emit`/`spawn` file their promises under a label, and a
 label accumulates across transitions until `drop` removes members (the agent still owns them).
 
-**Selections** pick promises: `{label, kind: null|effect|child|timer, joined: any|unjoined|joined,
-ids: null|[ids]}`.
+**Selections** pick promises: `{label: null|label, kind: null|effect|child|timer, joined:
+any|unjoined|joined, ids: null|[ids]}`. Without a label, the ids select across the agent's labels.
+Every id named must be one of the agent's own promises, still in its label (in the named label,
+with one): an unknown, foreign or dropped id refuses the transition (`invalid`), it never empties a
+selection unseen.
 
 **Joins** record which promises the agent took into its execution. A condition is rules combined
 with one operator (`{comb: and|or, rules: [...]}`); "resolved" is any final resolution:
@@ -71,7 +74,9 @@ with one operator (`{comb: and|or, rules: [...]}`); "resolved" is any final reso
 | `{op: quorum, n, sel}` | at least n promises in S are resolved ok | the n ok ones resolved earliest |
 
 A join records only promises not joined before; a join whose condition does not hold on the
-snapshot is refused (the step faults with `invalid`). The SDKs evaluate the same rules so that a
+snapshot is refused (the step faults with `invalid`). A condition combines its rules with one
+operator: `(A & B) | C` is not a condition; a body tests the parts with `joinable` and joins the
+one that holds. The SDKs evaluate the same rules so that a
 handler checks `joinable` first.
 
 **Activation.** Every event that concerns an agent — it enters a state (start, a commit, CONT), one
@@ -168,7 +173,8 @@ holds (do not report it).
 {"kind": "step", "run": "run-7", "agent": "run-7", "ep": 1, "step": 1, "credential": "…",
  "definition": {"name": "research", "version": "1.0.0"}, "state": "gather",
  "input": {}, "data": {},
- "snapshot": {"seq": 4,
+ "snapshot": {"seq": 4, "handled": 2,
+              "events": [{"kind": "resolved", "promise": "run-7/0.1", "status": "ok", "seq": 3}],
               "labels": {"search": ["run-7/0.1", "run-7/0.2"]},
               "promises": {"run-7/0.1": {"id": "run-7/0.1", "kind": "effect", "owner": "run-7", "label": "search",
                                          "import": "web", "effect": "search:web", "child": null, "args": {"q": "…"},
@@ -182,7 +188,12 @@ holds (do not report it).
  "workspace": "ws-run-7", "declaration": {"to": ["review"], "uses": {}}, "lease": 60}
 ```
 
-A value is `{inline: v}` (small values, timers, child results) or `{ref, sha256, read}` (an
+`events` are the resolutions of the promises this run sees (its labels) since the agent's last
+handled run (`handled`), in order. They are what woke it, with two exceptions: the agent's own
+outcomes (a promise it cancelled, a refused spawn) appear without having woken it, and a
+promise dropped from its label wakes it without appearing. With none, it entered its state, a
+message arrived, or CONT. A value is
+`{inline: v}` (small values, timers, child results) or `{ref, sha256, read}` (an
 effect's result object with a read grant); the worker reads values before the handler runs (a
 handler does no I/O). A pending promise has no value.
 
@@ -224,6 +235,11 @@ epoch. The worker writes the result (canonical JSON) through the grant, one obje
 reports `{ref, sha256}`; a failure reports `error: {class, message, details}`. A report is accepted
 only with the epoch's credential and its own object; an older epoch's report is answered
 `{recorded: false, status: "stale"}`. The workspace grant carries the access the effect declares.
+
+**The workspace chain.** Access is ordered `none < read < write`; a run's own workspace is
+`write`. At run start the engine checks every import edge of the linked closure: an effect's need
+is at most the access of the agent that imports it, and a child agent's access at most its
+parent's. A start that would widen access is refused (409 `workspace`, naming the edge).
 
 ### 4.3 Reconcile task
 

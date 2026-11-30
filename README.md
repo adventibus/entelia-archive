@@ -75,7 +75,7 @@ class Total(Agent):
 
     @state(to=["multiply"], uses={ask: 1})
     def scale(self, ctx):
-        ctx.data["sum"] = sum(ctx.results("parts"))
+        ctx.data["sum"] = sum(r.value for r in ctx.results("parts"))
         return ctx.emit(self.ask(question="Multiply by?", schema={"type": "integer"}), label="factor", to="multiply")
 
     @state(to=[FINISH])

@@ -39,7 +39,7 @@ class Research(Agent):
 
     @state(to=[FINISH])
     def write(self, ctx):
-        return ctx.finish(sum(ctx.results("search"), []))
+        return ctx.finish(sum((r.value for r in ctx.results("search") if r.ok), []))
 
 
 async with Runtime(".entelia", agents=[Research], effects=[web]) as rt:   # engine + worker
@@ -48,8 +48,8 @@ async with Runtime(".entelia", agents=[Research], effects=[web]) as rt:   # engi
 
 | In a state | |
 |---|---|
-| reads | `ctx.input`, `ctx.data` (the context; committed with the transition), `ctx.promises(label, ids)` with `.effects`, `.children`, `.timers`, `.unjoined()`, `.resolved()`, `.ok()`, `.created_in(state)`, `.since(step)`, `.all_resolved`, `.ok_count`, `.open_count`; `ctx.results(label)` (joined values), `ctx.messages`, `ctx.imports`, `ctx.joinable(cond)`, `ctx.evaluate(cond)` |
-| conditions | `All(sel)`, `Any(sel)`, `First(sel)`, `Quorum(n, sel)`, combined with `&` or `\|` |
+| reads | `ctx.input`, `ctx.data` (the context; committed with the transition), `ctx.promises(label, ids)` with `.effects`, `.children`, `.timers`, `.unjoined()`, `.resolved()`, `.ok()`, `.created_in(state)`, `.since(step)`, `.all_resolved`, `.ok_count`, `.open_count`; `ctx.results(label)` (the joined promises: `.value`, `.ok`, `.status`, `.error`), `ctx.events` (what activated this run), `ctx.messages`, `ctx.imports`, `ctx.joinable(cond)`, `ctx.evaluate(cond)` |
+| conditions | `All(sel)`, `Any(sel)`, `First(sel)`, `Quorum(n, sel)`, combined with `&` or with `\|` (one operator per condition: for `(a & b) \| c`, test `ctx.joinable` of each part in the body); a selection is a label, a filtered view, or ids (`ctx.promises(ids=[...])`, across labels) |
 | returns (one) | `ctx.go(to)`, `ctx.emit(items, label=, to=)`, `ctx.spawn(children, label=, to=)`, `ctx.join(cond, to=)`, `ctx.cancel(sel, to=)`, `ctx.signal(sel, sig, to=)`, `ctx.drop(sel, to=)`, `ctx.finish(result)`, `ctx.fail(error)`, or `ctx.pending()`; any of them takes `consume=` (messages) |
 | effects | `@effect(name, policy=, version=, workspace=, timeout=, reconcile=)`; a parameter typed `EffectContext` gets the invocation (key, attempt, workspace grant, `progress`, `cancelled`); `fn.reconcile` registers the hook answering `Applied(...)` or `Absent()` |
 

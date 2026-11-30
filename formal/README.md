@@ -402,9 +402,56 @@ make mutations   # every planted bug in mutations.txt is caught; every checked p
 | M | mutual spawn, refused third level, KILL | safety |
 | live-Dterm | parent-child termination: TERM from the parent and from outside, worker faults | `TerminationCompletes`, `RootEnds` |
 
-RESULTS_PLACEHOLDER
+**Results (round 3, this model).** Checked with TLC 2.19 on the final specifications; each model's
+output is in `results/<model>.txt`.
+
+| Model | Distinct states | Result |
+|---|---|---|
+| A | 1,896 | pass |
+| kernel-A | 138 | pass |
+| kernel-E | 228 | pass |
+| kernel-J | 1,286,118 | pass |
+| kernel-L | 182 | pass |
+| kernel-M | 1,001 | pass |
+| kernel-P | 72,320 | pass |
+| C1f | 9,610,352 | pass |
+| C1 | 1,717,088 | pass |
+| E | 8,660 | pass |
+| L | 862 | pass |
+| M | 21,966 | pass |
+| P | 8,043,452 | pass |
+| Pf | 2,685,251 | pass |
+| C1n | 754,882 | pass |
+| C1o | 2,499,740 | pass |
+| C1t | 2,370,928 | pass |
+| C1v | 430,362 | pass |
+| C2 | 2,569,140 | pass |
+| J-any | 3,458,134 | pass |
+| J-first | 3,058,630 | pass |
+| J-quorum | 2,498,086 | pass |
+| kernel-D | 4,926,589 | pass |
+| live-A | 241 | pass |
+| live-C1 | 1,228,081 | pass |
+| live-C1n | 548,999 | pass |
+| live-C1o | 1,428,569 | pass |
+
+**Not yet run on this round's specifications** (paused for machine resources; the files in
+`results/` for them are from earlier drafts and do not count): B, D, Ds, D2, live-C1t, live-P
+(`NoLostWake`), live-Dterm, the reach witnesses (`reach.txt`) and the 70 mutations
+(`mutations.txt`). `make -C formal all` runs them. The Rust kernel and engine are checked against
+the same instances state by state (`core/kernel/tests`, `core/engine/tests`): every kernel model,
+except kernel-D (`#[ignore]`d by default; it was run once and matched), and the engine models A,
+E, L, M, C1v, P and Pf; the longer engine models (B, C1n, C1t, D, J-*) are `#[ignore]`d and not
+yet run. A and the kernel models were checked before the model files' last regeneration in this
+round, and are to be re-run with the rest.
 
 **Limitations.**
+
+* Selections by ids (a label narrowed to ids, or ids alone across the agent's labels) are an
+  extension the specification does not model: `Sel` selects by label, kind and joined only. Their
+  members are always a subset of the agent's labelled promises (the engine refuses any other id),
+  so the ownership and join invariants carry over, but a rule over ids across labels is not one
+  of the modelled rules, and neither TLC nor the conformance tests explore it.
 
 * Bounded instances: at most 3 agents, 2–3 steps per agent, 3 effects per step, 2 faults, 4 signals,
   two argument and two result values.
