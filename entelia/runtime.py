@@ -111,10 +111,13 @@ class Process:
     """One supervised process."""
 
     def __init__(self, name: str, kind: str, command: list[str], env: dict[str, str], cwd: Path,
-                 log_dir: Path, restart: bool = True) -> None:  # fmt: skip
+                 log_dir: Path, restart: bool = True, shown: list[str] | None = None) -> None:  # fmt: skip
         self.name = name
         self.kind = kind
         self.command = command
+        #: the command as the configuration gave it (what the console shows), before the local
+        #: interpreter and binary paths were filled in
+        self.shown = shown or command
         self.env = env
         self.cwd = cwd
         self.restart = restart
@@ -161,7 +164,7 @@ class Process:
                 "pid": self.popen.pid if self.popen and self.popen.poll() is None else None,
                 "restarts": self.restarts, "started": self.started,
                 "exit_code": self.popen.poll() if self.popen else None,
-                "command": shlex.join(self.command)}  # fmt: skip
+                "command": shlex.join(self.shown)}  # fmt: skip
 
     def logs(self, lines: int = 200) -> list[str]:
         try:
@@ -182,15 +185,23 @@ class RuntimeManager:
         if not self.engine_url:
             port = int(engine.get("port") or 8080)
             self.engine_url = f"http://127.0.0.1:{port}"
-            command = [str(find(engine.get("binary"))), "serve", "--port", str(port)]
+            binary = engine.get("binary")
+            if binary and not Path(binary).is_absolute():
+                binary = str(base / binary)
+            args = ["serve", "--port", str(port)]
             if engine.get("config"):
-                command += ["--config", str(base / engine["config"])]
+                args += [
+                    "--config",
+                    str(engine["config"]),
+                ]  # relative to `base`, the process's folder
             else:
-                command += ["--data-dir", str(base / engine.get("data_dir", ".entelia"))]
-            self.processes["engine"] = Process("engine", "engine", command, {}, base, self.log_dir)
+                args += ["--data-dir", str(engine.get("data_dir", ".entelia"))]
+            self.processes["engine"] = Process("engine", "engine", [str(find(binary)), *args], {}, base,
+                                               self.log_dir, shown=[engine.get("binary") or "entelia-engine", *args])  # fmt: skip
         for spec in config.get("workers") or []:
             command = spec["command"]
             command = shlex.split(command) if isinstance(command, str) else list(command)
+            shown = list(command)
             if command and command[0] in ("python", "python3"):
                 command[0] = sys.executable
             env = {
@@ -201,7 +212,9 @@ class RuntimeManager:
                 name = (
                     spec["name"] if int(spec.get("replicas", 1)) == 1 else f"{spec['name']}-{n + 1}"
                 )
-                self.processes[name] = Process(name, "worker", command, env, base, self.log_dir)
+                self.processes[name] = Process(
+                    name, "worker", command, env, base, self.log_dir, shown=shown
+                )
         api = config.get("api") or {}
         self.api_host = api.get("host", "127.0.0.1")
         self.api_port = int(api.get("port") or 0) or free_port()

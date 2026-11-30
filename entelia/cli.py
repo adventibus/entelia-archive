@@ -77,6 +77,7 @@ def main(argv: list[str] | None = None) -> int:
         "--ipc", nargs="?", const=True, default=None, help="serve effects on a Unix socket"
     )
     w.add_argument("--path", action="append", default=[], help="add to sys.path first")
+    w.add_argument("--worker-id", default=None, help="how the engine and console name this worker")
     w.add_argument("--mcp", default=None, help="a YAML file of MCP servers whose tools to serve")
 
     r = sub.add_parser("runtime", help="run a standalone deployment (engine and workers)")
@@ -120,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "worker":
         from .worker import Worker
 
-        sys.path[:0] = [*args.path, os.getcwd()]
+        sys.path[:0] = [*(os.path.abspath(p) for p in args.path), os.getcwd()]
         agents = [a for spec in args.agents for a in load(spec, agents=True)]
         effects = [f for spec in args.effects for f in load(spec, agents=False)]
         if not agents and not effects and not args.mcp:
@@ -137,7 +138,7 @@ def main(argv: list[str] | None = None) -> int:
                     with open(args.mcp) as f:
                         servers = yaml.safe_load(f) or {}
                     served += (await stack.enter_async_context(McpEffects(servers))).effects
-                worker = Worker(args.url, agents=agents, effects=served, token=args.token,
+                worker = Worker(args.url, agents=agents, effects=served, token=args.token, worker_id=args.worker_id,
                                 concurrency=args.concurrency, listen=args.listen,
                                 advertise=args.advertise, ipc=args.ipc)  # fmt: skip
                 print(

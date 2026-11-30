@@ -50,7 +50,10 @@ async fn main() -> entelia_sdk::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     let url = flag("--url").unwrap_or_else(|| "http://127.0.0.1:8080".into());
-    let worker = Worker::new(&url).agent(inspect(flag("--crash-marker"))).effect(record()).poll_wait(2.0);
+    let mut worker = Worker::new(&url).agent(inspect(flag("--crash-marker"))).effect(record()).poll_wait(2.0);
+    if let Some(id) = flag("--worker-id") {
+        worker = worker.worker_id(&id);
+    }
     println!("survey-inspect: rust worker -> {url}");
     worker.run().await
 }

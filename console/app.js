@@ -435,9 +435,14 @@ function currentRoute() {
 }
 
 let rendering = false;
+let again = false;
 async function render() {
-  if (rendering) return;
+  if (rendering) {
+    again = true; // a navigation during a render: render once more when this one ends
+    return;
+  }
   rendering = true;
+  again = false;
   const [route, arg] = currentRoute();
   const name = route === "runs" && arg ? "run" : route;
   const view = views[name] || views.overview;
@@ -453,6 +458,10 @@ async function render() {
     main.innerHTML = `<h1>${esc(name)}</h1><div class="panel error-text">${esc(e.message)}</div>${e.status === 401 || e.status === 403 ? `<p><a href="#/settings">Set an API token</a></p>` : ""}`;
   } finally {
     rendering = false;
+  }
+  if (again) {
+    render.auto = false;
+    await render();
   }
 }
 

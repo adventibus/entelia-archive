@@ -35,6 +35,8 @@ export const inspect = defineAgent({
 if (import.meta.main) {
   const at = process.argv.indexOf("--url");
   const url = at > 0 ? process.argv[at + 1] : "http://127.0.0.1:8080";
+  const named = process.argv.indexOf("--worker-id");
+  const workerId = named > 0 ? process.argv[named + 1] : undefined;
   console.log(`survey-inspect: typescript worker -> ${url}`);
-  await new Worker({ url, agents: [inspect], effects: [measure], pollWait: 2 }).run();
+  await new Worker({ url, agents: [inspect], effects: [measure], pollWait: 2, workerId }).run();
 }

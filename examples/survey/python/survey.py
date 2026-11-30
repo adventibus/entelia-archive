@@ -54,9 +54,10 @@ class Survey(Agent):
 async def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", default="http://127.0.0.1:8080")
+    parser.add_argument("--worker-id", default=None)
     args = parser.parse_args()
     print(f"survey: python worker -> {args.url}", flush=True)
-    await Worker(args.url, agents=[Survey], poll_wait=2).run()
+    await Worker(args.url, agents=[Survey], poll_wait=2, worker_id=args.worker_id).run()
 
 
 if __name__ == "__main__":

@@ -91,6 +91,14 @@ async with Runtime(".entelia", agents=[Add, Total], effects=[add]) as rt:  # eng
     ...
 ```
 
+## Demos (0.0.3)
+
+Recorded in the console of a standalone deployment (`scripts/record_demos.py`):
+
+- [Quickstart](https://github.com/kimGreg/entelia/releases/download/v0.0.3/entelia-quickstart.mp4): a run that spawns, joins, asks a person and finishes; the effect journal, the registry, workers and processes.
+- [One run, three languages](https://github.com/kimGreg/entelia/releases/download/v0.0.3/entelia-survey-three-languages.mp4): Python, TypeScript and Rust workers; the Rust worker dies mid-state, the Runtime Manager restarts it, the run completes.
+- [An LLM agent](https://github.com/kimGreg/entelia/releases/download/v0.0.3/entelia-llm-agent.mp4): `LlmAgent` on openai/gpt-oss-20b calling effects as tools, every turn and call journaled.
+
 ## Running it
 
 | | How |
