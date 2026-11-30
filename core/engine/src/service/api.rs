@@ -3,7 +3,7 @@
 
 use super::{fail, now, Fail, Session, Svc};
 use axum::body::Bytes;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -140,17 +140,17 @@ async fn root() -> Response {
     Json(json!({"engine": "entelia-engine", "api": "/api", "worker": "/v3"})).into_response()
 }
 
-async fn processes(State(svc): State<Svc>, h: HeaderMap) -> Response {
-    proxy(svc, h, axum::http::Method::GET, String::new(), Bytes::new()).await
+async fn processes(State(svc): State<Svc>, h: HeaderMap, RawQuery(query): RawQuery) -> Response {
+    proxy(svc, h, axum::http::Method::GET, String::new(), query, Bytes::new()).await
 }
 
-async fn process_action(State(svc): State<Svc>, h: HeaderMap, method: axum::http::Method, Path(rest): Path<String>, b: Bytes) -> Response {
-    proxy(svc, h, method, rest, b).await
+async fn process_action(State(svc): State<Svc>, h: HeaderMap, method: axum::http::Method, Path(rest): Path<String>, RawQuery(query): RawQuery, b: Bytes) -> Response {
+    proxy(svc, h, method, rest, query, b).await
 }
 
 /// The attached runtime manager's process API, through the engine: the app talks to one origin,
 /// under the engine's token.
-async fn proxy(svc: Svc, h: HeaderMap, method: axum::http::Method, rest: String, bytes: Bytes) -> Response {
+async fn proxy(svc: Svc, h: HeaderMap, method: axum::http::Method, rest: String, query: Option<String>, bytes: Bytes) -> Response {
     if let Err(f) = auth(&svc, &h) {
         return reply(Err(f));
     }
@@ -171,7 +171,11 @@ async fn proxy(svc: Svc, h: HeaderMap, method: axum::http::Method, rest: String,
     if !allowed {
         return reply(Err(fail(404, "not_found", "no such process route")));
     }
-    let url = if rest.is_empty() { format!("{base}/runtime/processes") } else { format!("{base}/runtime/processes/{rest}") };
+    let mut url = if rest.is_empty() { format!("{base}/runtime/processes") } else { format!("{base}/runtime/processes/{rest}") };
+    // the query passes through as given (`lines` for logs), but only plain key=value pairs
+    if let Some(q) = query.filter(|q| q.chars().all(|c| c.is_ascii_alphanumeric() || "=&_-.%".contains(c))) {
+        url = format!("{url}?{q}");
+    }
     let found = blocking(move || {
         let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(30)).build();
         let request = agent.request(method.as_str(), &url).set("content-type", "application/json");
@@ -456,7 +460,20 @@ async fn events(State(svc): State<Svc>, h: HeaderMap, Query(q): Query<BTreeMap<S
     if let Err(f) = auth(&svc, &h) {
         return reply(Err(f));
     }
-    let since: u64 = h.get("last-event-id").and_then(|v| v.to_str().ok()).and_then(|s| s.parse().ok()).or_else(|| q.get("since").and_then(|s| s.parse().ok())).unwrap_or(0);
+    // `since=latest`: from the newest event on (a client that has just loaded its pages follows
+    // only what happens next, without reading the history)
+    let latest = || {
+        let svc = svc.clone();
+        async move { blocking(move || svc.events_head()).await }
+    };
+    let since: u64 = match h.get("last-event-id").and_then(|v| v.to_str().ok()).and_then(|s| s.parse().ok()) {
+        Some(n) => n,
+        None if q.get("since").map(String::as_str) == Some("latest") => match latest().await {
+            Ok(n) => n,
+            Err(f) => return reply(Err(f)),
+        },
+        None => q.get("since").and_then(|s| s.parse().ok()).unwrap_or(0),
+    };
     let run = q.get("run").cloned();
     let sse = h.get("accept").and_then(|v| v.to_str().ok()).is_some_and(|a| a.contains("text/event-stream"));
     if sse {

@@ -118,3 +118,15 @@ def test_the_runtime_routes_accept_only_an_origin_and_the_process_api(engine):
     assert httpx.post(f"{engine}/api/runtime/processes/a/delete", headers=h).status_code == 404
     assert httpx.get(f"{engine}/api/runtime/processes/a%3Fx/logs", headers=h).status_code == 404
     assert httpx.post(f"{engine}/api/runtime/processes/a/stop", headers=h).status_code == 502  # nobody listens
+
+
+def test_since_latest_gives_the_head_without_the_history(engine):
+    h = auth()
+    httpx.post(engine + "/v3/sessions", headers=h, json={"protocol": ["3"], "worker_id": "hd", "publish": [AGENT], "serves": []})
+    httpx.post(engine + "/api/runs", headers=h, json={"agent": "h:one", "run": "hd1"})
+    everything = httpx.get(f"{engine}/api/events", headers=h, params={"since": 0}).json()
+    head = httpx.get(f"{engine}/api/events", headers=h, params={"since": "latest"}).json()
+    assert head["items"] == [] and head["next"] == everything["items"][-1]["seq"]
+    httpx.post(engine + "/api/runs", headers=h, json={"agent": "h:one", "run": "hd2"})
+    after = httpx.get(f"{engine}/api/events", headers=h, params={"since": head["next"]}).json()
+    assert after["items"] and all(e["seq"] > head["next"] for e in after["items"])

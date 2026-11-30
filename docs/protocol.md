@@ -299,7 +299,7 @@ Lists answer `{items, next}` (`?cursor=`); errors answer `{"error": {"code", "me
 | `POST /api/runs/{run}/answer` | `{invocation, answer, operation?}` for an open `human:ask` task |
 | `GET /api/invocations?run=&status=`, `GET /api/tasks` | journal records across runs; open tasks for people |
 | `GET /api/workers` | sessions: what they serve, last beat |
-| `GET /api/events?since=&run=&wait=` | the event stream: server-sent events (`Accept: text/event-stream`, `Last-Event-ID`) or long-poll JSON |
+| `GET /api/events?since=&run=&wait=` | the event stream: server-sent events (`Accept: text/event-stream`, `Last-Event-ID`) or long-poll JSON; `since=latest` starts at the newest event (`{items: [], next: <head>}` without waiting), so a client loads its pages, then follows from there |
 | `GET /api/objects?ref=` | an object's content, for operators |
 | `POST /api/runtime`, `GET /api/runtime/processes…`, `POST /api/runtime/processes/{name}/{start\|stop\|restart}` | a runtime manager attaches (every 10 s; lapses after 30 s); its process API through the engine |
 

@@ -329,6 +329,11 @@ impl Service {
     }
 
     /// Events after `since` (all, or one run's), at most `limit`.
+    /// The newest event's number (0 before any).
+    pub fn events_head(&self) -> Result<u64, Fail> {
+        Ok(self.store.read(|tx| tx.meta_get("ev3_seq"))?.and_then(|s| s.parse().ok()).unwrap_or(0))
+    }
+
     pub fn events(&self, since: u64, run: Option<&str>, limit: usize) -> Result<Vec<Value>, Fail> {
         let rows = match run {
             Some(r) => self.store.read({
