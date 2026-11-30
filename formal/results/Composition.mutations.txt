@@ -1,0 +1,6 @@
+DETECTED an exit transition drops its own actions when it is flattened: SameTrace fails in run 'nested-two-calls-depth-two' (Invariant SameTrace is violated)
+DETECTED entering a call state does not descend into the subgraph: FlatIsPlain fails in run 'nested-two-calls-depth-two' (Invariant FlatIsPlain is violated)
+DETECTED both call sites share one copy of the subgraph: CallSitesDistinct fails in run 'nested-two-calls-depth-two' (Invariant CallSitesDistinct is violated)
+DETECTED reaching FIN leaves the flat agent at its last state: SamePosition fails in run 'nested-two-calls-depth-two' (Invariant SamePosition is violated)
+DETECTED an exit never unwinds more than one level: reach:Unwound fails in run 'nested-two-calls-depth-two' (the model never reaches this state)
+SUMMARY 5 of 5 mutations detected

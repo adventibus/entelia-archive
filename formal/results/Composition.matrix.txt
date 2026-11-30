@@ -1,0 +1,4 @@
+PASS Composition nested-two-calls-depth-two 19 distinct states found
+PASS Composition reach Unwound nested-two-calls-depth-two: shortest trace 6 states (5 transitions)
+PASS Composition reach SecondCall nested-two-calls-depth-two: shortest trace 11 states (10 transitions)
+SUMMARY 1 of 1 runs passed, 2 of 2 reach checks passed, 19 distinct states in total

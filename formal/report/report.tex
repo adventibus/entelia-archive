@@ -1,0 +1,664 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=22mm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{ltablex}
+\keepXColumns
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage{float}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,calc,backgrounds}
+\usepackage[hidelinks]{hyperref}
+
+\setlist{nosep,leftmargin=1.4em}
+\captionsetup{font=small,labelfont=bf}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\prop}[1]{\textsf{#1}}
+
+% One accent; everything else is ink and grey.
+\definecolor{ink}{HTML}{1D1D1F}
+\definecolor{mute}{HTML}{6E6E73}
+\definecolor{rule}{HTML}{C7C7CC}
+\definecolor{fill}{HTML}{F2F2F7}
+\definecolor{accent}{HTML}{0A60D0}
+\tikzset{
+  >={Stealth[length=2.2mm]},
+  every picture/.style={line width=0.6pt, font=\small},
+  box/.style={draw=ink, rounded corners=2pt, align=center, inner sep=4pt, fill=white},
+  soft/.style={draw=rule, rounded corners=3pt, fill=fill},
+  st/.style={draw=ink, rounded corners=6pt, minimum height=7mm, minimum width=12mm, align=center, fill=white},
+  term/.style={st, fill=fill},
+  key/.style={draw=accent, line width=1pt},
+  note/.style={font=\footnotesize, text=mute, align=center},
+  lbl/.style={font=\footnotesize, fill=white, inner sep=1.5pt},
+}
+
+% Numbers come from the TLC output in ../results (written by the last run).
+\input{../results/numbers.tex}
+
+\title{The entelia Execution Model\\[2pt]\large Specification and bounded verification with TLA\textsuperscript{+} and TLC}
+\author{entelia \code{formal/}}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+entelia runs agents as durable state machines on one engine. This report states the execution
+model of protocol~3 --- how an agent's graph is executed, how its steps commit, how its effects
+reach the outside world, and what happens when workers, messages or the engine fail --- and
+checks it with the TLC model checker (TLA\textsuperscript{+} release v1.7.4, pinned by SHA-256).
+In every instance checked, all \NumSafetyProps{} safety properties hold, including refinement
+of an abstract kernel \code{reduce()}; liveness holds under stated fairness assumptions; subgraph
+flattening preserves behaviour; and all \NumMutTotal{} deliberately planted bugs are caught. The
+results are bounded (Section~\ref{sec:results}) and describe the planned design, not today's
+code. Three design points need a decision (Section~\ref{sec:findings}).
+\end{abstract}
+
+\tableofcontents
+
+%======================================================================
+\section{The execution model}
+%======================================================================
+
+\subsection{Architecture}
+The engine owns all state and all control flow; workers own only computation and contact with
+the outside world. An \emph{agent worker} runs one state's handler when the engine hands it a
+task and returns an outcome. An \emph{effect worker} performs one effect invocation when the
+engine hands it one. Neither keeps state between tasks. The \emph{kernel} is the engine's pure
+part: given the graph, an agent's record and an event, it decides the next record and the intents
+to carry out (\code{reduce}). Figure~\ref{fig:arch} shows the parts and the only paths between
+them.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+  \node[box, minimum width=36mm, minimum height=9mm] (kernel) at (0,0) {\textbf{Kernel}\\\footnotesize\code{reduce(graph, record, event)}};
+  \node[box, minimum width=36mm] (sched) at (0,-1.35) {Scheduler\\\footnotesize leases, epochs, queue};
+  \node[box, minimum width=36mm] (journal) at (0,-2.6) {Effect journal\\\footnotesize invocations, epochs};
+  \node[box, minimum width=36mm] (link) at (0,-3.85) {Linker\\\footnotesize pinned versions};
+  \begin{scope}[on background layer]
+    \node[soft, fit=(kernel)(link), inner sep=3.5mm, label={[note]above:engine (\code{entelia-engine})}] (engine) {};
+  \end{scope}
+  \node[box, minimum width=28mm, minimum height=26mm] (store) at (5.6,-1.35) {\textbf{Store}\\[3pt]\footnotesize records, promises\\\footnotesize join snapshots\\\footnotesize inboxes, signal queues\\\footnotesize link table};
+  \node[box, minimum width=28mm] (aw) at (-5.6,-1.35) {Agent workers\\\footnotesize run handlers};
+  \node[box, minimum width=28mm] (ew) at (-5.6,-3.85) {Effect workers\\\footnotesize run effects};
+  \node[box, minimum width=28mm, fill=fill] (world) at (5.6,-5.8) {Outside world\\\footnotesize APIs, files, models};
+  \node[box, minimum width=30mm, fill=fill] (obj) at (0,-5.8) {Object storage\\\footnotesize arguments, results};
+  \draw[<->, key] (engine.east |- store) -- node[lbl, above]{one transaction} (store.west);
+  \draw[->] ($(aw.east)+(0,1.5mm)$) -- node[lbl, above]{pull task} ($(engine.west |- aw.east)+(0,1.5mm)$);
+  \draw[<-] ($(aw.east)+(0,-1.5mm)$) -- node[lbl, below]{outcome} ($(engine.west |- aw.east)+(0,-1.5mm)$);
+  \draw[->] ($(ew.east)+(0,1.5mm)$) -- node[lbl, above]{pull invocation} ($(engine.west |- ew.east)+(0,1.5mm)$);
+  \draw[<-] ($(ew.east)+(0,-1.5mm)$) -- node[lbl, below]{report} ($(engine.west |- ew.east)+(0,-1.5mm)$);
+  \draw[<->, dashed, mute] (aw.west) -- ++(-4mm,0) |- node[lbl, pos=0.75, below]{data by \code{\$ref}} (obj.west);
+  \draw[<->, dashed, mute] (ew.south) |- ($(obj.west)+(0,2mm)$);
+  \draw[->, dashed] (ew.south) ++(2mm,0) -- ++(0,-2.6) -| node[lbl, pos=0.25, below]{the only contact with the outside world} (world.south);
+\end{tikzpicture}
+\caption{Architecture. Solid: the control plane. Workers pull work from the engine and report
+back; only the engine writes the store, in one transaction per decision. Dashed grey: the data
+plane. Arguments and results are objects in storage, passed by reference under grants the engine
+signs. Only effect workers touch the outside world.}
+\label{fig:arch}
+\end{figure}
+
+\subsection{Agents are graphs}
+An agent is a graph $G = (S, s_0, \Sigma, H, J, T)$: states $S$ with an entry state $s_0$,
+outcomes $\Sigma$, a handler $H(s)$, a readiness condition $J(s)$ and transitions
+$T(s, o) = (\mathit{target}, \mathit{actions})$. A \emph{state} is the unit of execution and of
+checkpointing. Its handler is pure computation over a frozen view of the agent's promises; it
+returns an \emph{outcome}, never a next state, and the engine looks the outcome up in the graph.
+The transition's \emph{actions} create durable intents: emit an effect, spawn a child agent, start
+a timer, signal a child, or request cancellation. Waiting is not a node: it is the readiness
+condition of the next state (Figure~\ref{fig:anatomy}). A graph therefore has exactly two kinds of
+element, states and transitions, and no Compute, Start or Await node types.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+  \node[st, minimum width=36mm, minimum height=22mm] (s) at (0,0) {};
+  \node[font=\bfseries\small, anchor=north west] at ($(s.north west)+(2mm,-1.2mm)$) {state $s$};
+  \node[anchor=north west, align=left, font=\footnotesize] at ($(s.north west)+(2mm,-6mm)$)
+    {readiness $J(s)$: \textcolor{mute}{a join}\\[1pt] handler $H(s)$: \textcolor{mute}{pure,}\\ \textcolor{mute}{returns an outcome $o$}};
+  \node[st, minimum width=22mm] (t1) at (7.2,0.55) {state $s'$};
+  \node[term, minimum width=22mm] (fin) at (7.2,-0.75) {\code{FIN}};
+  \draw[->, key] (s.east |- t1) -- node[lbl, above]{outcome $o_1$ / actions} (t1.west);
+  \draw[->] (s.east |- fin) -- node[lbl, below]{outcome $o_2$ / actions} (fin.west);
+  \node[note, align=left, anchor=north west] at (2.3,-1.35) {actions: emit, spawn, timer, signal, cancel};
+\end{tikzpicture}
+\caption{Anatomy of a state. Readiness decides \emph{when} the handler may run; the outcome selects
+a transition; the transition's actions are what the commit stores as intents.}
+\label{fig:anatomy}
+\end{figure}
+
+Figure~\ref{fig:graphB} is the graph of instance B: a fan-out of three effects and a timer, a
+join that needs two successes or the deadline, a loop that starts the next round while the
+previous round's effects finish in the background, and a final transition after which the agent
+cancels what is still open.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+  \node[st] (p) at (0,0) {\code{p}\\\footnotesize\textcolor{mute}{Ready}};
+  \node[st] (w) at (6,0) {\code{w}\\\footnotesize\textcolor{mute}{Quorum(2, x) $\vee$ deadline dl}};
+  \node[term] (fin) at (10,0) {\code{FIN}};
+  \draw[<-] (p.west) -- ++(-6mm,0);
+  \draw[->, key] (p) -- node[lbl, above]{\code{fan}} node[lbl, below, align=center]{\footnotesize emit \code{e1}$\times$2, \code{e2} $\to$ \code{x}\\\footnotesize timer $\to$ \code{dl}} (w);
+  \draw[->] (w.north) to[bend right=25] node[lbl, above]{\code{again}} (p.north);
+  \draw[->] (w) -- node[lbl, above]{\code{done}} (fin);
+\end{tikzpicture}
+\caption{Instance B. \code{x} and \code{dl} are bindings: a transition binds them to the promises
+it creates and the join of \code{w} reads them. The compiler checks that every name a join reads
+is bound on every path into that state.}
+\label{fig:graphB}
+\end{figure}
+
+\subsection{Promises and joins}
+Every effect, child and timer an agent starts is a \emph{promise}, owned by that agent and
+identified by $\langle$agent, committed step, action index, item index$\rangle$. The id depends
+only on the committed transition, never on the attempt, so a retried step can never create a
+second copy. Figure~\ref{fig:promise} shows an effect promise's life; the three settled statuses
+are final.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+  \node[st] (pend) at (0,0) {pending};
+  \node[st] (run) at (3.2,0) {running};
+  \node[st] (retry) at (3.2,-1.9) {retry};
+  \node[st] (unk) at (7.0,-1.9) {Unknown};
+  \node[term, minimum width=20mm] (ok) at (10.8,0.55) {ok};
+  \node[term, minimum width=20mm] (fail) at (10.8,-0.35) {fail};
+  \node[term, minimum width=20mm] (can) at (10.8,-1.25) {cancelled};
+  \begin{scope}[on background layer]
+    \node[soft, fit=(ok)(can), inner sep=2.5mm, label={[note]above:settled (final)}] (set) {};
+  \end{scope}
+  \draw[<-] (pend.west) -- ++(-6mm,0) node[left, note]{commit};
+  \draw[->, key] (pend) -- node[lbl, above]{dispatch} (run);
+  \draw[->] (run.south) -- node[lbl, right, align=left]{\footnotesize lost,\\[-1pt]\footnotesize repeatable} (retry.north);
+  \draw[->] (retry.west) to[out=150, in=210] node[lbl, left]{\footnotesize new epoch} (run.west);
+  \draw[->] (run.south east) -- node[lbl, above right, align=left, pos=0.6]{\footnotesize lost,\\[-1pt]\footnotesize non-repeatable} (unk.north west);
+  \draw[->, key] (run.east) -- node[lbl, above]{report of the current epoch} (run.east -| set.west);
+  \draw[->] (unk.east) -- node[lbl, above]{reconcile} (unk.east -| set.west);
+  \draw[->, dashed] (pend.south) |- node[lbl, pos=0.75, below]{cancel, KILL, termination (from any open status)} ($(set.south)+(0,-0.45)$) -- (set.south);
+\end{tikzpicture}
+\caption{Effect promise statuses. A report settles a promise only for the current invocation
+epoch. Only repeatable effects are retried; a lost non-repeatable invocation becomes Unknown and is
+never re-run automatically; reconciling asks the provider whether it ran (ok or fail). A timer goes
+from pending to ok when it fires; a child's promise settles when the child ends.}
+\label{fig:promise}
+\end{figure}
+
+A \emph{join} is the readiness condition of a state. It reads the promises bound to its names and
+never consumes or cancels them, so a result can be read by any number of later joins.
+
+\smallskip
+\begin{tabularx}{\linewidth}{@{}lL@{}}
+\toprule
+Join & Ready when \\
+\midrule
+\code{Ready} & always \\
+\code{All(names)} & every promise is settled (an empty set is ready) \\
+\code{Any(names)} & at least one promise is settled \\
+\code{First(names)} & one promise is ok, or all are settled (none can succeed any more) \\
+\code{Quorum(q, names)} & $q$ promises are ok, or too few remain open to reach $q$ \\
+\code{Message} & the inbox is not empty \\
+$\ldots \vee$ \code{Deadline(dl)} & additionally, when the timer bound to \code{dl} has fired \\
+\bottomrule
+\end{tabularx}
+
+\smallskip\noindent
+Readiness is monotone: promises only move toward settled, and an inbox only shrinks by the agent's
+own commit. A state that was ready therefore stays ready until it commits.
+
+\subsection{One step: commit before launch}
+Figure~\ref{fig:step} is one step of one agent and the effect it emits. Two planes are kept
+apart. The \emph{control plane} goes through the engine: leases, outcomes, the commit, the
+invocation (key, epoch, grant) and the report. The \emph{data plane} does not: arguments above
+64~KiB and every result are objects in storage, passed by reference (\code{\$ref}) under grants
+the engine signs, so the engine never carries a large payload.
+
+The first time the join is ready, the engine \emph{freezes} a JoinSnapshot: the statuses the
+handler will see and the messages it will consume. It leases the step to an agent worker under a
+new \emph{epoch}. The worker runs the handler on the snapshot, writes large arguments as objects,
+and reports an outcome, the next context and the arguments (inline, or as references). The engine
+accepts the report only if it is for the agent's current step and the current lease epoch, and
+then commits, in one transaction, everything the transition does. Only then does the invocation
+exist for an effect worker to pull. There is no direct call from the agent worker to the effect
+worker: by the time the effect may launch, the handler has finished and its transition has
+committed. (Protocol~2's direct agent-to-effect data plane is exactly the ``launch before commit''
+bug of Section~\ref{sec:results}, and protocol~3 drops it.)
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[x=1mm,y=1mm]
+  \foreach \x/\n in {0/Agent worker, 40/Engine, 80/Store, 116/Objects, 152/Effect worker}
+    { \node[box, minimum width=22mm] at (\x,0) {\n}; \draw[rule, line width=0.6pt] (\x,-4) -- (\x,-139); }
+  \node[note] at (40,-142) {control plane};
+  \node[note] at (116,-142) {data plane};
+  \newcommand{\msg}[5][]{\draw[->,#1] (#2,#4) -- node[lbl, above]{\footnotesize #5} (#3,#4);}
+  \newcommand{\dat}[4]{\draw[->, dashed, mute] (#1,#3) -- node[lbl, above]{\footnotesize #4} (#2,#3);}
+  \node[box, font=\footnotesize] at (40,-10) {join ready: freeze};
+  \msg{40}{80}{-17}{store JoinSnapshot}
+  \msg{40}{0}{-25}{lease: step $k$, epoch $e$, snapshot}
+  \node[box, font=\footnotesize] at (0,-33) {run handler};
+  \dat{0}{116}{-41}{large arguments: write object, get \code{\$ref}}
+  \msg{0}{40}{-49}{outcome $o$, context $c$, arguments or \code{\$ref}}
+  \node[box, font=\footnotesize, align=center] at (40,-58) {accept only if step $=k$,\\ epoch $=e$, agent active};
+  \msg[key]{40}{80}{-68}{\textbf{commit (one transaction)}}
+  \node[note, anchor=north west, align=left] at (82,-70) {step $k{+}1$, context, promises,\\ invocation intents, bindings,\\ children, signals, messages};
+  \msg{152}{40}{-90}{long-poll for an invocation}
+  \msg{40}{152}{-97}{invocation: key, epoch 1, grant, arguments or \code{\$ref}}
+  \dat{116}{152}{-104}{read arguments}
+  \node[box, font=\footnotesize] at (152,-111) {run effect};
+  \dat{152}{116}{-118}{write result object}
+  \msg{152}{40}{-125}{report: status, result \code{\$ref}, epoch 1}
+  \msg{40}{80}{-131}{settle promise}
+  \dat{116}{0}{-137}{a later handler reads the result by \code{\$ref}}
+\end{tikzpicture}
+\caption{One step. Solid arrows are the control plane (through the engine); dashed arrows are the
+data plane (objects in storage, by reference). \emph{Commit before launch}: for every transition
+$T$ and its effects $E_T$, $\mathrm{Commit}(T) \prec \mathrm{Launch}(E_T)$. A crash before the
+commit loses nothing durable (the step runs again on the same snapshot; an orphaned argument object
+is never referenced); a crash after it loses no intent.}
+\label{fig:step}
+\end{figure}
+
+\subsection{Effects and invocation policies}
+An effect declares how a repeat may be sent. The engine journals every invocation under an epoch
+and decides recovery from the policy alone.
+
+\smallskip
+\begin{tabularx}{\linewidth}{@{}lLL@{}}
+\toprule
+Policy & Meaning & When an invocation is lost \\
+\midrule
+\code{read\_only} & changes nothing outside & retry under a new epoch \\
+\code{idempotent} & repeating has the same outside result & retry \\
+\code{deduplicated} & the provider applies one key once; the key is the promise id & retry with the same key \\
+\code{non\_repeatable} & must not be sent twice & Unknown; reconcile by asking the provider; never re-run automatically \\
+\bottomrule
+\end{tabularx}
+
+\smallskip\noindent
+Every effect symbol is resolved to a version when the run starts (eager linking), and that version
+is used for every launch in the run. Workspace authority is checked at dispatch: the effect's need
+must be within what its owner and every ancestor are allowed, and a child never has more than its
+parent.
+
+\subsection{Signals, ownership and termination}
+Signals are queued durably and applied one at a time, serialised with commits, so a signal never
+lands in the middle of a commit. Figure~\ref{fig:life} shows an agent's life.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+  \node[term] (abs) at (0,0) {absent};
+  \node[st] (act) at (3.0,0) {active};
+  \node[st] (stop) at (5.6,1.6) {stopped};
+  \node[st] (term) at (7.6,0) {terminating};
+  \node[term] (done) at (11.6,0) {done};
+  \node[term] (kill) at (11.6,-2.05) {killed};
+  \draw[->] (abs) -- node[lbl, below]{spawn} (act);
+  \draw[->] (act) to[bend left=18] node[lbl, above left]{STOP} (stop);
+  \draw[->] (stop) to[bend left=18] node[lbl, below right]{CONT} (act);
+  \draw[->] (stop) -- node[lbl, above right]{TERM} (term);
+  \draw[->] (act) -- node[lbl, below]{\code{FIN} or TERM} (term);
+  \draw[->, key] (term) -- node[lbl, above]{all owned settled} (done);
+  \draw[->] ($(act.north west)+(2mm,0)$) to[out=120, in=180, looseness=5] node[lbl, above left]{commit} ($(act.west)+(0,1.5mm)$);
+  \draw[dashed] (act.south) -- ++(0,-1.7) coordinate (k1);
+  \draw[dashed] (term.south) -- (term.south |- k1);
+  \draw[->, dashed] (k1) -- node[lbl, below, pos=0.5]{KILL (from any live status, with the whole subtree)} (kill.west);
+\end{tikzpicture}
+\caption{Agent life. Reaching \code{FIN} or receiving TERM cancels what the agent owns (effects and
+timers settle cancelled; children receive TERM), and the agent is done when everything it owns has
+settled. KILL (dashed; from any live status) ends the agent and its whole subtree in one
+transaction. When an agent ends, its spawn promise in the parent settles in the same transaction,
+so no child outlives its owner.}
+\label{fig:life}
+\end{figure}
+
+\subsection{Failure model}
+Each of the following may happen at any point, and the model checks them in every order: a lease
+expires while its worker is still alive; an agent worker crashes before reporting; an effect
+worker crashes, or is declared lost while still running (a \emph{zombie}); a report is lost,
+duplicated, delayed or reordered; a stale result arrives after a newer attempt; the engine crashes
+(the store survives, leases are lost) and recovers; a signal races a commit; a timer races a
+completion; an effect runs and its worker crashes before reporting. Recovery is not a fault: a
+lease whose attempt is gone times out, and an invocation whose worker and report are gone is given
+up according to its policy.
+
+\subsection{Subgraphs}
+A subgraph is a compile-time construct. A call state names a subgraph and maps the subgraph's exit
+outcomes to its own transitions. The compiler flattens: a flat state is the path of call states
+down to a plain state, and an exit becomes one flat transition whose actions are the exit's actions
+followed by the caller's, committed together (Figure~\ref{fig:flat}). The kernel never sees a call.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+  \node[note, anchor=east] at (-0.8,0) {nested};
+  \node[st] (n0) at (0,0) {\code{n0}};
+  \node[st, dashed] (c1) at (2.2,0) {\code{call1}\\[-1pt]\footnotesize\textcolor{mute}{calls S}};
+  \node[st] (n1) at (4.6,0) {\code{n1}};
+  \node[st, dashed] (c2) at (6.8,0) {\code{call2}\\[-1pt]\footnotesize\textcolor{mute}{calls S}};
+  \node[term] (f) at (9.0,0) {\code{FIN}};
+  \draw[->] (n0) -- (c1); \draw[->] (c1) -- node[lbl, above]{ok} (n1); \draw[->] (n1) -- (c2); \draw[->] (c2) -- (f);
+  \node[st] (u0) at (1.2,-1.7) {\code{u0}};
+  \node[st, dashed] (u1) at (3.2,-1.7) {\code{u1}\\[-1pt]\footnotesize\textcolor{mute}{calls T}};
+  \node[st] (t0) at (5.4,-1.7) {\code{t0}};
+  \draw[->] (u0) -- node[lbl, above]{a} (u1); \draw[->] (u1) -- (t0);
+  \begin{scope}[on background layer]
+    \node[soft, fit=(u0)(t0), inner sep=2mm] (S) {};
+  \end{scope}
+  \node[note, anchor=west] at (S.east) {S, then T};
+  \node[note, anchor=east] at (-0.8,-3.5) {flat};
+  \node[st] (a) at (1.2,-3.5) {\code{call1/u1/t0}};
+  \node[st] (b) at (8.4,-3.5) {\code{n1}};
+  \draw[->, key] (a) -- node[lbl, above]{\code{z}: emit \code{et}, \code{es}, \code{ec} in one commit} (b);
+\end{tikzpicture}
+\caption{Flattening. Exiting T, then S, then taking \code{call1}'s \code{ok} edge is a single flat
+transition carrying the three exits' actions in order. The two calls of S become different flat
+states (\code{call1/\ldots} and \code{call2/\ldots}) and so get different promise ids.}
+\label{fig:flat}
+\end{figure}
+
+%======================================================================
+\section{How it is verified}
+%======================================================================
+
+\subsection{What a result means}
+\begin{description}
+\item[TLC passes.] TLC explored every ordering of the modelled steps in the stated instance and
+  found no reachable state or step that breaks a property. The state count is the size of that
+  search, not a count of real runs. Larger instances are not covered.
+\item[Invariant.] A predicate true in every reachable state.
+\item[Action property.] A condition every single step satisfies (\code{[][A]\_vars}).
+\item[Liveness.] Something eventually happens (\code{P \textasciitilde> Q}: whenever $P$, then $Q$ now or later).
+\item[Fairness.] The assumption that a step which stays possible is eventually taken (weak fairness).
+\item[Refinement.] Every behaviour of the detailed machine is a behaviour of a simpler
+  specification, under a mapping of states.
+\item[Mutation detected.] A plausible bug was planted in a copy of the model and the named property
+  failed on it, showing that the property can fail.
+\end{description}
+
+\subsection{The specifications}
+The specifications are in \code{formal/specs/}.
+
+\smallskip
+\begin{tabularx}{\linewidth}{@{}lL@{}}
+\toprule
+Module & Content \\
+\midrule
+\code{Graph.tla} & graph syntax, the compiler's checks (definite binding, authority narrowing), the instance graphs \\
+\code{Execution.tla} & the machine of Section~1 with every safety property; the checked spec \\
+\code{Refinement.tla} & the abstract kernel the machine must implement \\
+\code{Recovery.tla} & fairness assumptions and liveness properties \\
+\code{Composition.tla} & a nested call-stack interpreter and the flat graph, run in lockstep \\
+\bottomrule
+\end{tabularx}
+
+\medskip\noindent
+In \code{Execution.tla} the state is partitioned as in the real system. The \emph{store} (agent
+records, snapshots, promises, bindings, inboxes, signal queues, link table) survives an engine
+crash; \emph{volatile} state (whether the engine is up, who holds a lease) does not; \emph{worker
+tasks and reports in flight} live outside the engine and survive it, stale and duplicate ones
+included; and \emph{history} variables (commits, launches, consumptions, executions in the outside
+world, faults) are written only for the properties and never read by a step. A handler is modelled
+as a free choice of any declared outcome and any context, so every handler is covered.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+  \node[box, minimum width=50mm, align=left] (c) at (0,0) {\textbf{Execution} (concrete)\\[2pt]
+    \footnotesize workers, leases, epochs, reports,\\ \footnotesize crashes, retries, the journal,\\
+    \footnotesize statuses pending, running, retry, Unknown};
+  \node[box, minimum width=50mm, align=left] (a) at (9,0) {\textbf{Kernel} (abstract)\\[2pt]
+    \footnotesize KStep: an atomic commit, only when ready\\ \footnotesize KEnv: settle open promises,\\
+    \footnotesize allowed life edges, deliver messages};
+  \draw[->, key] (c) -- node[lbl, above]{refines} node[lbl, below, align=center]{\footnotesize the four open\\ \footnotesize statuses $\mapsto$ open} (a);
+\end{tikzpicture}
+\caption{Refinement. A commit maps to KStep; every other step maps to KEnv or to no change. The
+check shows that no failure ever lets an agent move without a ready join, take an undeclared edge,
+split a commit, change a settled promise or leave an ended state.}
+\label{fig:refine}
+\end{figure}
+
+\subsection{Properties}
+\begin{tabularx}{\linewidth}{@{}lL@{}}
+\toprule
+Property & Guarantee \\
+\midrule
+\prop{TypeOK} & every variable has a value of its declared kind \\
+\prop{SingleState} & at most one attempt per agent can still commit \\
+\prop{ValidTransition} & every commit takes a declared outcome along a graph edge \\
+\prop{UniqueCommit} & one commit per (agent, step); steps are dense \\
+\prop{LeaseFencing} & only the current lease holder's attempt commits \\
+\prop{ContextAtomicity} & step, context and the transition's intents change in one step \\
+\prop{NoPhantomEffect} & every launched effect is a committed intent (commit before launch) \\
+\prop{NoLostIntent} & every committed transition's intents are in the store \\
+\prop{PromiseIntegrity} & a settled promise never changes \\
+\prop{JoinStability} & a frozen snapshot is never recomputed within its step \\
+\prop{CommitUsesFrozenSnapshot} & the handler saw the frozen snapshot \\
+\prop{NoLostMessage} & a sent message is queued, in the inbox, or consumed \\
+\prop{NoDuplicateConsumption} & a message is consumed at most once \\
+\prop{TerminalIsolation} & an ended agent never moves and gets nothing new \\
+\prop{ResultIntegrity} & a reported or reconciled result comes from an execution \\
+\prop{ChildOwnership} & a live child has a live owner and an open spawn promise \\
+\prop{BindingStability}, \prop{LinkPinned} & every launch uses the version pinned at run start, which never changes \\
+\prop{ResourceAuthority} & an effect runs only with authority its owner and every ancestor hold \\
+\prop{AtMostOnce} & a deduplicated or non-repeatable effect is applied outside at most once \\
+\prop{NoAutoRerun} & a non-repeatable effect is invoked at most once \\
+\prop{ReconcileTruth} & ``did not run'' is true when concluded and stays true \\
+\prop{Refines} & the machine implements the abstract kernel (Figure~\ref{fig:refine}) \\
+\midrule
+\prop{RunnableRuns} & a runnable agent eventually commits its step (or is stopped or ended) \\
+\prop{IntentDispatched} & a committed intent is eventually dispatched \\
+\prop{EffectSettles} & a launched effect eventually settles (retried or reconciled) \\
+\prop{TerminationCompletes} & a terminating agent eventually terminates \\
+\prop{RootEnds} & the root eventually ends (graphs that always reach \code{FIN}) \\
+\midrule
+\prop{SamePosition}, \prop{SameTrace} & flat and nested execution agree on position, handlers, outcomes and actions \\
+\prop{FlatIsPlain}, \prop{CallSitesDistinct} & the kernel sees only plain states; each call site is its own copy \\
+\bottomrule
+\end{tabularx}
+
+%======================================================================
+\section{Results}\label{sec:results}
+%======================================================================
+Tool: TLC 2.19 from \code{tla2tools.jar} of TLA\textsuperscript{+} release v1.7.4 (SHA-256
+\code{936a2620\ldots0e88}), Java 25, run through the \code{agent-formal-verify} plugin's matrix and
+mutation runners. The TLC output behind every number is in \code{formal/results/}.
+
+\subsection{Instances}
+\begin{tabularx}{\linewidth}{@{}lL@{}}
+\toprule
+Run & Instance \\
+\midrule
+A & one agent, one effect: \code{s1 -go/emit-> s2 [All x] -done-> FIN}; two link versions \\
+B & Figure~\ref{fig:graphB}; 3 steps (the second round overlaps the first's background work) \\
+B1 & B with 2 steps \\
+C1 & \code{q -go/emit ea, eb-> v [All x] -done-> FIN}, idempotent and non-repeatable; every fault kind, up to 2 faults \\
+C2 & as C1 with read-only and deduplicated effects \\
+D & a parent spawns a child and emits an effect; the child emits a write effect it may not perform
+  and waits for a message (with a self-loop); signals TERM, KILL, USR \\
+Ds & D with STOP, CONT, USR \\
+D2 & D with TERM, USR and up to one lease, engine, effect or duplicate fault \\
+M & mutual spawn A$\to$B$\to$A; the third level is refused; KILL \\
+E & Figure~\ref{fig:flat}: two calls of S, and S calls T \\
+\bottomrule
+\end{tabularx}
+
+\subsection{Safety, liveness and composition}
+\begin{tabularx}{\linewidth}{@{}lLr@{}}
+\toprule
+Run & Checked & Distinct states \\
+\midrule
+A  & all safety properties & \NumA \\
+B  & all safety properties & \NumB \\
+B1 & all safety properties & \NumBone \\
+C1 & all safety properties & \NumCone \\
+C2 & all safety properties & \NumCtwo \\
+D  & all safety properties & \NumD \\
+Ds & all safety properties & \NumDs \\
+D2 & all safety properties & \NumDtwo \\
+M  & all safety properties & \NumM \\
+\midrule
+A  & all liveness properties & \NumLA \\
+C1 & all liveness properties & \NumLCone \\
+C2 & all liveness properties & \NumLCtwo \\
+D (TERM, USR, 1 fault) & all but \prop{RootEnds}\textsuperscript{a} & \NumLD \\
+\midrule
+E  & all composition properties; reach: an exit unwinds three levels in one commit (6 states), the second call reaches T (11 states) & \NumComp \\
+\midrule
+\multicolumn{2}{@{}l}{Verdict} & \VerdictAll \\
+\bottomrule
+\end{tabularx}
+{\footnotesize\textsuperscript{a} the child waits for a message the environment may never send, so the root need not end.}
+
+\smallskip\noindent
+Liveness assumes that the engine eventually takes each enabled step and recovers from a crash, that
+live workers eventually run their current task, that timers fire, and that an Unknown is eventually
+reconciled. Zombie tasks and the environment get no fairness. Faults are bounded, so every
+behaviour has a last fault.
+
+\subsection{Mutations}
+Each mutation plants one bug in a copy of the model; the named property must fail on it.
+
+\smallskip
+\begin{tabularx}{\linewidth}{@{}Ll>{\raggedright\arraybackslash}p{1.0cm}@{}}
+\toprule
+Planted bug & Caught by & Run \\
+\midrule
+effects launched before the transition commits & \prop{NoPhantomEffect} & A \\
+context and intents in separate transactions & \prop{NoLostIntent}, \prop{ContextAtomicity} & A \\
+commit ignores the lease epoch & \prop{LeaseFencing} & C1 \\
+commit does not advance the step & \prop{UniqueCommit} & A \\
+commit ignores the outcome's target & \prop{ValidTransition} & A \\
+retry recomputes the join snapshot & \prop{JoinStability} & B1 \\
+handler given the live state, not the snapshot & \prop{CommitUsesFrozenSnapshot} & B1 \\
+message taken from the inbox before the commit & \prop{NoLostMessage} & D \\
+consumed message left in the inbox & \prop{NoDuplicateConsumption} & D \\
+late result applied to an ended agent & \prop{TerminalIsolation} & D \\
+Unknown non-repeatable effect re-run automatically & \prop{NoAutoRerun}, \prop{AtMostOnce} & C1 \\
+deduplicated retry with a new key & \prop{AtMostOnce} & C2 \\
+``did not run'' without fencing the provider key & \prop{ReconcileTruth} & C1 \\
+reconcile assumes the effect ran & \prop{ResultIntegrity} & C1 \\
+KILL ends the agent but not its children & \prop{ChildOwnership} & D \\
+dispatch re-resolves the effect symbol & \prop{BindingStability} & A \\
+linker re-links during the run & \prop{LinkPinned} & A \\
+dispatch skips the workspace check & \prop{ResourceAuthority} & D \\
+late report overwrites a cancelled promise & \prop{PromiseIntegrity} & D \\
+every lease has the same epoch & \prop{SingleState} & C1 \\
+unknown life value recorded & \prop{TypeOK} & A \\
+snapshot frozen before the join is ready & \prop{Refines} & A \\
+\midrule
+no dispatch fairness & \prop{IntentDispatched} & A \\
+no lease timeout & \prop{RunnableRuns} & C1 \\
+no invocation give-up & \prop{EffectSettles} & C1 \\
+no reconcile & \prop{EffectSettles} & C1 \\
+no cancellation on termination & \prop{TerminationCompletes} & D \\
+engine never recovers & \prop{RootEnds} & C1 \\
+\midrule
+exit drops its own actions when flattened & \prop{SameTrace} & E \\
+call state not entered & \prop{FlatIsPlain} & E \\
+call sites share one copy & \prop{CallSitesDistinct} & E \\
+\code{FIN} leaves the flat agent in place & \prop{SamePosition} & E \\
+exits unwind only one level & reach \prop{Unwound} & E \\
+\midrule
+\multicolumn{3}{@{}l}{Detected: \NumMutDetected{} of \NumMutTotal.} \\
+\bottomrule
+\end{tabularx}
+
+%======================================================================
+\section{Findings and decisions needed}\label{sec:findings}
+%======================================================================
+\begin{enumerate}[leftmargin=*,label=\textbf{F\arabic*.}]
+\item \textbf{Reconciling ``did not run'' needs a provider fence.} If an Unknown non-repeatable
+  effect is reconciled as not executed while its worker is merely slow, the worker can still apply
+  it afterwards: the record says ``did not run'' and the world says it did (counterexample: the
+  \prop{ReconcileTruth} mutation). The model is safe only because reconcile revokes the key at the
+  provider. \emph{Decision:} require a fencing provider for that conclusion; otherwise an Unknown
+  may be resolved only to ``ran'' or by a recorded operator decision.
+\item \textbf{STOP does not propagate.} A parent joined on a stopped child waits until the child is
+  continued. TLC first reported this as a deadlock (run Ds: the child's CONT arrived before its
+  STOP and was dropped). \emph{Decision:} accept and show the parent as blocked by a stopped child,
+  or propagate STOP and CONT down the tree.
+\item \textbf{Cancellation is a request, not an undo.} A cancelled effect whose worker already has
+  the task may still execute; only its result is ignored. \emph{Decision:} state this in the effect
+  contract, and require \code{non\_repeatable} effects to be cancellable at the provider where a
+  stronger guarantee is needed.
+\item \textbf{Either commit guard alone keeps commits unique.} With the epoch check removed (the
+  step check kept), or the step check removed (the epoch check kept), every property other than
+  \prop{LeaseFencing} still holds in C1 (34{,}952 and 22{,}392 states). The step compare-and-set
+  is the safety-critical guard; the epoch gives lease ownership and cheap rejection of stale
+  results. Keep both, and do not rely on either alone beyond these bounds.
+\item \textbf{First and Quorum joins must also fire when success is impossible.} Otherwise all
+  failures strand the state. The model makes them ready once the open promises can no longer reach
+  the required successes; the SDKs and the kernel must do the same.
+\end{enumerate}
+
+%======================================================================
+\section{Minimal execution semantics for the kernel}
+%======================================================================
+The checked model needs these rules and no new node types.
+\begin{enumerate}
+\item A state is handler + readiness (join $\vee$ deadline) + outcome-keyed transitions; a
+  transition is target + actions (emit, spawn, timer, signal, cancel).
+\item Freeze the join snapshot the first time readiness holds in a step; every retry of the step
+  uses it.
+\item Accept a handler result only for the agent's current step and current lease epoch, while the
+  agent is active; reject everything else.
+\item Commit in one transaction: step $+1$, context, every promise and intent with ids
+  $\langle$agent, step, action, item$\rangle$, bindings, child activation, signals, cancellation
+  requests, message consumption.
+\item Launch only committed intents. Pin effect versions at run start and never re-link.
+\item Settle an effect only from a report for the current invocation epoch; a settled promise never
+  changes. Retry only repeatable effects; a lost non-repeatable invocation becomes Unknown and is
+  never re-run automatically; conclude ``did not run'' only with a provider fence.
+\item Apply signals serialised with commits; KILL ends a subtree atomically; termination cancels
+  what the agent owns and completes when all of it has settled; a child's end settles its spawn
+  promise in the same transaction.
+\item Check workspace authority at dispatch against the owner and every ancestor; refuse rather
+  than narrow silently.
+\item Flatten subgraphs in the compiler; an exit and the caller's transition are one commit.
+\end{enumerate}
+
+%======================================================================
+\section{Limits}
+%======================================================================
+\begin{itemize}
+\item Bounded instances only (at most 3 agents, 2--4 steps, 3 effects per step, 2 faults); no claim
+  for larger sizes or unbounded recursion.
+\item The model is the planned protocol-3 design, written by hand; it is not extracted from code,
+  and today's engine differs (\code{docs/plans/protocol-3.md}, section 14).
+\item Handlers are abstract; time is abstract (timers fire at any moment); one message kind per
+  agent; agents are pre-allocated slots; workspace contents, queue priorities, rate limits and
+  backpressure are not modelled.
+\item Liveness assumes fairness for the engine, live workers, timers and reconciliation, and a last
+  fault. A permanently stopped child or an unsent message legitimately blocks progress.
+\item Refinement covers kernel-visible state (position, context, life, promise outcome, bindings,
+  inbox), not worker or effect internals.
+\end{itemize}
+
+%======================================================================
+\section{Reproduce}
+%======================================================================
+From \code{formal/}, with the \code{agent-formal-verify} plugin installed:
+\begin{verbatim}
+make check        # safety, liveness and composition (TLC)
+make mutations    # every planted bug must be caught
+make report       # report/report.pdf
+\end{verbatim}
+Set \code{SKILL\_DIR} to the plugin's \code{formal-verify} skill directory if it is not found, and
+\code{TMPDIR} to a disk with a few GB free (run B writes about 1~GB of TLC state).
+
+\end{document}

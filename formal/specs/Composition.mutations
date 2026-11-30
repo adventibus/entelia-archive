@@ -1,0 +1,28 @@
+# Mutations for Composition.tla: plausible flattening bugs in the compiler.
+#   python3 <skill-dir>/scripts/mutate.py formal/specs/Composition.mutations
+
+mutation an exit transition drops its own actions when it is flattened
+detects SameTrace
+-     IF IsExit(t) THEN Resolve(Front(pre), pre[Len(pre)], ExitOut(t), A)
++     IF IsExit(t) THEN Resolve(Front(pre), pre[Len(pre)], ExitOut(t), acc)
+
+mutation entering a call state does not descend into the subgraph
+detects FlatIsPlain
+- Enter(pre, s) == IF IsCall(s) THEN Enter(Append(pre, s), Start(Callee(s))) ELSE Append(pre, s)
++ Enter(pre, s) == Append(pre, s)
+
+mutation both call sites share one copy of the subgraph
+detects CallSitesDistinct
+- Enter(pre, s) == IF IsCall(s) THEN Enter(Append(pre, s), Start(Callee(s))) ELSE Append(pre, s)
++ Enter(pre, s) == IF IsCall(s) THEN Enter(<<>>, Start(Callee(s))) ELSE Append(pre, s)
+
+mutation reaching FIN leaves the flat agent at its last state
+detects SamePosition
+-     ELSE IF t = FIN THEN [to |-> FFIN, acts |-> A]
++     ELSE IF t = FIN THEN [to |-> Append(pre, s), acts |-> A]
+
+mutation an exit never unwinds more than one level
+detects reach:Unwound
+-     IF IsExit(t) THEN Resolve(Front(pre), pre[Len(pre)], ExitOut(t), A)
++     IF IsExit(t) /\ Len(pre) = 1 THEN Resolve(Front(pre), pre[Len(pre)], ExitOut(t), A)
++     ELSE IF IsExit(t) THEN [to |-> pre, acts |-> A]

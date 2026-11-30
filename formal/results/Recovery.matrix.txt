@@ -1,0 +1,5 @@
+# Recovery.matrix: liveness under the fairness of Recovery.tla
+PASS Recovery A no-faults 41 distinct states found
+PASS Recovery C1 faults-idempotent-nonrepeatable 22392 distinct states found
+PASS Recovery C2 faults-readonly-deduplicated 29258 distinct states found
+PASS Recovery Dlive parent-child-term 300134 distinct states found

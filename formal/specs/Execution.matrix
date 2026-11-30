@@ -1,0 +1,19 @@
+# TLC runs for Execution.tla (safety, no fairness). Run with the plugin's
+# matrix runner: bash <skill-dir>/scripts/tlc-matrix.sh formal/specs/Execution.matrix
+spec Execution.tla
+check INVARIANTS TypeOK LateResultRecorded NoForgottenInvocation UnknownSemantics SingleState ValidTransition UniqueCommit LeaseFencing NoPhantomEffect NoLostIntent NoLostMessage NoDuplicateConsumption CommitUsesFrozenSnapshot ChildOwnership BindingStability ResourceAuthority ResultIntegrity AtMostOnce NoAutoRerun ReconcileTruth
+check PROPERTIES ContextAtomicity PromiseIntegrity JoinStability TerminalIsolation LinkPinned Refines
+run A one-agent-one-effect | Phase="A" MaxStep=2 Signals={} Faults={} MaxFaults=0 Versions={"v1","v2"} ObserveUnknown=FALSE
+run B loop-fanout-quorum-deadline | Phase="B" MaxStep=3 Signals={} Faults={} MaxFaults=0 Versions={"v1"} ObserveUnknown=FALSE
+run C1 faults-idempotent-nonrepeatable | Phase="C1" MaxStep=2 Signals={} Faults={"lease","worker","engine","effect","report","dup"} MaxFaults=2 Versions={"v1"} ObserveUnknown=FALSE
+run C2 faults-readonly-deduplicated | Phase="C2" MaxStep=2 Signals={} Faults={"lease","worker","engine","effect","report","dup"} MaxFaults=2 Versions={"v1"} ObserveUnknown=FALSE
+run D parent-child-signals | Phase="D" MaxStep=3 Signals={"TERM","KILL","USR"} Faults={} MaxFaults=0 Versions={"v1"} ObserveUnknown=FALSE
+run Ds parent-child-stop-cont | Phase="D" MaxStep=3 Signals={"STOP","CONT","USR"} Faults={} MaxFaults=0 Versions={"v1"} ObserveUnknown=FALSE
+run D2 parent-child-faults | Phase="D" MaxStep=3 Signals={"TERM","USR"} Faults={"lease","engine","effect","dup"} MaxFaults=1 Versions={"v1"} ObserveUnknown=FALSE
+run M mutual-spawn-kill | Phase="M" MaxStep=2 Signals={"KILL"} Faults={} MaxFaults=0 Versions={"v1"} ObserveUnknown=FALSE
+run B1 fanout-quorum-deadline-one-round | Phase="B" MaxStep=2 Signals={} Faults={} MaxFaults=0 Versions={"v1"} ObserveUnknown=FALSE
+# Unknown and termination: the agent ends (TERM) while its effects run, are lost or Unknown;
+# the same graph with Unknown observed by the agent instead of blocking it.
+run C1t term-while-invoking | Phase="C1" MaxStep=2 Signals={"TERM"} Faults={"effect","report","dup"} MaxFaults=2 Versions={"v1"} ObserveUnknown=FALSE
+run C1o observe-unknown | Phase="C1" MaxStep=2 Signals={} Faults={"lease","worker","engine","effect","report","dup"} MaxFaults=2 Versions={"v1"} ObserveUnknown=TRUE
+run C1to observe-unknown-term | Phase="C1" MaxStep=2 Signals={"TERM"} Faults={"effect","report","dup"} MaxFaults=2 Versions={"v1"} ObserveUnknown=TRUE

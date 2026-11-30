@@ -1,0 +1,7 @@
+DETECTED the engine never dispatches committed intents: IntentDispatched fails in run 'A no-faults' (Temporal properties were violated)
+DETECTED a lost agent attempt is never timed out: RunnableRuns fails in run 'C1 faults-idempotent-nonrepeatable' (Temporal properties were violated)
+DETECTED a lost effect invocation is never given up: EffectSettles fails in run 'C1 faults-idempotent-nonrepeatable' (Temporal properties were violated)
+DETECTED an Unknown effect is never reconciled: EffectSettles fails in run 'C1 faults-idempotent-nonrepeatable' (Temporal properties were violated)
+DETECTED a terminating agent never cancels what it owns: TerminationCompletes fails in run 'Dlive parent-child-term' (Temporal properties were violated)
+DETECTED the engine never comes back after a crash: RootEnds fails in run 'C1 faults-idempotent-nonrepeatable' (Temporal properties were violated)
+SUMMARY 6 of 6 mutations detected

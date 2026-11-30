@@ -1,0 +1,6 @@
+# TLC runs for Composition.tla: subgraph flattening against a nested call stack.
+spec Composition.tla
+check INVARIANTS SamePosition SameTrace FlatIsPlain CallSitesDistinct
+reach Unwound | nested
+reach SecondCall | nested
+run nested-two-calls-depth-two | MaxSteps=6
