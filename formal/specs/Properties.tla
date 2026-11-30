@@ -64,18 +64,49 @@ CommitBeforeLaunch ==
 NoLostIntent ==
     \A y \in log : \A p \in y.ids : p \in DOMAIN prom /\ (prom[p].kind = "effect" => p \in DOMAIN journal)
 
-(* Results.  A journaled result is the result of a real execution: of the *)
-(* reported epoch for a report, of the applied execution for a reconcile.  *)
-(* What the agent observed of an effect agrees with the journal.           *)
+(* Results.  A journaled result is the result of a real execution of     *)
+(* that very invocation: of the reported epoch for a report, of the        *)
+(* applied execution for a reconcile, with the same value.  What the agent *)
+(* observed of an effect agrees with the journal, or with an operator's    *)
+(* recorded decision.                                                      *)
 ResultIntegrity ==
     \A p \in DOMAIN journal :
         /\ journal[p].st \in {"done_ok", "done_fail", "after_cancel"} =>
              IF journal[p].src = "report"
-               THEN \E x \in exec : x.p = p /\ x.ep = journal[p].ep /\ x.r = journal[p].r
-               ELSE \E x \in Applied(p) : x.r = journal[p].r
+               THEN \E x \in exec : x.p = p /\ x.ep = journal[p].ep /\ x.r = journal[p].r /\ x.val = journal[p].val
+               ELSE \E x \in Applied(p) : x.r = journal[p].r /\ x.val = journal[p].val
         /\ prom[p].obs \in {"ok", "fail"} =>
-             \/ journal[p].st = "done_" \o prom[p].obs
+             \/ journal[p].st = "done_" \o prom[p].obs /\ journal[p].val = prom[p].val
              \/ journal[p].st = "absent" /\ prom[p].obs = "fail"
+             \/ journal[p].dec = prom[p].obs
+
+(* The value the agent observed for an ok effect came from an execution of *)
+(* that invocation, never from another one (unless an operator decided).   *)
+ResultIdentity ==
+    \A p \in DOMAIN journal :
+        prom[p].obs = "ok" /\ journal[p].dec = NONE =>
+            \E x \in exec : x.p = p /\ x.r = "ok" /\ x.val = prom[p].val
+
+(* Every execution, and every task handed to a worker, uses the arguments  *)
+(* committed with the intent, whatever the retries.                       *)
+ArgumentStability ==
+    /\ \A x \in exec : x.args = prom[x.p].args
+    /\ \A w \in ew : w.args = prom[w.p].args
+
+(* A frozen snapshot holds, for every settled promise it read, exactly the *)
+(* final observation and value: a retry sees the same results.            *)
+SnapshotStability ==
+    \A a \in Agents : snap[a] # NOSNAP =>
+        \A p \in DOMAIN snap[a].obs :
+            snap[a].obs[p].st \in KS!Settled => snap[a].obs[p] = [st |-> prom[p].obs, val |-> prom[p].val]
+
+(* A faulted agent keeps its snapshot: resuming retries the same step on   *)
+(* the same view.                                                          *)
+FaultKeepsSnapshot == \A a \in Agents : agent[a].life = "faulted" => snap[a] # NOSNAP
+
+(* Only a provider that supports it is asked to reconcile. *)
+ReconcileOnlyIfSupported ==
+    \A p \in DOMAIN journal : journal[p].src = "reconcile" => Reconcilable(prom[p].e)
 
 (* Reconciling "did not run" is true when concluded and stays true. *)
 ReconcileTruth == \A p \in DOMAIN journal : journal[p].st = "absent" => Applied(p) = {}
@@ -100,11 +131,11 @@ NoForgottenInvocation ==
     \A p \in DOMAIN journal :
         PolicyOf(prom[p].e) = "non_repeatable" /\ journal[p].ep >= 1 => journal[p].st # "cancelled"
 
-(* An Unknown record changes only by learning the outcome: a report or a  *)
-(* reconcile.  Nothing the agent does (cancel, end) changes it.           *)
+(* An Unknown record changes only by learning the outcome (a report or a  *)
+(* reconcile) or by an operator's recorded decision.  Nothing the agent does (cancel, end) changes it.           *)
 UnknownTraceable ==
     [][\A p \in DOMAIN journal :
-         journal[p].st = "unknown" => journal'[p].st \in {"unknown", "done_ok", "done_fail", "absent"}]_vars
+         journal[p].st = "unknown" => journal'[p].st \in {"unknown", "done_ok", "done_fail", "absent", "decided"}]_vars
 
 (* With ObserveUnknown no agent waits on an Unknown invocation; without it *)
 (* no agent observes unknown.                                              *)
@@ -128,7 +159,7 @@ LinkPinned == [][link' = link]_vars
 (* taken): the engine eventually takes each of its enabled steps and comes *)
 (* back after a crash; a live worker eventually runs its current task;     *)
 (* timers fire; if OperatorReconciles, Unknown invocations are eventually  *)
-(* reconciled.  Zombie tasks and the environment (signals) get none.       *)
+(* reconciled by the provider or decided by an operator.  Zombie tasks and the environment (signals) get none.       *)
 (* Faults are bounded, so every behaviour has a last fault.                *)
 LiveTask(w)   == w.ep = lease[w.a].ep /\ lease[w.a].held
 LiveEffect(w) == w.ep = journal[w.p].ep /\ journal[w.p].st \in {"running", "cancel_req"}
@@ -143,7 +174,7 @@ Fairness ==
     /\ WF_vars(\E p \in DOMAIN journal : DispatchEffect(p))
     /\ WF_vars(\E p \in DOMAIN journal : RecoverInvocation(p))
     /\ WF_vars(\E p \in DOMAIN journal : RetryInvocation(p))
-    /\ OperatorReconciles => WF_vars(\E p \in DOMAIN journal : ReconcileInvocation(p))
+    /\ OperatorReconciles => WF_vars(\E p \in DOMAIN journal : ReconcileInvocation(p) \/ DecideUnknown(p))
     /\ WF_vars(\E p \in DOMAIN prom : FireTimer(p))
     /\ WF_vars(\E w \in ew : LiveEffect(w) /\ RunEffect(w))
     /\ WF_vars(\E r \in erep : ReceiveEffectResult(r))
@@ -151,7 +182,23 @@ Fairness ==
 
 LiveSpec == Spec /\ Fairness
 
-PidSpace == Agents \X (0..MaxStep) \X (1..3) \X (1..2)
+(* The effect promise ids the graph can create: for each agent, the states *)
+(* reachable from its entry in exactly k transitions (k < MaxStep), and    *)
+(* the effect items of their outgoing transitions.  JournalWithinPidSpace  *)
+(* checks that every invocation actually created is in this set, so the   *)
+(* liveness properties below quantify over every real invocation and over  *)
+(* no impossible one.                                                      *)
+RECURSIVE ReachAt(_, _)
+ReachAt(a, k) == IF k = 0 THEN {StartOf(a)}
+                 ELSE UNION {{Target(s, o) : o \in Outcomes(s)} : s \in ReachAt(a, k - 1)} \ {FIN}
+PidSpace ==
+    UNION {UNION {UNION {{it.p : it \in {x \in Items(a, k, s, o) : x.act.k = "effect"}} : o \in Outcomes(s)} :
+                  s \in ReachAt(a, k)} :
+           <<a, k>> \in Agents \X (0..(MaxStep - 1))}
+
+(* Every invocation the engine records is one the graph can create (the   *)
+(* liveness properties rely on it).                                        *)
+JournalWithinPidSpace == DOMAIN journal \subseteq PidSpace
 
 (* A runnable agent eventually commits its step, or a signal stops or ends it. *)
 RunnableRuns ==
@@ -177,7 +224,7 @@ TerminationCompletes == \A a \in Agents : agent[a].life = "terminating" ~> agent
 RootEnds == \A a \in Roots : <>(agent[a].life \in KS!Terminal)
 
 (* The journal eventually knows what became of every launched invocation. *)
-FinalInv == {"done_ok", "done_fail", "after_cancel", "absent", "cancelled"}
+FinalInv == {"done_ok", "done_fail", "after_cancel", "absent", "cancelled", "decided"}
 JournalResolves ==
     \A p \in PidSpace :
         (p \in DOMAIN journal /\ journal[p].st \in LiveInv \ {"cancelled"})

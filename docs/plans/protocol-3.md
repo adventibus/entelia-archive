@@ -204,7 +204,7 @@ or heartbeat (the handler sees a cancelled flag); a side effect already under wa
 (expected long; libraries such as the LLM agent never include it in a turn's join). Child agents started from tool
 calls are background. External MCP tools with task support are polled through `tasks/get`.
 
-**The queue** (`crates/engine/src/queue.rs`) holds compute tasks (one per runnable agent: current state's join
+**The queue** (`core/engine/src/queue.rs`) holds compute tasks (one per runnable agent: current state's join
 ready, not stopped) and effect tasks. A task is handed out only when every limit has room: per-transition
 `max_concurrency` for an emitted list; per `effect@version`; keyed groups and rates (`scheduling: {group,
 concurrency, rate, key}` hints on effect definitions, operator overrides); engine-wide caps. Order: priority

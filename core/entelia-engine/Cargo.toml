@@ -13,10 +13,10 @@ path = "src/main.rs"
 [dependencies]
 serde_json.workspace = true
 entelia-engine-core = { path = "../engine" }
-entelia-store-sqlite = { path = "../store-sqlite", optional = true }
-entelia-store-postgres = { path = "../store-postgres", optional = true }
-entelia-workspace-fs = { path = "../workspace-fs", optional = true }
-entelia-workspace-s3 = { path = "../workspace-s3", optional = true }
+entelia-store-sqlite = { path = "../extensions/store-sqlite", optional = true }
+entelia-store-postgres = { path = "../extensions/store-postgres", optional = true }
+entelia-workspace-fs = { path = "../extensions/workspace-fs", optional = true }
+entelia-workspace-s3 = { path = "../extensions/workspace-s3", optional = true }
 
 [features]
 # Two distributions of one engine (the engine itself names no provider):

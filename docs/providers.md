@@ -5,10 +5,10 @@ its configuration:
 
 | Kind | Name | Crate | Build |
 |---|---|---|---|
-| store | `sqlite` | `crates/store-sqlite` | standalone, server |
-| store | `postgres` | `crates/store-postgres` | server |
-| workspace | `fs` (`local`) | `crates/workspace-fs` | standalone, server |
-| workspace | `s3` | `crates/workspace-s3` | server |
+| store | `sqlite` | `core/extensions/store-sqlite` | standalone, server |
+| store | `postgres` | `core/extensions/store-postgres` | server |
+| workspace | `fs` (`local`) | `core/extensions/workspace-fs` | standalone, server |
+| workspace | `s3` | `core/extensions/workspace-s3` | server |
 
 ```yaml
 store: {provider: postgres, dsn: "${ENTELIA_PG_DSN}", schema: entelia}

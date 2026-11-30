@@ -7,8 +7,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-entelia-kernel = { path = "../kernel" }
-entelia-store = { path = "../store" }
+entelia-kernel = { path = "../../kernel" }
+entelia-store = { path = "../../store" }
 serde_json.workspace = true
 postgres = "0.19"
 rand = "0.8"

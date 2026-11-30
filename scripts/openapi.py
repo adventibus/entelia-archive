@@ -1,4 +1,4 @@
-"""docs/openapi.json from the engine's routes (crates/engine/src/http.rs): every served path and
+"""docs/openapi.json from the engine's routes (core/engine/src/http.rs): every served path and
 method, so the reference cannot drift from the router. `python scripts/openapi.py` rewrites it;
 tests/test_openapi.py checks it is current."""
 
@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-ROUTES = ROOT / "crates" / "engine" / "src" / "http.rs"
+ROUTES = ROOT / "core" / "engine" / "src" / "http.rs"
 TARGET = ROOT / "docs" / "openapi.json"
 METHODS = ("get", "post", "delete", "put", "patch")
 

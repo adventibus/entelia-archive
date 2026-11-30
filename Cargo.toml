@@ -1,8 +1,13 @@
 # entelia's engine (docs/protocol.md): the kernel's pure rules and the engine that serves the
-# execution protocol, checked by the conformance suite (tests/conformance). The SDKs are under sdk/.
+# execution protocol, checked by the conformance suite (tests/conformance). core/ is the engine and its
+# default extensions (core/extensions: the SQLite, PostgreSQL, filesystem and S3 backends); the SDKs are
+# under sdk/.
 [workspace]
 resolver = "2"
-members = ["crates/kernel", "crates/store", "crates/store-sqlite", "crates/store-postgres", "crates/workspace", "crates/workspace-fs", "crates/workspace-s3", "crates/engine", "crates/entelia-engine", "sdk/rust", "examples/survey/rust"]
+members = ["core/kernel", "core/store", "core/workspace", "core/engine", "core/entelia-engine",
+           "core/extensions/store-sqlite", "core/extensions/store-postgres",
+           "core/extensions/workspace-fs", "core/extensions/workspace-s3",
+           "sdk/rust", "examples/survey/rust"]
 
 [workspace.package]
 version = "0.0.3"

@@ -14,3 +14,11 @@ StoppedWithResultInFlight Ds
 SpawnRefused         M
 BackgroundWork       B
 QuorumByDeadline     B
+TermWhileFinishing   C1t
+LateMessageKept      D
+RepeatedStopCont     Ds
+FaultThenCommitted   C1f
+OperatorDecided      C1n
+TruthAfterDecision   C1n
+RetriedWithSameArgs  C1
+ConsumedNothingByDeadline D

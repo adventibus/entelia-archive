@@ -13,7 +13,7 @@ is a client of the engine's management API.
    +------------------------- entelia-engine (Rust) ----------------------------+
    |  registry      definitions by (name, version, digest), lifecycle, live      |
    |                sessions; agents declare the effects they require            |
-   |  scheduler     records and transitions (crates/kernel), leases, waits,      |
+   |  scheduler     records and transitions (core/kernel), leases, waits,      |
    |                signals, questions; resolves requirements into pins          |
    |  invocations   intents, policies, signed tokens, the journal, grants,       |
    |                results by reference                                         |
@@ -79,11 +79,11 @@ shows process controls only then. The desktop app supervises its own process gro
 
 | Path | What |
 |---|---|
-| `crates/kernel` | the pure transition rules (records, waits, signals, answers) |
-| `crates/store`, `store-sqlite`, `store-postgres` | the store trait and its providers |
-| `crates/workspace`, `workspace-fs`, `workspace-s3` | the workspace trait, grants, and its providers |
-| `crates/engine` | the engine: registry, scheduler, invocations, workspaces, identity, HTTP |
-| `crates/entelia-engine` | the binary: links providers by feature (`standalone`, `server`) |
+| `core/kernel` | the pure transition rules (records, waits, signals, answers) |
+| `core/store`, `store-sqlite`, `store-postgres` | the store trait and its providers |
+| `core/workspace`, `workspace-fs`, `workspace-s3` | the workspace trait, grants, and its providers |
+| `core/engine` | the engine: registry, scheduler, invocations, workspaces, identity, HTTP |
+| `core/entelia-engine` | the binary: links providers by feature (`standalone`, `server`) |
 | `sdk/python/` | the Python SDK (`entelia` on PyPI): CLI, Runtime Manager and extensions |
 | `sdk/typescript`, `sdk/rust` | the TypeScript and Rust SDKs |
 | `deploy/` | images, Compose and the Helm chart |

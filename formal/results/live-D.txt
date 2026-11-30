@@ -1,0 +1,33 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Semantic errors:
+
+*** Errors: 1
+
+line 193, col 79 to line 193, col 79 of module Properties
+
+Unknown operator: `s'.
+
+
+
+Semantic errors:
+
+*** Errors: 1
+
+line 193, col 79 to line 193, col 79 of module Properties
+
+Unknown operator: `s'.
+
+
+
+Semantic errors:
+
+*** Errors: 1
+
+line 193, col 79 to line 193, col 79 of module Properties
+
+Unknown operator: `s'.
+
+
+
+Error: Parsing or semantic analysis failed.
+Elapsed 0.2s

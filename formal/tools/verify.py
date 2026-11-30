@@ -10,6 +10,7 @@ TLC_HEAP (default 6g), and TMPDIR for TLC's state files (run B needs about 1 GB)
 """
 
 import hashlib
+import time
 import os
 import re
 import shutil
@@ -45,9 +46,34 @@ def clean(out):
     """TLC output without machine-specific lines (paths, process ids, host)."""
     drop = ("Parsing file", "Semantic processing", "Running breadth-first", "Running Random",
             "Starting...", "Finished in", "Progress(", "Checkpointing", "Computing initial states",
-            "Finished computing initial", "Implied-temporal", "Checking temporal", "Finished checking")
+            "Finished computing initial", "Implied-temporal", "Checking temporal")
     lines = [l for l in out.splitlines() if not l.startswith(drop)]
     return "\n".join(re.sub(r"(/[^\s:]+)+/(?=\w+\.tla)", "", l) for l in lines) + "\n"
+
+
+PROGRESS = ("Progress(", "Checking temporal", "Finished checking temporal", "Finished computing initial",
+            "Implied-temporal", "Model checking completed", "Error:")
+
+
+def stream(cmd):
+    """Run TLC, echo its progress lines to stderr as they come (with elapsed time), and return its
+    whole output.  The timing lines separate state exploration from liveness checking."""
+    start = time.time()
+    lines = []
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1) as proc:
+        for line in proc.stdout:
+            lines.append(line)
+            if line.startswith(PROGRESS):
+                print(f"    [{time.time() - start:7.1f}s] {line.rstrip()[:160]}", file=sys.stderr, flush=True)
+    lines.append(f"Elapsed {time.time() - start:.1f}s\n")
+    return "".join(lines)
+
+
+def timing(out):
+    """Seconds spent in total and checking temporal properties, from TLC's own lines."""
+    total = re.search(r"^Elapsed ([\d.]+)s", out, re.M)
+    live = sum(float(x) for x in re.findall(r"Finished checking temporal properties in (\d+)s", out))
+    return (float(total.group(1)) if total else 0.0), live
 
 
 def tlc(cfg_text, extra_modules=None, deadlock=True, mutate=None):
@@ -73,7 +99,7 @@ def tlc(cfg_text, extra_modules=None, deadlock=True, mutate=None):
                "-config", str(work / "run.cfg"), str(work / f"{module}.tla")]
         if not deadlock:
             cmd.insert(cmd.index("-workers"), "-deadlock")
-        out = subprocess.run(cmd, capture_output=True, text=True).stdout
+        out = stream(cmd)
     out = clean(out)
     found = re.findall(r"([\d,]+) distinct states found", out)
     states = int(found[-1].replace(",", "")) if found else 0
@@ -89,7 +115,10 @@ def check(names):
         ok, states, out = tlc(text)
         (RESULTS / f"{cfg.stem}.txt").write_text(out)
         what = re.search(r"^\\\* (?!module)[^:]+: (.*)$", text, re.M)
-        print(f"{'PASS' if ok else 'FAIL'} {cfg.stem:10} {states:>10,} states  {what.group(1) if what else ''}")
+        total, live = timing(out)
+        when = f"{total:6.0f}s" + (f" (liveness {live:.0f}s)" if live else "")
+        print(f"{'PASS' if ok else 'FAIL'} {cfg.stem:10} {states:>10,} states {when:>22}  {what.group(1) if what else ''}",
+              flush=True)
         if not ok:
             failed += 1
             print("\n".join(l for l in out.splitlines() if l.startswith("Error") or "violated" in l)[:2000])
@@ -112,6 +141,16 @@ def kind_of(cfg_text, prop):
     return None
 
 
+def reached(op, text, mutate=None):
+    """Whether TLC finds a state satisfying op in the model (cfg text), optionally mutated."""
+    module = module_of(text)
+    wrapper = f"---- MODULE Reach ----\nEXTENDS {module}\nNotReached == ~{op}\n====\n"
+    body = [l for l in text.splitlines() if not l.startswith(("INVARIANTS", "PROPERTIES", "\\* module"))]
+    cfg = "\\* module: Reach\n" + "\n".join(body) + "\nINVARIANT NotReached\n"
+    _, _, out = tlc(cfg, {"Reach": wrapper}, deadlock=False, mutate=mutate)
+    return "Invariant NotReached is violated" in out, out
+
+
 def reach():
     failed = 0
     for line in (ROOT / "models" / "reach.txt").read_text().splitlines():
@@ -119,13 +158,8 @@ def reach():
             continue
         op, model = line.split()[:2]
         text = (ROOT / "models" / f"{model}.cfg").read_text()
-        module = module_of(text)
-        wrapper = f"---- MODULE Reach ----\nEXTENDS {module}\nNotReached == ~{op}\n====\n"
-        body = [l for l in text.splitlines() if not l.startswith(("INVARIANTS", "PROPERTIES", "\\* module"))]
-        cfg = "\\* module: Reach\n" + "\n".join(body) + "\nINVARIANT NotReached\n"
-        ok, _, out = tlc(cfg, {"Reach": wrapper}, deadlock=False)
+        hit, out = reached(op, text)
         depth = len(re.findall(r"^State \d+:", out, re.M))
-        hit = "Invariant NotReached is violated" in out
         print(f"{'PASS' if hit else 'FAIL'} reach {op:22} in {model:8} " + (f"witness of {depth} states" if hit else "never reached"))
         failed += not hit
     return failed
@@ -154,11 +188,16 @@ def mutate(labels):
     failed = 0
     for m in items:
         text = (ROOT / "models" / f"{m['model']}.cfg").read_text()
+        mut = (m["file"], "\n".join(m["old"]), "\n".join(m["new"]))
+        if m["detects"].startswith("reach:"):
+            hit, _ = reached(m["detects"][6:], text, mut)
+            print(f"{'DETECTED' if not hit else 'MISSED  '} {m['detects']:24} {m['model']:8} {m['label']}")
+            failed += hit
+            continue
         kind = kind_of(text, m["detects"])
         if kind is None:
             sys.exit(f"{m['label']}: model {m['model']} does not check {m['detects']}")
-        ok, _, out = tlc(only(text, m["detects"], kind),
-                         mutate=(m["file"], "\n".join(m["old"]), "\n".join(m["new"])))
+        ok, _, out = tlc(only(text, m["detects"], kind), mutate=mut)
         caught = not ok and re.search(r"is violated|were violated|Deadlock reached", out)
         print(f"{'DETECTED' if caught else 'MISSED  '} {m['detects']:24} {m['model']:8} {m['label']}")
         if not caught:

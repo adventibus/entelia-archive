@@ -5,7 +5,8 @@
 (*   G = (S, s0, Sigma, J, T)                                              *)
 (*   S        states; each agent type has an entry state s0                *)
 (*   Sigma(s) outcomes the handler of s may return                         *)
-(*   J(s)     readiness: when the handler of s may run (a join)            *)
+(*   J(s)     readiness: when the handler of s may run (a join: And or Or  *)
+(*            over atoms on promises, messages and timers)                 *)
 (*   T(s, o)  = (target, actions): target is a state or FIN; actions are   *)
 (*            the intents the transition creates                           *)
 (*                                                                         *)
@@ -31,6 +32,9 @@ CONSTANTS
     Ctxs,            \* context values a handler may produce
     Effects,         \* effect symbols
     PolicyOf(_),     \* effect -> invocation policy
+    Reconcilable(_), \* effect -> its provider can tell whether a key was applied and fence it
+    Args,            \* abstract argument values a handler may give an effect invocation
+    Vals,            \* abstract result values an effect may return
     ChildFor(_, _),  \* agent, binding name -> the child slot a spawn fills (NONE: refused)
     MaxStep          \* bound on committed transitions per agent (model bound)
 
@@ -38,7 +42,6 @@ FIN  == "FIN"
 NONE == "none"
 
 Policies  == {"read_only", "idempotent", "deduplicated", "non_repeatable"}
-JoinKinds == {"Ready", "All", "Any", "First", "Quorum", "Message"}
 
 (* Actions: one record shape for every kind.                               *)
 (*   Eff(e, b, n)  emit n invocations of effect e, bind the promises to b  *)
@@ -53,9 +56,27 @@ Tmr(b)       == [k |-> "timer",  e |-> NONE, n |-> 1, bind |-> b, sig |-> NONE]
 Sig(b, s)    == [k |-> "signal", e |-> NONE, n |-> 1, bind |-> b, sig |-> s]
 Cnl(b)       == [k |-> "cancel", e |-> NONE, n |-> 1, bind |-> b, sig |-> NONE]
 
-(* Readiness: kind over the promises bound to targets (q: quorum size),    *)
-(* or'ed with a deadline: the timer bound to dl (NONE: no deadline).       *)
-Jn(kind, targets, q, dl) == [kind |-> kind, targets |-> targets, q |-> q, dl |-> dl]
+(* Readiness: a combinator over atoms.  An atom reads the promises bound  *)
+(* to name b, the inbox, or a timer; it never consumes or cancels them.    *)
+(*   AllOf(b)  every promise bound to b settled                            *)
+(*   AnyOf(b)  some promise bound to b settled                             *)
+(*   FirstOf(b) some ok, or all settled (none can succeed any more)        *)
+(*   QuorumOf(q, b) q ok, or too few open to reach q                       *)
+(*   Msg       the inbox is not empty                                      *)
+(*   Fired(b)  the timer bound to b has fired                              *)
+(* Join("and", atoms) needs all, Join("or", atoms) one; Join("and", {}) is *)
+(* always ready.  There is no expression language beyond this.             *)
+Atom(k, b, q) == [k |-> k, b |-> b, q |-> q]
+AllOf(b)       == Atom("all", b, 0)
+AnyOf(b)       == Atom("any", b, 0)
+FirstOf(b)     == Atom("first", b, 0)
+QuorumOf(q, b) == Atom("quorum", b, q)
+Msg            == Atom("msg", NONE, 0)
+Fired(b)       == Atom("fired", b, 0)
+Join(op, atoms) == [op |-> op, atoms |-> atoms]
+Always         == Join("and", {})
+AtomKinds == {"all", "any", "first", "quorum", "msg", "fired"}
+HasMsg(s) == \E x \in JoinOf(s).atoms : x.k = "msg"
 
 Promising(act) == act.k \in {"effect", "spawn", "timer"}
 PromKind(act)  == CASE act.k = "effect" -> "effect" [] act.k = "spawn" -> "child" [] OTHER -> "timer"
@@ -84,15 +105,15 @@ DefB(s, n) ==
         ELSE LET inc == {DefB(pr[1], n - 1) \cup BindsOf(pr[1], pr[2]) : pr \in Preds(s)}
              IN  entry \cap (IF inc = {} THEN Binds ELSE Meet(inc))
 
-JoinNames(s) == JoinOf(s).targets \cup (IF JoinOf(s).dl = NONE THEN {} ELSE {JoinOf(s).dl})
+JoinNames(s) == {x.b : x \in {y \in JoinOf(s).atoms : y.b # NONE}}
 
 (* What the compiler accepts. *)
 WellFormed ==
     /\ \A a \in Agents : StartOf(a) \in States
     /\ \A s \in States : Outcomes(s) # {}
     /\ \A s \in States, o \in AllOutcomes : o \in Outcomes(s) => Target(s, o) \in States \cup {FIN}
-    /\ \A s \in States : JoinOf(s).kind \in JoinKinds
-    /\ \A s \in States : JoinOf(s).kind \in {"Any", "First", "Quorum"} => JoinOf(s).targets # {}
+    /\ \A s \in States : JoinOf(s).op \in {"and", "or"} /\ \A x \in JoinOf(s).atoms : x.k \in AtomKinds
+    /\ \A s \in States : JoinOf(s).op = "or" => JoinOf(s).atoms # {}
     /\ \A s \in States : JoinNames(s) \subseteq DefB(s, Cardinality(States))
     /\ \A e \in Effects : PolicyOf(e) \in Policies
 

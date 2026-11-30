@@ -1,5 +1,5 @@
 # Tests on every push to main and every pull request: the engine conformance suite, the Python
-# SDK and extensions, the cross-language survey, the Rust crates, the
+# SDK and extensions, the cross-language survey, the Rust engine (core/), the
 # TypeScript SDK, and the Helm chart's rendering. Tests that need images (PostgreSQL, S3, the
 # entelia images) or a cluster skip where those are missing.
 name: ci

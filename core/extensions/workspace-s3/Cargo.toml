@@ -7,7 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-entelia-workspace = { path = "../workspace" }
+entelia-workspace = { path = "../../workspace" }
 serde_json.workspace = true
 ureq = "2"
 hmac = "0.12"

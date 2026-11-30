@@ -22,8 +22,9 @@
 (*                                                                         *)
 (* The engine changes K only through the kernel's own actions (KS!...):   *)
 (*   CommitTransition    = KS!AgentTransition                              *)
-(*   ReceiveEffectResult, ReconcileInvocation, RecoverInvocation,         *)
-(*   FireTimer           = KS!ResolvePromise (or no change to K)           *)
+(*   HandlerFault        = KS!FaultAgent                                   *)
+(*   ReceiveEffectResult, ReconcileInvocation, DecideUnknown,             *)
+(*   RecoverInvocation, FireTimer = KS!ResolvePromise (or no change to K)  *)
 (*   ReceiveSignal       = KS!DeliverSignal                                *)
 (*   ApplySignal         = KS!ApplySignal                                  *)
 (*   FinishAgent         = KS!TerminateAgent                               *)
@@ -34,37 +35,42 @@
 (* (a retry, or a worker declared lost that still runs), be delayed, or    *)
 (* report twice; a report may be lost.  A deduplicated effect's provider   *)
 (* applies one key (the promise id) once and returns that result again.    *)
+(* An invocation runs with the arguments committed with its intent; a      *)
+(* result carries an abstract value.  Only a provider that supports it     *)
+(* (Reconcilable) can be asked whether a key was applied and can fence it. *)
 (* What an effect does to its target (files, APIs) is its own contract and *)
-(* is not modelled.                                                        *)
+(* is not modelled.  A handler may fail (exception, undeclared outcome,    *)
+(* invalid payload): that is a fault of the agent, not a lost worker.      *)
 (***************************************************************************)
 EXTENDS Graph, TLC
 
 CONSTANTS
     Signals, MaxSignals,  \* as in Kernel.tla
-    Faults,               \* enabled faults: subset of {"lease","worker","engine","effect","report","dup"}
+    Faults,               \* enabled faults: subset of {"lease","worker","engine","effect","report","dup","handler"}
     MaxFaults,            \* bound on faults per behaviour (model bound)
     Versions,             \* versions the linker may pin an effect symbol to
     ObserveUnknown        \* TRUE: a lost non-repeatable invocation settles the promise
                           \* as unknown; FALSE: the promise stays pending until reconciled
 
 VARIABLES
-    agent, prom, bound, inbox, sigq, nsig, log, mail,   \* K
+    agent, prom, bound, inbox, sigq, nsig, log, mail, stops,   \* K
     up, lease, snap, journal, link,                     \* D
     aw, rep, ew, erep, exec, receipts,                  \* W
     commits, launched, reported, faults                 \* H
 
 KS == INSTANCE Kernel
 
-kvars == <<agent, prom, bound, inbox, sigq, nsig, log, mail>>
+kvars == <<agent, prom, bound, inbox, sigq, nsig, log, mail, stops>>
 dvars == <<up, lease, snap, journal, link>>
 wvars == <<aw, rep, ew, erep, exec, receipts>>
 hvars == <<commits, launched, reported, faults>>
 vars  == <<kvars, dvars, wvars, hvars>>
 
 NOSNAP  == [none |-> TRUE, obs |-> <<>>, msgs |-> {}]
+NOARGS  == <<>>
 InvSt   == {"queued", "running", "retry", "unknown", "cancel_req", "cancelled",
-            "done_ok", "done_fail", "after_cancel", "absent"}
-LiveInv == {"running", "retry", "unknown", "cancel_req", "cancelled"}
+            "done_ok", "done_fail", "after_cancel", "absent", "decided"}
+LiveInv == {"running", "retry", "unknown", "cancel_req", "cancelled", "decided"}
 Results == {"ok", "fail"}
 
 CanFault(f) == f \in Faults /\ faults < MaxFaults
@@ -112,8 +118,8 @@ FreezeSnapshot(a) ==
     /\ up /\ agent[a].life = "active" /\ snap[a] = NOSNAP /\ agent[a].step < MaxStep
     /\ KS!Ready(a)
     /\ snap' = [snap EXCEPT ![a] = [none |-> FALSE,
-                                    obs  |-> [p \in KS!TPids(a, s) \cup KS!DLPids(a, s) |-> prom[p].obs],
-                                    msgs |-> IF JoinOf(s).kind = "Message" THEN inbox[a] ELSE {}]]
+                                    obs  |-> [p \in KS!ReadPids(a, s) |-> [st |-> prom[p].obs, val |-> prom[p].val]],
+                                    msgs |-> IF HasMsg(s) THEN inbox[a] ELSE {}]]
     /\ UNCHANGED <<kvars, up, lease, journal, link, wvars, hvars>>
 
 (* A new epoch for a worker; a retry reuses the frozen snapshot. *)
@@ -123,26 +129,37 @@ AcquireLease(a) ==
     /\ aw' = aw \cup {[a |-> a, ep |-> lease[a].ep + 1, k |-> agent[a].step, st |-> agent[a].st, sn |-> snap[a]]}
     /\ UNCHANGED <<kvars, up, snap, journal, link, rep, ew, erep, exec, receipts, hvars>>
 
-(* The worker runs the handler on the snapshot: any outcome, any context. *)
+(* The worker runs the handler on the snapshot.  It returns a result: any  *)
+(* declared outcome, any context, any arguments for the invocations the    *)
+(* transition emits.  Or the handler fails (fault "handler"): an           *)
+(* exception, an undeclared outcome or an invalid payload, which the       *)
+(* worker reports as a fault.                                              *)
+EffIdsAt(a, k, s, o) == {it.p : it \in {x \in Items(a, k, s, o) : x.act.k = "effect"}}
 ExecuteHandler(w) ==
     /\ w \in aw
     /\ aw' = aw \ {w}
-    /\ \E o \in Outcomes(w.st), c \in Ctxs :
-         rep' = rep \cup {[a |-> w.a, ep |-> w.ep, k |-> w.k, o |-> o, c |-> c, sn |-> w.sn]}
-    /\ UNCHANGED <<kvars, dvars, ew, erep, exec, receipts, hvars>>
+    /\ \/ /\ \E o \in Outcomes(w.st), c \in Ctxs : \E X \in [EffIdsAt(w.a, w.k, w.st, o) -> Args] :
+              rep' = rep \cup {[kind |-> "result", a |-> w.a, ep |-> w.ep, k |-> w.k, o |-> o, c |-> c,
+                                x |-> X, sn |-> w.sn]}
+          /\ UNCHANGED faults
+       \/ /\ CanFault("handler")
+          /\ rep' = rep \cup {[kind |-> "fault", a |-> w.a, ep |-> w.ep, k |-> w.k, o |-> NONE, c |-> NONE,
+                               x |-> NOARGS, sn |-> w.sn]}
+          /\ faults' = faults + 1
+    /\ UNCHANGED <<kvars, dvars, ew, erep, exec, receipts, commits, launched, reported>>
 
 (* Accepted only for the agent's current step and lease epoch while it is *)
 (* active: the kernel transition, the journal records of its effects, and *)
 (* the receipt, in one transaction.  Nothing is launched here.            *)
 CommitTransition(r) ==
     LET a == r.a k == agent[a].step IN
-    /\ up /\ r \in rep
+    /\ up /\ r \in rep /\ r.kind = "result"
     /\ r.k = k /\ agent[a].life = "active" /\ lease[a].held /\ r.ep = lease[a].ep
     /\ Consume(rep, r)
-    /\ KS!AgentTransition(a, r.o, r.c, r.sn.msgs)
+    /\ KS!AgentTransition(a, r.o, r.c, r.sn.msgs, r.x)
     /\ LET new == {p \in DOMAIN prom' \ DOMAIN prom : prom'[p].kind = "effect"} IN
        journal' = [p \in DOMAIN journal \cup new |->
-                     IF p \in new THEN [st |-> "queued", ep |-> 0, r |-> NONE, src |-> NONE]
+                     IF p \in new THEN [st |-> "queued", ep |-> 0, r |-> NONE, val |-> NONE, src |-> NONE, dec |-> NONE]
                      ELSE JournalAfterCancel[p]]
     /\ snap'  = [snap EXCEPT ![a] = NOSNAP]
     /\ lease' = [lease EXCEPT ![a].held = FALSE]
@@ -151,16 +168,31 @@ CommitTransition(r) ==
                                   held |-> lease[a].held, sn |-> r.sn, snap |-> snap[a]]}
     /\ UNCHANGED <<up, link, aw, ew, erep, exec, launched, reported>>
 
+(* A handler fault for the current step and epoch: the kernel's FaultAgent; *)
+(* the lease is released and the snapshot kept, so a resumed agent retries *)
+(* the step on the same snapshot.                                          *)
+HandlerFault(r) ==
+    LET a == r.a IN
+    /\ up /\ r \in rep /\ r.kind = "fault"
+    /\ r.k = agent[a].step /\ agent[a].life = "active" /\ lease[a].held /\ r.ep = lease[a].ep
+    /\ Consume(rep, r)
+    /\ KS!FaultAgent(a)
+    /\ lease' = [lease EXCEPT ![a].held = FALSE]
+    /\ receipts' = receipts \cup {[a |-> a, k |-> r.k, ep |-> r.ep, st |-> "faulted"]}
+    /\ UNCHANGED <<up, snap, journal, link, aw, ew, erep, exec, commits, launched, reported>>
+
 (* A report not for the current step and epoch is answered and dropped.   *)
-(* A duplicate of a committed report is answered "committed" again (its    *)
-(* first answer may have been lost); anything else "rejected".            *)
+(* A report sent again (its first answer may have been lost) gets the     *)
+(* answer the first one got; anything else "rejected".                    *)
 Stale(r) == r.k # agent[r.a].step \/ r.ep # lease[r.a].ep \/ ~lease[r.a].held \/ agent[r.a].life # "active"
 RejectReport(r) ==
     /\ up /\ r \in rep /\ Stale(r)
     /\ rep' = rep \ {r}
     /\ receipts' = receipts \cup
          {[a |-> r.a, k |-> r.k, ep |-> r.ep,
-           st |-> IF \E c \in commits : c.a = r.a /\ c.k = r.k /\ c.ep = r.ep THEN "committed" ELSE "rejected"]}
+           st |-> IF \E c \in commits : c.a = r.a /\ c.k = r.k /\ c.ep = r.ep THEN "committed"
+                  ELSE IF \E y \in receipts : y.a = r.a /\ y.k = r.k /\ y.ep = r.ep /\ y.st = "faulted" THEN "faulted"
+                  ELSE "rejected"]}
     /\ UNCHANGED <<kvars, dvars, aw, ew, erep, exec, hvars>>
 
 ----------------------------------------------------------------------------
@@ -170,7 +202,7 @@ DispatchEffect(p) ==
     /\ up /\ journal[p].st = "queued" /\ prom[p].obs = "pending"
     /\ agent[prom[p].owner].life \notin KS!Terminal
     /\ journal' = [journal EXCEPT ![p].st = "running", ![p].ep = @ + 1]
-    /\ ew' = ew \cup {[p |-> p, ep |-> journal[p].ep + 1, ver |-> link[prom[p].e]]}
+    /\ ew' = ew \cup {[p |-> p, ep |-> journal[p].ep + 1, ver |-> link[prom[p].e], args |-> prom[p].args]}
     /\ launched' = launched \cup {[p |-> p, ep |-> journal[p].ep + 1, e |-> prom[p].e, ver |-> link[prom[p].e]]}
     /\ UNCHANGED <<kvars, up, lease, snap, link, aw, rep, erep, exec, receipts, commits, reported, faults>>
 
@@ -184,11 +216,11 @@ RunEffect(w) ==
     /\ ew' = ew \ {w}
     /\ IF memo # {}
          THEN LET x == CHOOSE y \in memo : TRUE IN
-              /\ exec' = exec \cup {[p |-> p, ep |-> w.ep, r |-> x.r, applied |-> FALSE]}
-              /\ erep' = erep \cup {[p |-> p, ep |-> w.ep, r |-> x.r]}
-         ELSE \E v \in Results :
-              /\ exec' = exec \cup {[p |-> p, ep |-> w.ep, r |-> v, applied |-> TRUE]}
-              /\ erep' = erep \cup {[p |-> p, ep |-> w.ep, r |-> v]}
+              /\ exec' = exec \cup {[p |-> p, ep |-> w.ep, args |-> w.args, r |-> x.r, val |-> x.val, applied |-> FALSE]}
+              /\ erep' = erep \cup {[p |-> p, ep |-> w.ep, r |-> x.r, val |-> x.val]}
+         ELSE \E v \in Results : \E y \in (IF v = "ok" THEN Vals ELSE {NONE}) :
+              /\ exec' = exec \cup {[p |-> p, ep |-> w.ep, args |-> w.args, r |-> v, val |-> y, applied |-> TRUE]}
+              /\ erep' = erep \cup {[p |-> p, ep |-> w.ep, r |-> v, val |-> y]}
     /\ UNCHANGED <<kvars, dvars, aw, rep, receipts, hvars>>
 
 (* A report of the current invocation epoch is always journaled, also     *)
@@ -202,9 +234,10 @@ ReceiveEffectResult(r) ==
     /\ up /\ r \in erep
     /\ journal' = IF cur THEN [journal EXCEPT ![p] = [st |-> IF @.st \in {"cancel_req", "cancelled"}
                                                               THEN "after_cancel" ELSE "done_" \o r.r,
-                                                       ep |-> @.ep, r |-> r.r, src |-> "report"]]
+                                                       ep |-> @.ep, r |-> r.r, val |-> r.val,
+                                                       src |-> "report", dec |-> @.dec]]
                   ELSE journal
-    /\ IF cur /\ pend THEN KS!ResolvePromise(p, r.r) ELSE UNCHANGED kvars
+    /\ IF cur /\ pend THEN KS!ResolvePromise(p, r.r, r.val) ELSE UNCHANGED kvars
     /\ reported' = IF r.ep = journal[p].ep THEN reported \cup {[p |-> p, ep |-> r.ep]} ELSE reported
     /\ Consume(erep, r)
     /\ UNCHANGED <<up, lease, snap, link, aw, rep, ew, exec, receipts, commits, launched>>
@@ -218,7 +251,7 @@ GiveUp(p, zombie) ==
         nx == IF nr THEN "unknown" ELSE IF journal[p].st = "cancel_req" THEN "cancelled" ELSE "retry"
     IN  /\ journal' = [journal EXCEPT ![p].st = nx]
         /\ IF ObserveUnknown /\ nx = "unknown" /\ prom[p].obs = "pending"
-             THEN KS!ResolvePromise(p, "unknown") ELSE UNCHANGED kvars
+             THEN KS!ResolvePromise(p, "unknown", NONE) ELSE UNCHANGED kvars
         /\ ew' = IF zombie THEN ew ELSE {w \in ew : w.p # p}
 
 Lost(p) ==
@@ -242,29 +275,42 @@ LoseEffectWorker(p) ==
 RetryInvocation(p) ==
     /\ up /\ journal[p].st = "retry" /\ prom[p].obs = "pending"
     /\ journal' = [journal EXCEPT ![p].st = "running", ![p].ep = @ + 1]
-    /\ ew' = ew \cup {[p |-> p, ep |-> journal[p].ep + 1, ver |-> link[prom[p].e]]}
+    /\ ew' = ew \cup {[p |-> p, ep |-> journal[p].ep + 1, ver |-> link[prom[p].e], args |-> prom[p].args]}
     /\ launched' = launched \cup {[p |-> p, ep |-> journal[p].ep + 1, e |-> prom[p].e, ver |-> link[prom[p].e]]}
     /\ UNCHANGED <<kvars, up, lease, snap, link, aw, rep, erep, exec, receipts, commits, reported, faults>>
 
-(* Ask the provider what became of an Unknown invocation.  If it was       *)
-(* applied, the journal records that execution's result (which may be      *)
-(* fail: having run is not having succeeded).  If not, the journal records *)
-(* absent and the key is fenced, so a still-running worker can no longer   *)
-(* apply it.  The promise takes the answer only if still pending.         *)
+(* Reconcile: if the provider supports it (Reconcilable), ask what became *)
+(* of an Unknown invocation.  If it was applied, the journal records that  *)
+(* execution's result and value (which may be fail: having run is not      *)
+(* having succeeded).  If not, the journal records absent and the key is   *)
+(* fenced, so a still-running worker can no longer apply it.  The promise  *)
+(* takes the answer only if still pending.                                 *)
 ReconcileInvocation(p) ==
-    /\ up /\ journal[p].st = "unknown"
+    /\ up /\ journal[p].st = "unknown" /\ Reconcilable(prom[p].e)
     /\ IF Applied(p) # {}
-         THEN LET v == (CHOOSE x \in Applied(p) : TRUE).r IN
-              /\ journal' = [journal EXCEPT ![p] = [st |-> "done_" \o v, ep |-> @.ep, r |-> v, src |-> "reconcile"]]
-              /\ IF prom[p].obs = "pending" THEN KS!ResolvePromise(p, v) ELSE UNCHANGED kvars
+         THEN LET x == CHOOSE y \in Applied(p) : TRUE IN
+              /\ journal' = [journal EXCEPT ![p] = [@ EXCEPT !.st = "done_" \o x.r, !.r = x.r, !.val = x.val,
+                                                             !.src = "reconcile"]]
+              /\ IF prom[p].obs = "pending" THEN KS!ResolvePromise(p, x.r, x.val) ELSE UNCHANGED kvars
               /\ UNCHANGED ew
-         ELSE /\ journal' = [journal EXCEPT ![p] = [st |-> "absent", ep |-> @.ep, r |-> NONE, src |-> "reconcile"]]
-              /\ IF prom[p].obs = "pending" THEN KS!ResolvePromise(p, "fail") ELSE UNCHANGED kvars
+         ELSE /\ journal' = [journal EXCEPT ![p] = [@ EXCEPT !.st = "absent", !.r = NONE, !.val = NONE,
+                                                             !.src = "reconcile"]]
+              /\ IF prom[p].obs = "pending" THEN KS!ResolvePromise(p, "fail", NONE) ELSE UNCHANGED kvars
               /\ ew' = {w \in ew : w.p # p}
     /\ UNCHANGED <<up, lease, snap, link, aw, rep, erep, exec, receipts, hvars>>
 
+(* Without provider support an Unknown stays Unknown until an operator     *)
+(* decides.  The decision is recorded as a decision (dec), never as a fact *)
+(* about the world; a result that arrives later is still journaled.        *)
+DecideUnknown(p) ==
+    /\ up /\ journal[p].st = "unknown" /\ ~Reconcilable(prom[p].e)
+    /\ \E v \in Results : \E y \in (IF v = "ok" THEN Vals ELSE {NONE}) :
+         /\ journal' = [journal EXCEPT ![p] = [@ EXCEPT !.st = "decided", !.dec = v]]
+         /\ IF prom[p].obs = "pending" THEN KS!ResolvePromise(p, v, y) ELSE UNCHANGED kvars
+    /\ UNCHANGED <<up, lease, snap, link, wvars, hvars>>
+
 FireTimer(p) ==
-    /\ up /\ prom[p].kind = "timer" /\ KS!ResolvePromise(p, "ok")
+    /\ up /\ prom[p].kind = "timer" /\ KS!ResolvePromise(p, "ok", NONE)
     /\ UNCHANGED <<dvars, wvars, hvars>>
 
 ----------------------------------------------------------------------------
@@ -343,10 +389,10 @@ Next ==
          \/ ApplySignal(a) \/ FinishAgent(a)
          \/ \E g \in Signals : ReceiveSignal(a, g)
     \/ \E w \in aw : ExecuteHandler(w) \/ LoseAgentWorker(w)
-    \/ \E r \in rep : CommitTransition(r) \/ RejectReport(r) \/ DropReport(r)
+    \/ \E r \in rep : CommitTransition(r) \/ HandlerFault(r) \/ RejectReport(r) \/ DropReport(r)
     \/ \E p \in DOMAIN journal :
          DispatchEffect(p) \/ RecoverInvocation(p) \/ LoseEffectWorker(p) \/ RetryInvocation(p)
-         \/ ReconcileInvocation(p)
+         \/ ReconcileInvocation(p) \/ DecideUnknown(p)
     \/ \E p \in DOMAIN prom : FireTimer(p)
     \/ \E w \in ew : RunEffect(w)
     \/ \E r \in erep : ReceiveEffectResult(r) \/ DropEffectReport(r)

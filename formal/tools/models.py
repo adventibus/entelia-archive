@@ -21,18 +21,21 @@ GRAPH = """    Agents <- MCAgents
     Ctxs <- MCCtxs
     Effects <- MCEffects
     PolicyOf <- MCPolicyOf
+    Reconcilable <- MCReconcilable
     ChildFor <- MCChildFor"""
 
 KERNEL_INV = "KTypeOK ValidTransition PromiseProvenance ChildOwnership EndedOwnsNothingOpen MessageIntegrity"
 KERNEL_ACT = "ContextOnlyByTransition ObservationFinal TerminalIsolation"
 ENGINE_INV = ("TypeOK ValidTransition PromiseProvenance ChildOwnership EndedOwnsNothingOpen MessageIntegrity "
               "SingleAttempt LeaseFencing CommitUsesFrozenSnapshot CommitBeforeLaunch NoLostIntent "
-              "ResultIntegrity ReconcileTruth AtMostOnce NoAutoRerun LateResultRecorded "
-              "NoForgottenInvocation UnknownSemantics ReceiptConsistency BindingStability")
+              "ResultIntegrity ResultIdentity ArgumentStability SnapshotStability FaultKeepsSnapshot "
+              "ReconcileTruth ReconcileOnlyIfSupported AtMostOnce NoAutoRerun LateResultRecorded "
+              "NoForgottenInvocation UnknownSemantics ReceiptConsistency BindingStability JournalWithinPidSpace")
 ENGINE_ACT = ("Refines ContextOnlyByTransition ObservationFinal TerminalIsolation JoinStability "
               "UnknownTraceable LinkPinned")
 LIVE = "RunnableRuns IntentDispatched EffectSettles TerminationCompletes RootEnds JournalResolves"
 ALL_FAULTS = '{"lease","worker","engine","effect","report","dup"}'
+TWO = dict(Args='{"a1","a2"}', Vals='{"v1","v2"}')
 
 # name: (kind, what it covers, constants)
 RUNS = {
@@ -41,15 +44,21 @@ RUNS = {
     "kernel-D": ("kernel", "parent and child, every signal kind, messages",
                  dict(Instance="D", MaxStep=3, Signals='{"STOP","CONT","TERM","KILL","USR"}', MaxSignals=3)),
     "kernel-M": ("kernel", "mutual spawn, KILL", dict(Instance="M", MaxStep=2, Signals='{"KILL"}', MaxSignals=1)),
-    "A": ("engine", "one agent, one effect; two link versions",
-          dict(Instance="A", MaxStep=2, Signals="{}", MaxSignals=0, Faults="{}", MaxFaults=0, Versions='{"v1","v2"}')),
+    "A": ("engine", "one agent, one effect; two link versions, two argument and result values",
+          dict(Instance="A", MaxStep=2, Signals="{}", MaxSignals=0, Faults="{}", MaxFaults=0, Versions='{"v1","v2"}', **TWO)),
     "B": ("engine", "fan-out, quorum with deadline, loop, background work, cancel",
           dict(Instance="B", MaxStep=3, Signals="{}", MaxSignals=0, Faults="{}", MaxFaults=0)),
-    "C1": ("engine", "idempotent + non-repeatable, every fault, up to 2",
-           dict(Instance="C", PolicyA='"idempotent"', PolicyB='"non_repeatable"', Faults=ALL_FAULTS, MaxFaults=2)),
+    "C1": ("engine", "idempotent + non-repeatable (reconcilable), every fault, up to 2; two argument and result values",
+           dict(Instance="C", PolicyA='"idempotent"', PolicyB='"non_repeatable"', Faults=ALL_FAULTS, MaxFaults=2, **TWO)),
+    "C1n": ("engine", "C1 whose provider cannot reconcile: Unknown stays until an operator decides",
+            dict(Instance="C", PolicyA='"idempotent"', PolicyB='"non_repeatable"', ReconcileB="FALSE",
+                 Faults='{"effect","report","dup"}', MaxFaults=2)),
+    "C1f": ("engine", "C1 with handler faults resumed (CONT) or aborted (TERM) by an operator",
+            dict(Instance="C", PolicyA='"idempotent"', PolicyB='"non_repeatable"', Signals='{"CONT","TERM"}',
+                 MaxSignals=2, Faults='{"handler","worker","report"}', MaxFaults=2)),
     "C2": ("engine", "read-only + deduplicated, every fault, up to 2",
            dict(Instance="C", PolicyA='"read_only"', PolicyB='"deduplicated"', Faults=ALL_FAULTS, MaxFaults=2)),
-    "C1t": ("engine", "C1 ended by TERM while invoking; effect, report, dup faults",
+    "C1t": ("engine", "C1 ended by TERM while invoking or while finishing; effect, report, dup faults",
             dict(Instance="C", PolicyA='"idempotent"', PolicyB='"non_repeatable"', Signals='{"TERM"}',
                  MaxSignals=1, Faults='{"effect","report","dup"}', MaxFaults=2)),
     "C1o": ("engine", "C1 with Unknown observed by the agent",
@@ -66,6 +75,9 @@ RUNS = {
     "live-A": ("live", "A", dict(Instance="A", MaxStep=2, Versions='{"v1"}')),
     "live-C1": ("live", "C1, reconciled by an operator",
                 dict(Instance="C", PolicyA='"idempotent"', PolicyB='"non_repeatable"', Faults=ALL_FAULTS, MaxFaults=2)),
+    "live-C1n": ("live", "C1 whose provider cannot reconcile; an operator decides",
+                 dict(Instance="C", PolicyA='"idempotent"', PolicyB='"non_repeatable"', ReconcileB="FALSE",
+                      Faults='{"effect","report","dup"}', MaxFaults=2)),
     "live-C1o": ("live-noop", "C1 observing Unknown, nobody reconciles",
                  dict(Instance="C", PolicyA='"idempotent"', PolicyB='"non_repeatable"', Faults=ALL_FAULTS,
                       MaxFaults=2, ObserveUnknown="TRUE", OperatorReconciles="FALSE")),
@@ -77,14 +89,15 @@ RUNS = {
                     MaxFaults=1)),
 }
 
-DEFAULTS = dict(PolicyA='"idempotent"', PolicyB='"non_repeatable"', MaxStep=2, Signals="{}", MaxSignals=0,
+DEFAULTS = dict(PolicyA='"idempotent"', PolicyB='"non_repeatable"', ReconcileB="TRUE", Args='{"a1"}', Vals='{"v1"}',
+                MaxStep=2, Signals="{}", MaxSignals=0,
                 Faults="{}", MaxFaults=0, Versions='{"v1"}', ObserveUnknown="FALSE", OperatorReconciles="TRUE")
 
 
 def cfg(name, kind, what, consts):
     c = {**DEFAULTS, **consts}
     c["Instance"] = f'"{c["Instance"]}"'
-    keys = ["Instance", "PolicyA", "PolicyB", "MaxStep", "Signals", "MaxSignals"]
+    keys = ["Instance", "PolicyA", "PolicyB", "ReconcileB", "Args", "Vals", "MaxStep", "Signals", "MaxSignals"]
     if kind != "kernel":
         keys += ["Faults", "MaxFaults", "Versions", "ObserveUnknown", "OperatorReconciles"]
     lines = [f"\\* module: {'KMC' if kind == 'kernel' else 'MC'}", f"\\* {name}: {what}", "CONSTANTS"]

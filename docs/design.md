@@ -1,6 +1,6 @@
 # Kernel semantics: a durable state machine executor for agents
 
-> This document describes the kernel's model (`crates/kernel`): records, transitions, waits,
+> This document describes the kernel's model (`core/kernel`): records, transitions, waits,
 > signals and answers. It predates protocol 2: its Python examples use an earlier API
 > (`ctx.call` is now `ctx.effect`, `ctx.write` is now `ctx.publish`), and the parts about
 > effects are superseded by [architecture.md](architecture.md) and [guarantees.md](guarantees.md).
@@ -628,12 +628,13 @@ it. A web deployment is a small HTTP gateway (control calls, events out) and exe
 The code is laid out in layers (see [architecture.md](architecture.md)):
 
 ```
-crates/
+core/
   kernel/          the pure transition rules
   engine/          scheduler, HTTP API, effect journal, tokens, recovery
   entelia-engine/  the binary (standalone and server builds)
-  store/ store-sqlite/ store-postgres/        the store contract and its backends
-  workspace/ workspace-fs/ workspace-s3/      the workspace contract and its backends
+  store/           the store contract
+  workspace/       the workspace contract
+  extensions/      the default extensions: store-sqlite, store-postgres, workspace-fs, workspace-s3
 sdk/
   python/          the Python SDK, CLI, Runtime and extensions (`entelia` on PyPI)
   typescript/      the TypeScript SDK (`@entelia/sdk`)

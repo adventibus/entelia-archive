@@ -262,9 +262,9 @@ engine.
 
 ## 9. Rust implementation mapping
 
-**The Rust code in `crates/` today implements protocol 2, not this model.** `crates/kernel` has
+**The Rust code in `core/` today implements protocol 2, not this model.** `core/kernel` has
 `apply_transition`, `apply_outcome`, `apply_signal`, `resolve_wait` over a record with an embedded
-lease; `crates/engine` keeps invocations in `invoke.rs` with a different status set. Nothing in this
+lease; `core/engine` keeps invocations in `invoke.rs` with a different status set. Nothing in this
 directory verifies that code. The target mapping for the protocol-3 implementation:
 
 | TLA+ | Rust responsibility |
@@ -300,7 +300,7 @@ action changes, restricted to $K$ and $D$ (contexts by digest).
 
 1. *Kernel vectors.* With `reduce` a pure function, TLC enumerates the reachable
    (record, event) pairs of the kernel models and exports each with the kernel's result; a Rust test
-   replays every vector through `crates/kernel::reduce` and requires identical output.
+   replays every vector through `core/kernel::reduce` and requires identical output.
 2. *Engine traces.* Integration tests run the engine under injected faults (killed workers, dropped
    and duplicated reports, restarts, zombie effect workers) and record the trace above. Each trace is
    checked against `Engine.tla` with TLC trace validation: the spec is constrained to follow the
