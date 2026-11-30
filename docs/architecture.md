@@ -1,9 +1,9 @@
 # Architecture
 
 entelia is one engine, workers in any language, and an app (the UI). The engine holds every piece of
-durable state and makes every decision. Workers carry out what it decides: they run one agent
-state at a time and serve effects. The app (entelia-app, a separate repository: a desktop app or a server pod)
-is a client of the engine's management API.
+durable state and makes every decision. Workers carry out what it decides: they run agent states
+and effects, pulling tasks. The app (entelia-app, a separate repository: a desktop app or a server
+pod) is a client of the engine's management API.
 
 ```
             entelia-app (desktop or pod, /api only)    clients (SDK Client, CLI)
@@ -11,79 +11,72 @@ is a client of the engine's management API.
                            +---------- /api (management) ---+
                                             |
    +------------------------- entelia-engine (Rust) ----------------------------+
-   |  registry      definitions by (name, version, digest), lifecycle, live      |
-   |                sessions; agents declare the effects they require            |
-   |  scheduler     records and transitions (core/kernel), leases, waits,      |
-   |                signals, questions; resolves requirements into pins          |
-   |  invocations   intents, policies, signed tokens, the journal, grants,       |
-   |                results by reference                                         |
-   |  workspaces    per-run workspaces and result objects (fs or S3 provider)    |
-   |  identity      tokens with scopes and run prefixes, worker tokens           |
-   |  store         SQLite or PostgreSQL provider (format 4)                     |
+   |  definitions   publish and compile agents (state graphs) and effects;       |
+   |                link a run's imports to versions when it starts              |
+   |  kernel        core/kernel exec: one pure reducer for every transition,     |
+   |                promise, label, join, signal and message                     |
+   |  engine        core/engine exec: snapshots, activation (seq / handled),     |
+   |                leases and epochs, receipts, the invocation journal and its  |
+   |                policies, reconcile, operator decisions, timers, recovery    |
+   |  service       runs as store documents (one transaction per change),        |
+   |                sessions, task queues, events, grants                        |
+   |  store         SQLite or PostgreSQL provider                                |
    +----------------------------------------------------------------------------+
-            | /v2 control plane (sessions, polls, tasks, intents, reports)
-   +--------+---------+-------------------------+
-   | agent worker     |  data plane: POST /invoke {token, arguments}  | effect worker |
-   | (Python/TS/Rust) | ---------------------------------------------> | (any SDK)     |
-   +------------------+   HTTP, or a Unix socket on one host           +---------------+
-                                  results and workspaces: objects, by grant
+            | /v3 (sessions, poll, complete, report): workers pull, never listen
+   +--------+---------+               +-----------------+
+   | worker           |               | worker          |
+   | (Python/TS/Rust) |               | (any SDK)       |
+   +------------------+               +-----------------+
+             results, values and workspaces: objects in storage, by grant
 ```
 
 ## A step
 
-1. A worker opens a **session** and registers definitions: agents (states, the effects they
-   require by version range, the agents they spawn) and effects (schema, policy, workspace need,
-   and where to reach them).
-2. A run starts with its agent's requirements **resolved** to pinned effect versions. If an
-   effect is missing, the run is `unrunnable` until a worker registers one. Children inherit
-   their parent's pins.
-3. The worker **polls** and gets a task: the record's state, data, input, wake reason, mailbox,
-   children, pinned effects with their specs, and the run's workspace. The task is fenced by a
-   lease epoch and a credential.
-4. The state runs. It returns an outcome (`goto`, `finish`, `wait` for children, a person or
-   time, or `fault`), with spawns, signals and notes. The engine applies the kernel's pure
-   transition rules and commits the step atomically, with its published artifacts and events.
-5. A worker that dies loses its session at heartbeat expiry. The step's lease is released and
-   the step runs again elsewhere. Nothing it did is committed except its effects' journal.
+1. A worker opens a **session**: it may publish definitions and lists the ones it serves, by digest.
+2. A run starts: the engine links the root agent's imports (and its children's) to published
+   versions and fixes that binding for the run. The root agent enters its start state, which is an
+   event: the agent is now runnable.
+3. The engine freezes a **snapshot** of the agent (its labelled promises, inbox and event number)
+   and hands a **step task** to a worker that serves the agent, under a lease with an epoch and a
+   credential. The worker reads the snapshot's values by grant, then runs the state's handler.
+4. The handler returns one **transition** (go, emit, spawn, join, cancel, signal, drop, finish or
+   fail, with the next context and target) or **pending**. The engine validates the transition
+   against the state's declaration and the snapshot and commits it in one store transaction: the
+   next state, the context, the new promises and their journal records. Effects and children start
+   only after that commit. Pending commits nothing in the agent; it records that the snapshot's
+   events were handled.
+5. A worker that dies loses its lease; the step runs again elsewhere, under the next epoch, on the
+   same snapshot. A report under an old epoch is refused.
 
 ## An effect
 
-1. **Intent.** The state asks the engine (`POST /v2/attempts/{a}/invocations`) with the effect's
-   name and the digest of its arguments. A request key comes from the state's call name, an
-   explicit key, or a per-state count, so a rerun names the same request.
-2. **Decision.** The journal answers from the policy and earlier invocations under that key:
-   `recorded` (a committed result: read it, do not send), `invoke`, `pending`, `blocked`
-   (non-repeatable and maybe sent: an operator settles it), `unavailable` or `refused`.
-3. **Authorization.** For `invoke`, the engine chooses a live effect worker the agent can
-   reach. It grants the run's workspace when the effect needs it, grants one write-once result
-   object, and signs a token: invocation, effect, version, digest, run, key, grants, expiry and
-   policy.
-4. **Data plane.** The agent worker sends `{token, arguments}` straight to the effect worker. The
-   effect worker checks the signature, expiry and digest, does the work, and writes the result
-   object.
-5. **Commit order.** The effect worker reports to the engine first. The engine commits the
-   result reference and its SHA-256, then the effect worker answers the agent. The agent confirms
-   the commit (`GET /v2/invocations/{id}`) before the state sees the result. An answer that never
-   arrives is recovered from the journal; a report that never arrives makes the invocation
-   `indeterminate` after its expiry.
+1. An `emit` commits a promise per effect call, with its arguments, and a `queued` journal record.
+2. A worker serving that effect polls and gets an **invoke task**: the committed arguments, a
+   grant to write one result object for this epoch, and a workspace grant if the effect declares one.
+3. The worker runs the effect, writes the result through the grant and **reports** `{ref, sha256}`.
+   The engine checks the credential, epoch and object, and resolves the promise; the owner agent
+   gets an event and runs again.
+4. When the worker is lost, the effect's policy decides: a repeatable effect is retried under a new
+   epoch with the same key; a non-repeatable one becomes `unknown` and is never re-sent. The
+   effect's provider reconciles it (`reconcile: true`) or an operator decides it.
 
-## The Runtime Manager
+## The runtime manager
 
 `entelia runtime` supervises the engine and worker processes on one machine, restarting them when
 they exit. It attaches to the engine (`POST /api/runtime`), and the engine then offers
-`process_management` among its capabilities and forwards `/api/runtime/processes`. The app
-shows process controls only then. The desktop app supervises its own process group and answers
-`/api/runtime/processes` itself. On Kubernetes, the cluster is the process manager instead.
+`process_management` among its capabilities and forwards `/api/runtime/processes`. The app shows
+process controls only then. On Kubernetes, the cluster is the process manager instead.
 
 ## Code
 
 | Path | What |
 |---|---|
-| `core/kernel` | the pure transition rules (records, waits, signals, answers) |
-| `core/store`, `store-sqlite`, `store-postgres` | the store trait and its providers |
-| `core/workspace`, `workspace-fs`, `workspace-s3` | the workspace trait, grants, and its providers |
-| `core/engine` | the engine: registry, scheduler, invocations, workspaces, identity, HTTP |
-| `core/bin` | the binary: links providers by feature (`standalone`, `server`) |
-| `sdk/python/` | the Python SDK (`entelia` on PyPI): CLI, Runtime Manager and extensions |
+| `formal/` | the TLA+ specification (Graph, Kernel, Engine, Properties), its models and results |
+| `core/kernel` | `exec`: the pure reducer, checked state by state against `Kernel.tla` |
+| `core/engine` | `exec`: the engine logic, checked against `Engine.tla`; `service`: the service and HTTP API |
+| `core/store`, `core/extensions/store-*` | the store trait and its providers |
+| `core/workspace`, `core/extensions/workspace-*` | the workspace trait, grants, and its providers |
+| `core/bin` | the binary: links providers by feature (`standalone`, `server`); service tests |
+| `sdk/python` | the Python SDK (`entelia` on PyPI): CLI, runtime manager and extensions |
 | `sdk/typescript`, `sdk/rust` | the TypeScript and Rust SDKs |
 | `deploy/` | images, Compose and the Helm chart |

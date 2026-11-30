@@ -9,6 +9,5 @@ nav:
   - Extensions: extensions.md
   - App: console.md
   - Providers: providers.md
-  - Kernel semantics: design.md
+  - Plan for 0.0.5: plans/0.0.5.md
   - Stability and versions: stability.md
-  - Protocol 1 (retired): protocol-v1.md
