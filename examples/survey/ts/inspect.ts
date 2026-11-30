@@ -3,7 +3,7 @@
 // in Rust, in one durable tree.
 //   node examples/survey/ts/inspect.ts --url http://127.0.0.1:8080
 import { createHash } from "node:crypto";
-import { defineAgent, defineEffect, done, Worker } from "../../../sdk/typescript/src/index.ts";
+import { defineAgent, defineEffect, effectRef, FAIL, FINISH, state, Worker } from "../../../sdk/typescript/src/index.ts";
 
 export const measure = defineEffect({
   name: "survey:measure",
@@ -18,17 +18,33 @@ export const measure = defineEffect({
   },
 });
 
+const measureRef = effectRef("survey:measure", "^1");
+const recordRef = effectRef("survey:record", "^1");
+
 export const inspect = defineAgent({
   name: "survey:inspect-ts",
   version: "1.0.0",
-  requires: { "survey:measure": "^1", "survey:record": "^1" },
+  description: "Inspects one site: measures it, records the finding in the workspace.",
+  workspace: "write",
+  imports: { measure: measureRef, record: recordRef },
+  start: "inspect",
   states: {
-    async inspect(ctx) {
-      const site = String(ctx.input.site);
-      const found = await ctx.effect("survey:measure", { site });
-      const file = await ctx.effect("survey:record", { site, finding: found });
-      return done({ site, grade: found.grade, score: found.score, file, by: "typescript" });
-    },
+    inspect: state({ to: ["record"], uses: { measure: 1 } }, (ctx) =>
+      ctx.emit(measureRef({ site: String(ctx.input.site) }), { label: "measure", to: "record" })),
+    record: state({ to: ["report", FAIL], uses: { record: 1 } }, (ctx) => {
+      const m = ctx.promises("measure");
+      if (!m.allResolved) return ctx.pending();
+      if (!m.at(0).ok) return ctx.fail(m.at(0).error);
+      ctx.data.finding = m.at(0).value;
+      return ctx.emit(recordRef({ site: String(ctx.input.site), finding: m.at(0).value }), { label: "record", to: "report" });
+    }),
+    report: state({ to: [FINISH, FAIL] }, (ctx) => {
+      const r = ctx.promises("record");
+      if (!r.allResolved) return ctx.pending();
+      if (!r.at(0).ok) return ctx.fail(r.at(0).error);
+      const f = ctx.data.finding;
+      return ctx.finish({ site: f.site, grade: f.grade, score: f.score, file: r.at(0).value, by: "typescript" });
+    }),
   },
 });
 

@@ -1,5 +1,5 @@
 """The survey in Python: `survey:run` inspects each site in a child (TypeScript and Rust in turn),
-joins them, and asks a person to approve the report.
+joins them all, and asks a person to approve the report.
 
     python examples/survey/python/survey.py --url http://127.0.0.1:8080
 """
@@ -9,46 +9,48 @@ from __future__ import annotations
 import argparse
 import asyncio
 
-from entelia import Agent, Done, Spawn, Wait, Worker, state
-
-INSPECTORS = ("survey:inspect-ts", "survey:inspect-rs")
+from entelia import FINISH, Agent, All, Worker, agent_ref, effect_ref, state
 
 
 class Survey(Agent):
+    """Inspects sites in children across languages; a person approves the report."""
+
     name = "survey:run"
     version = "1.0.0"
-    spawns = list(INSPECTORS)
     workspace = "write"
     input_schema = {"type": "object", "properties": {"sites": {"type": "array", "items": {"type": "string"}},
                                                      "crash": {"type": "array", "items": {"type": "string"}}},
                     "required": ["sites"]}  # fmt: skip
-    start = "inspect"
+    ts = agent_ref("survey:inspect-ts", "^1")
+    rs = agent_ref("survey:inspect-rs", "^1")
+    ask = effect_ref("human:ask", "^1")
 
-    @state
-    async def inspect(self, ctx, data):
+    @state(start=True, to=["gather"], uses={ts: 16, rs: 16})
+    def inspect(self, ctx):
         crash = set(ctx.input.get("crash") or [])
-        children = {
-            site: (INSPECTORS[n % 2], {"site": site, "crash": site in crash})
-            for n, site in enumerate(ctx.input["sites"])
-        }
-        return Spawn(children, then="gather")
+        inspectors = (self.ts, self.rs)
+        children = [inspectors[n % 2](site=s, crash=s in crash) for n, s in enumerate(ctx.input["sites"])]
+        return ctx.spawn(children, label="sites", to="gather")
 
-    @state
-    async def gather(self, ctx, data):
-        return Wait(join=list(ctx.input["sites"]), then="review")
+    @state(to=["review"])
+    def gather(self, ctx):
+        if not ctx.joinable(All("sites")):
+            return ctx.pending()
+        return ctx.join(All("sites"), to="review")
 
-    @state
-    async def review(self, ctx, data):
-        data["findings"] = sorted(
-            (c["result"] for c in await ctx.children()), key=lambda f: f["site"]
-        )
-        grades = ", ".join(f"{f['site']}: {f['grade']}" for f in data["findings"])
-        return Wait(answer={"name": "approve", "question": f"Approve the survey? {grades}", "schema": {"type": "boolean"}},
-                    then="report")  # fmt: skip
+    @state(to=["report"], uses={ask: 1})
+    def review(self, ctx):
+        ctx.data["findings"] = sorted(ctx.results("sites"), key=lambda f: f["site"])
+        grades = ", ".join(f"{f['site']}: {f['grade']}" for f in ctx.data["findings"])
+        question = f"Approve the survey? {grades}"
+        return ctx.emit(self.ask(question=question, schema={"type": "boolean"}), label="approval", to="report")
 
-    @state
-    async def report(self, ctx, data):
-        return Done({"approved": ctx.woke["answer"], "findings": data["findings"]})
+    @state(to=[FINISH])
+    def report(self, ctx):
+        a = ctx.promises("approval")
+        if not a.all_resolved:
+            return ctx.pending()
+        return ctx.finish({"approved": a[0].value, "findings": ctx.data["findings"]})
 
 
 async def main() -> None:

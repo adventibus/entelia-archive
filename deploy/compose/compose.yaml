@@ -62,8 +62,7 @@ services:
 
   worker:
     image: ${ENTELIA_IMAGE:-ghcr.io/kimgreg/entelia:latest}
-    command: ["worker", "--path", "/opt/entelia/examples", "--agents", "quickstart", "--effects", "quickstart",
-              "--listen", "0.0.0.0:9000", "--advertise", "http://worker:9000"]
+    command: ["worker", "--path", "/opt/entelia/examples", "--agents", "quickstart", "--effects", "quickstart"]
     environment:
       <<: *s3
       ENTELIA_URL: http://engine:8080

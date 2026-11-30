@@ -31,8 +31,6 @@ spec:
             - {name: ENTELIA_URL, value: {{ include "entelia.engineUrl" $ | quote }}}
             - name: ENTELIA_TOKEN
               valueFrom: {secretKeyRef: {name: {{ include "entelia.tokenSecret" $ }}, key: token}}
-            - name: POD_IP
-              valueFrom: {fieldRef: {fieldPath: status.podIP}}
             - name: AWS_ACCESS_KEY_ID
               valueFrom: {secretKeyRef: {name: {{ include "entelia.s3Secret" $ }}, key: AWS_ACCESS_KEY_ID}}
             - name: AWS_SECRET_ACCESS_KEY
@@ -41,9 +39,6 @@ spec:
             {{- range $k, $v := .env }}
             - {name: {{ $k }}, value: {{ $v | quote }}}
             {{- end }}
-          {{- with .dataPlanePort }}
-          ports: [{name: data-plane, containerPort: {{ . }}}]
-          {{- end }}
           resources: {{- toYaml (.resources | default dict) | nindent 12 }}
       {{- with $.Values.nodeSelector }}
       nodeSelector: {{- toYaml . | nindent 8 }}

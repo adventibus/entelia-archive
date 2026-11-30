@@ -16,24 +16,20 @@ workspace provider, and **workers** anywhere that can reach it.
 ```bash
 entelia-engine serve --port 8080 --data-dir .entelia                     # standalone
 entelia-engine serve --host 0.0.0.0 --port 8080 --config engine.yaml      # server: PostgreSQL, S3
-entelia-engine token add ops --scope admin --config engine.yaml          # a named token
 ```
 
 The engine is one process: it holds worker sessions in memory, and the store holds everything
 else. A restarted engine resumes every run, and workers open new sessions on their own. Bound to
-a non-loopback address, it serves only callers with a token: `--token` (or `ENTELIA_TOKEN`) is
-the operator's, and named tokens carry scopes (`read`, `control`, `admin`), a run prefix, or
-worker rights.
+a non-loopback address, give it a token (`--token` or `ENTELIA_TOKEN`): every caller then needs
+it.
 
 ## Workers
 
-A worker needs the engine's URL and a token. If it serves effects, it also needs an address that
-agent workers can reach (`--listen 0.0.0.0:9000 --advertise http://<reachable host>:9000`). In
-Kubernetes that is the pod's IP, which the chart passes as `POD_IP`.
+A worker needs the engine's URL and its token, and the storage its grants name (a shared folder
+for `path` grants, or S3). Workers pull tasks; they accept no connections.
 
 ```bash
-entelia worker --url http://engine:8080 --agents mypkg.agents --effects mypkg.effects \
-  --listen 0.0.0.0:9000 --advertise http://$POD_IP:9000
+entelia --url http://engine:8080 worker --agents mypkg.agents --effects mypkg.effects
 ```
 
 ## Compose

@@ -1,4 +1,4 @@
-"""Two children add in parallel; the parent waits for both, asks a person, then scales the sum.
+"""Two children add in parallel; the parent joins both, asks a person, then scales the sum.
 
     entelia engine install          # once: the engine binary (or build it: cargo build -p entelia-engine)
     python examples/quickstart.py
@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import sys
 
-from entelia import Agent, Done, Runtime, Spawn, Wait, effect, state
+from entelia import FINISH, Agent, All, Runtime, agent_ref, effect, effect_ref, state
 
 
 @effect("math:add", policy="read_only", version="1.0.0")
@@ -22,59 +22,64 @@ async def add(a: float, b: float) -> float:
 
 
 class Add(Agent):
+    """Adds its two inputs with one effect call."""
+
     name = "quickstart:add"
     version = "1.0.0"
-    requires = {"math:add": "^1"}
-    start = "add"
+    plus = effect_ref("math:add", "^1")
 
-    @state
-    async def add(self, ctx, data):
-        return Done(await ctx.effect("math:add", a=ctx.input["a"], b=ctx.input["b"]))
+    @state(start=True, to=["done"], uses={plus: 1})
+    def add(self, ctx):
+        return ctx.emit(self.plus(a=ctx.input["a"], b=ctx.input["b"]), label="sum", to="done")
+
+    @state(to=[FINISH])
+    def done(self, ctx):
+        s = ctx.promises("sum")
+        if not s.all_resolved:
+            return ctx.pending()  # runs again when the sum resolves
+        return ctx.finish(s[0].value)
 
 
 class Total(Agent):
+    """Spawns two adders, joins both, asks a person for a factor, and multiplies."""
+
     name = "quickstart:total"
     version = "1.0.0"
-    spawns = ["quickstart:add"]
-    start = "split"
+    adder = agent_ref("quickstart:add", "^1")
+    ask = effect_ref("human:ask", "^1")
 
-    @state
-    async def split(self, ctx, data):
-        children = {
-            "left": ("quickstart:add", {"a": 1, "b": 2}),
-            "right": ("quickstart:add", {"a": 3, "b": 4}),
-        }
-        return Spawn(children, then="join")
+    @state(start=True, to=["gather"], uses={adder: 2})
+    def split(self, ctx):
+        return ctx.spawn([self.adder(a=1, b=2), self.adder(a=3, b=4)], label="parts", to="gather")
 
-    @state
-    async def join(self, ctx, data):
-        return Wait(join=["left", "right"], then="ask")
+    @state(to=["scale"])
+    def gather(self, ctx):
+        if not ctx.joinable(All("parts")):
+            return ctx.pending()
+        return ctx.join(All("parts"), to="scale")
 
-    @state
-    async def ask(self, ctx, data):
-        data["sum"] = sum(child["result"] for child in await ctx.children())
-        question = {
-            "name": "scale",
-            "question": f"The sum is {data['sum']}. Multiply by?",
-            "schema": {"type": "integer"},
-        }
-        return Wait(answer=question, then="finish")
+    @state(to=["multiply"], uses={ask: 1})
+    def scale(self, ctx):
+        ctx.data["sum"] = sum(ctx.results("parts"))
+        question = f"The sum is {ctx.data['sum']}. Multiply by?"
+        return ctx.emit(self.ask(question=question, schema={"type": "integer"}), label="factor", to="multiply")
 
-    @state
-    async def finish(self, ctx, data):
-        return Done({"total": data["sum"] * ctx.woke["answer"]})
+    @state(to=[FINISH])
+    def multiply(self, ctx):
+        f = ctx.promises("factor")
+        if not f.all_resolved:
+            return ctx.pending()
+        return ctx.finish({"total": ctx.data["sum"] * f[0].value})
 
 
 async def main(folder: str = ".entelia", scale: int | None = None) -> dict:
     async with Runtime(folder, agents=[Add, Total], effects=[add]) as rt:
-        runs = {r["id"] for r in await rt.client.runs()}
+        runs = {r["id"] for r in (await rt.client.runs())["items"]}
         run = "job1" if "job1" in runs else await rt.start("quickstart:total", run="job1")
         await rt.wait(run)
-        for question in await rt.questions(run):
-            print("asked:", question["question"])
-            await rt.answer(
-                question["question_id"], scale if scale is not None else int(input("> "))
-            )
+        for task in await rt.tasks():
+            print("asked:", task["question"])
+            await rt.answer(run, task["id"], scale if scale is not None else int(input("> ")))
         result = await rt.result(run)
         print("total:", result["total"])
         return result

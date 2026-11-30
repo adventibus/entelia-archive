@@ -1,8 +1,7 @@
 """The Helm chart (deploy/helm/entelia).
 
 What must hold: the chart lints and refuses to render without a token; it renders one engine
-(Recreate, the API on one Service), workers that reach it with the token and advertise their
-pod's address, bundled or external storage, and the app pod only when enabled; installed on a kind
+(Recreate, the API on one Service), workers that reach it with the token, bundled or external storage, and the app pod only when enabled; installed on a kind
 cluster, the quickstart runs to the end and `/` points to the API.
 The install needs Docker, kind, kubectl, helm and the images `entelia-engine:local`,
 `entelia:local`, `postgres:16-alpine`, `chrislusf/seaweedfs:4.55`; it is skipped without. On a
@@ -32,9 +31,7 @@ tools: {image: {repository: entelia, tag: local, pullPolicy: Never}}
 workers:
   - name: quickstart
     image: {repository: entelia, tag: local, pullPolicy: Never}
-    dataPlanePort: 9000
-    args: [worker, --path, /opt/entelia/examples, --agents, quickstart, --effects, quickstart,
-           --listen, "0.0.0.0:9000", --advertise, "http://$(POD_IP):9000"]
+    args: [worker, --path, /opt/entelia/examples, --agents, quickstart, --effects, quickstart]
 """
 pytestmark = pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not available")
 
@@ -85,8 +82,7 @@ def test_the_chart_renders_an_engine_and_workers():
     env = {e["name"]: e for e in worker["spec"]["template"]["spec"]["containers"][0]["env"]}
     assert env["ENTELIA_URL"]["value"] == "http://t-entelia-engine:8080"
     assert env["ENTELIA_TOKEN"]["valueFrom"]["secretKeyRef"]["name"] == "t-entelia-token"
-    assert env["POD_IP"]["valueFrom"]["fieldRef"]["fieldPath"] == "status.podIP"
-    assert "http://$(POD_IP):9000" in worker["spec"]["template"]["spec"]["containers"][0]["args"]
+    assert "POD_IP" not in env and "--agents" in worker["spec"]["template"]["spec"]["containers"][0]["args"]
 
 
 def test_the_chart_renders_the_app_when_enabled():

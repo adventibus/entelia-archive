@@ -52,17 +52,14 @@ tools:
     pullPolicy: IfNotPresent
 
 # Workers: each entry is a Deployment of a worker image (any language) that connects to the
-# engine. ENTELIA_URL and ENTELIA_TOKEN are set; POD_IP is set for the data plane, and a worker
-# that serves effects listens on `dataPlanePort` and advertises http://$(POD_IP):port.
+# engine (workers pull tasks and accept no connections). ENTELIA_URL and ENTELIA_TOKEN are set.
 workers:
   - name: quickstart
     image:
       repository: ghcr.io/kimgreg/entelia
       tag: ""        # default: the chart's appVersion
     replicas: 1
-    dataPlanePort: 9000
-    args: ["worker", "--path", "/opt/entelia/examples", "--agents", "quickstart", "--effects", "quickstart",
-           "--listen", "0.0.0.0:9000", "--advertise", "http://$(POD_IP):9000"]
+    args: ["worker", "--path", "/opt/entelia/examples", "--agents", "quickstart", "--effects", "quickstart"]
     env: {}
     resources: {}
 
