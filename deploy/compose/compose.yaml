@@ -7,7 +7,7 @@
 #
 # Images: ENTELIA_ENGINE_IMAGE (default ghcr.io/kimgreg/entelia-engine:latest),
 # ENTELIA_IMAGE (default ghcr.io/kimgreg/entelia:latest), or build them (deploy/docker); and
-# ENTELIA_APP_IMAGE (default ghcr.io/kimgreg/entelia-app:0.0.1, from the entelia-app repository).
+# ENTELIA_APP_IMAGE (default ghcr.io/kimgreg/entelia-app:0.0.5, from the entelia-app repository).
 x-s3-credentials: &s3
   AWS_ACCESS_KEY_ID: entelia
   AWS_SECRET_ACCESS_KEY: entelia
@@ -72,7 +72,7 @@ services:
 
   app:
     profiles: [app]
-    image: ${ENTELIA_APP_IMAGE:-ghcr.io/kimgreg/entelia-app:0.0.1}
+    image: ${ENTELIA_APP_IMAGE:-ghcr.io/kimgreg/entelia-app:0.0.5}
     environment:
       ENTELIA_URL: http://engine:8080
     ports: ["${ENTELIA_APP_PORT:-8790}:8790"]

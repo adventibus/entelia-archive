@@ -70,7 +70,7 @@ def test_the_chart_renders_an_engine_and_workers():
     assert prepare["name"] == "prepare-storage"
     assert "http://t-entelia-seaweedfs:8333/entelia" in prepare["args"][0]
     container = engine["spec"]["template"]["spec"]["containers"][0]
-    assert container["image"] == "ghcr.io/kimgreg/entelia-engine:0.0.3"
+    assert container["image"] == "ghcr.io/kimgreg/entelia-engine:0.0.5"
     assert container["args"][:3] == ["serve", "--config", "/etc/entelia/engine.yaml"]
     config = next(d for d in docs if d["kind"] == "ConfigMap")["data"]["engine.yaml"]
     parsed = yaml.safe_load(config)
@@ -97,7 +97,7 @@ def test_the_chart_renders_the_app_when_enabled():
     )
     container = app["spec"]["template"]["spec"]["containers"][0]
     env = {e["name"]: e["value"] for e in container["env"]}
-    assert container["image"] == "ghcr.io/kimgreg/entelia-app:0.0.1"
+    assert container["image"] == "ghcr.io/kimgreg/entelia-app:0.0.5"
     assert env == {"ENTELIA_URL": "http://t-entelia-engine:8080", "HOST": "0.0.0.0", "PORT": "8790"}
     assert container["readinessProbe"]["httpGet"]["path"] == "/healthz"
     assert container["securityContext"]["readOnlyRootFilesystem"] is True

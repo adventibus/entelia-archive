@@ -73,7 +73,7 @@ app:
   enabled: false
   image:
     repository: ghcr.io/kimgreg/entelia-app
-    tag: "0.0.1"
+    tag: "0.0.5"
     pullPolicy: IfNotPresent
   service: {type: ClusterIP, port: 8790}
   resources: {}
