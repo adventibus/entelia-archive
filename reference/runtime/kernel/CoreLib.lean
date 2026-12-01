@@ -23,7 +23,8 @@ open Lean Entelia.Model Entelia.Kernel Entelia.Core
 
 namespace Entelia.CoreOracle
 
-abbrev C := Core String Unit Unit
+abbrev C := Core String String String
+abbrev AS := AState String String String
 
 /-! ## Intents -/
 
@@ -42,6 +43,26 @@ def keyOf : KeyOf String := fun v => do
   let caps ← (j.getObjVal? "caps").toOption >>= natList
   let cfg ← (j.getObjVal? "config").toOption >>= pairList
   pure (k, caps, cfg)
+
+/-! ## Contexts and views (agent contexts are canonical JSON text: `S`, `D` = `String`) -/
+
+def jExecId (x : ExecId) : Json := Json.mkObj [("user", x.user), ("path", toJson x.path)]
+
+def jCtx (c : Ctx String String) : Json := Json.mkObj [("s", (c.s : Json)), ("d", (c.d : Json))]
+
+def dCtx (j : Json) : Except String (Ctx String String) := do return ⟨← gStr j "s", ← gStr j "d"⟩
+
+def jView (v : View String String String) : Json :=
+  Json.mkObj [("id", jExecId v.id), ("life", jLife v.life), ("ctx", jCtx v.ctx),
+    ("pin", Json.arr (v.pin.map jIx).toArray),
+    ("pout", Json.arr (v.pout.map (fun x => Json.arr #[jIx x.1, jEStat x.2])).toArray),
+    ("next", v.next), ("rights", Json.arr (v.rights.map (fun g => Json.arr #[jPrincipal g.1, jRight g.2])).toArray)]
+
+/-- The host evaluated on exactly the current view (`Commit`/`Handle` use `a.view x`): a stale evaluation is refused. -/
+def viewOK (a : AS) (x : ExecId) (j : Json) : Bool :=
+  match a.view x with
+  | some v => (jView v).compress == j.compress
+  | none => false
 
 /-! ## Deciders -/
 
@@ -149,10 +170,22 @@ def addKey (ks : List Nat) (k : Nat) : List Nat := if ks.contains k then ks else
 
 def isAgentb (σ : Sys String) (x : ExecId) : Bool := (σ.xi x).any (·.kind == .agent)
 
-/-- An `Act` whose system part is `σ'`, with the environments of everything it creates (`CoreStep.step`). -/
-def actWith (c : C) (σ' : Option (Sys String)) : Option C := do
-  let s ← σ'
-  if childrenOKb c s then some (afterAct keyOf c ⟨s, c.st.ctx, c.st.rev⟩) else none
+/-- An `Act` with successor `a'`, with the environments of everything it creates (`CoreStep.step`). -/
+def actA (c : C) (a' : Option AS) : Option C := do
+  let a ← a'
+  if childrenOKb c a.sys then some (afterAct keyOf c a) else none
+
+/-- An `Act` whose system part is `σ'` and that leaves the contexts alone. -/
+def actWith (c : C) (σ' : Option (Sys String)) : Option C := actA c (σ'.map fun s => ⟨s, c.st.ctx, c.st.rev⟩)
+
+/-- The native's request carries its worker instance; it must be the current assignment (M2 epoch fencing). -/
+def fenced (c : C) (x : ExecId) (j : Json) : Except String Bool := do
+  return c.assign x == some (← gNat j "worker", ← gNat j "epoch")
+
+/-- The agent operation carries the identity of the program that evaluated it; it must be the environment's. -/
+def programOK (c : C) (x : ExecId) (j : Json) : Except String Bool := do
+  let h ← gNat j "impl"
+  return (c.env x).any (·.implHash == h)
 
 /-- The execution commands, gated as `Act`. -/
 def act (c : C) (j : Json) (cmd : String) : Except String (Option C) := do
@@ -165,18 +198,41 @@ def act (c : C) (j : Json) (cmd : String) : Except String (Option C) := do
     match p with
     | .user _ => return actWith c (applyReqU σ p r)                                    -- Act.user
     | .exec x =>                                                                       -- Act.native
-      return if !isAgentb σ x && (c.assign x).isSome then actWith c (σ.applyReq x r) else none
-  | "batch" =>                                                                         -- Act.commit (system part)
+      return if !isAgentb σ x && (← fenced c x j) then actWith c (σ.applyReq x r) else none
+  | "start" =>                                                                         -- Act.start
     let x ← dExec (← j.getObjVal? "exec")
+    let cx ← dCtx (← j.getObjVal? "ctx")
+    return if isAgentb σ x && (← programOK c x j) && (c.st.ctx x).isNone then
+      actA c (some ⟨σ, upd c.st.ctx x (some cx), c.st.rev⟩) else none
+  | "commit" =>                                                                        -- Act.commit (Commit)
+    let x ← dExec (← j.getObjVal? "exec")
+    let cx ← dCtx (← j.getObjVal? "ctx")
     let rs ← (← (← j.getObjVal? "reqs").getArr?).toList.mapM dReq
-    return if isAgentb σ x && σ.computing (.exec x) && (c.env x).isSome then actWith c (σ.applyReqs x rs) else none
+    let rest : Bool := match c.st.view x with
+      | some v => v.ctx.s == cx.s && v.ctx.d == cx.d && rs.isEmpty
+      | none => true
+    return if isAgentb σ x && (← programOK c x j) && σ.computing (.exec x) && viewOK c.st x (← j.getObjVal? "view") && !rest then
+      actA c ((σ.applyReqs x rs).map fun s => ⟨s, upd c.st.ctx x (some cx), upd c.st.rev x (c.st.rev x + 1)⟩) else none
+  | "handle" =>                                                                        -- Act.handle (Handle)
+    let x ← dExec (← j.getObjVal? "exec")
+    let i ← dEvId (← j.getObjVal? "event")
+    let cx ← dCtx (← j.getObjVal? "ctx")
+    return if isAgentb σ x && (← programOK c x j) && σ.active (.exec x) && viewOK c.st x (← j.getObjVal? "view") then
+      actA c ((admit σ (.exec x) i).map fun s => ⟨s, upd c.st.ctx x (some cx), c.st.rev⟩) else none
+  | "engineHandle" =>                                                                  -- Act.engineHandle
+    let x ← dExec (← j.getObjVal? "exec")
+    let i ← dEvId (← j.getObjVal? "event")
+    let cx ← dCtx (← j.getObjVal? "ctx")
+    let rs ← (← (← j.getObjVal? "reqs").getArr?).toList.mapM dReq
+    return if isAgentb σ x && (← programOK c x j) && viewOK c.st x (← j.getObjVal? "view") && rs.all allowedH then
+      actA c (((admit σ (.exec x) i).bind fun s => s.applyReqsE x rs).map fun s => ⟨s, upd c.st.ctx x (some cx), c.st.rev⟩)
+    else none
   | "admit" =>
     let p ← dPrincipal (← j.getObjVal? "at")
     let i ← dEvId (← j.getObjVal? "event")
-    let ok : Bool := match p with
-      | .user _ => σ.active p                                                          -- Act.intake
-      | .exec x => σ.active p &&                                                       -- Handle / nativeIntake
-          (if isAgentb σ x then (c.env x).isSome else (c.assign x).isSome)
+    let ok ← match p with
+      | .user _ => pure (σ.active p)                                                   -- Act.intake
+      | .exec x => do pure (σ.active p && !isAgentb σ x && (← fenced c x j))           -- Act.nativeIntake
     return if ok then actWith c (admit σ p i) else none
   | "forwardQ" =>                                                                      -- EngineDefault.toParent
     let p ← dPrincipal (← j.getObjVal? "at")
@@ -213,7 +269,7 @@ def act (c : C) (j : Json) (cmd : String) : Except String (Option C) := do
   | "nativeEnd" =>                                                                     -- Act.nativeEnd
     let x ← dExec (← j.getObjVal? "exec")
     let o ← dOutcome (← gStr j "outcome")
-    return if (c.assign x).isSome && (c.st.ctx x).isNone then actWith c (nativeEnd σ x o (dBody j "value")) else none
+    return if (← fenced c x j) && (c.st.ctx x).isNone then actWith c (nativeEnd σ x o (dBody j "value")) else none
   | s => throw s!"unknown command {s}"
 
 /-! ## Metadata and creation (`CoreStep`) -/
@@ -337,8 +393,6 @@ def metaStep (kc : KC) (j : Json) (cmd : String) : Except String (Option KC) := 
 
 def jNats (l : List Nat) : Json := Json.arr (l.map (fun (n : Nat) => (n : Json))).toArray
 def jPairs (l : List (Nat × Nat)) : Json := Json.arr (l.map (fun p => Json.arr #[(p.1 : Json), (p.2 : Json)])).toArray
-def jExecId (x : ExecId) : Json := Json.mkObj [("user", x.user), ("path", toJson x.path)]
-
 def jDef (d : Def) : Json :=
   Json.mkObj [("defHash", d.defHash), ("implHash", d.implHash), ("kind", if d.kind == .agent then "agent" else "native"),
     ("requires", jNats d.requires), ("imports", jPairs d.imports), ("slots", jPairs d.slots), ("schema", jNats d.schema),
@@ -360,6 +414,8 @@ def coreDump (kc : KC) : Json :=
     ("ucaps", Json.arr (kc.ucapKeys.map fun (n : Nat) => Json.mkObj [("user", n), ("caps", jNats (c.ucaps n))]).toArray),
     ("workers", Json.arr (kc.workerKeys.map fun (w : Nat) => Json.mkObj [("worker", w),
       ("offers", jOpt (fun wk => jNats wk.offers) (c.workers w))]).toArray),
+    ("agents", Json.arr (σ.execs.map fun x => Json.mkObj [("exec", jExecId x), ("ctx", jOpt jCtx (c.st.ctx x)),
+      ("rev", c.st.rev x)]).toArray),
     ("epoch", c.epoch),
     ("grants", Json.arr (c.grants.map fun g => Json.mkObj [("exec", jExecId g.exec), ("worker", g.worker),
       ("epoch", g.epoch), ("pre", g.pre), ("mode", g.mode)]).toArray),

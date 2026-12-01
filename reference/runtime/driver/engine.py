@@ -84,7 +84,9 @@ class Engine:
         env = self._child_env(y, json.loads(intent), self.registry[defkey]["kind"],
                               root={"binds": dict(binds), "scope": list(scope)})               # guards first
         self._root_env[key(y)] = env
-        assert self.user_req(n, {"op": "spawn", "kind": self.registry[defkey]["kind"], "intent": intent})
+        if not self.user_req(n, {"op": "spawn", "kind": self.registry[defkey]["kind"], "intent": intent}):
+            self._root_env.pop(key(y), None)
+            raise CoreRefusal(f"user {n} cannot spawn")
         self._init_children(before)
         return [json.loads(k) for k in set(self.execs()) - before][0]
 
@@ -93,7 +95,7 @@ class Engine:
             if xk in before or xk in self.env:
                 continue
             intent = json.loads(e["intent"])
-            env = self._root_env.pop(xk, None) or self._child_env(e["id"]["exec"], intent)
+            env = self._root_env.pop(xk, None) or self._child_env(e["id"]["exec"], intent, e["kind"])
             d = self.registry[intent["def"]]
             if e["kind"] == "agent":
                 prog = d["program"]
@@ -421,7 +423,13 @@ class Engine:
                     assert self.k.call(cmd)
                     self.log.append(("native-end", intent["def"], a[1]))
                 else:
+                    # a native's request is an Act too: the environments of anything it creates are checked first
+                    # (ChildrenOK), then the request commits, then the children receive their environments
+                    cur = self.execs()[xk]
+                    self._preview_children(e["id"]["exec"], cur["next"], [a[1]])
+                    before = set(self.execs())
                     assert self.k.call({"cmd": "req", "actor": {"exec": e["id"]["exec"]}, "req": a[1]})
+                    self._init_children(before)
             return True
         return False
 
