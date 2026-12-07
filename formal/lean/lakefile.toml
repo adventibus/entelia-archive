@@ -1,9 +1,0 @@
-name = "entelia"
-version = "0.0.2"
-defaultTargets = ["Entelia", "ModelChecks"]
-
-[[lean_lib]]
-name = "Entelia"
-
-[[lean_lib]]
-name = "ModelChecks"

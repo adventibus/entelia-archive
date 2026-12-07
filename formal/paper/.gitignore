@@ -1,7 +1,0 @@
-*.aux
-*.log
-*.fls
-*.fdb_latexmk
-*.out
-*.toc
-build.log
