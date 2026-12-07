@@ -1,29 +1,38 @@
-# Endpoint Resource Algebra — Phase D Candidate Specification
+# Entelia — A Linear Resource Calculus (Phase D Candidate)
 
-Status: **CANDIDATE — PHASE D, revision 4 (pending designer review; not normative)**  
-Baseline: approved D0–D2 and Phase C.3 verification at `c0bed1e220a587b2e9fa68c615f4c79d60d419a4` — unchanged and still the source of truth ([`formal/AGENTS.md`](../../../formal/AGENTS.md)).  
-Replaces: candidate revisions 1 (`33f3a88`), 2 (`ae03353`) and 3 (`e38817a`) entirely.
+Status: **CANDIDATE — PHASE D, revision 5 (pending designer review; not normative)**  
+Baseline: approved D0–D2 and Phase C.3 verification at `c0bed1e220a587b2e9fa68c615f4c79d60d419a4`. The baseline is unchanged and still the source of truth ([`formal/AGENTS.md`](../../../formal/AGENTS.md)).  
+Replaces: candidate revisions 1–4 (`33f3a88`, `ae03353`, `e38817a`, `06843e5` with `36b2c2e`, `5b9a08e`) entirely. None of the refinement or preservation obligations is proved.
 
-## The idea in one paragraph
+## Layers
 
-**Creation is the Root's authority, a relationship is a placement of owned refs, communication is the exercise of ownership, and termination is giving the refs back.** Only the root $\rho$ — the logical authority of the Engine — creates executors (`Create`) and issues complementary ref pairs $e^+ + e^-$ (`Issue`). A pipe is not an object: it is the placement of the two refs of one identity at two executors. Refs move only by `Transfer`, along existing pipes in either direction, under the Provider runtime's judgement (authorization, the counterpart's acceptance); management order, pair uniqueness and root connectivity are conditions on each committed result. Fresh pairs are issued only when a fresh executor is created. Both refs communicate identically (`Send`); a ref returned to its complement annihilates with it (`Join`) while delivered data stays queued. An executor that owns no ref is collected (`Collect`). Executions request; the Engine realizes each request as a composition of these primitives, and a commit is the atomic application of a proposal followed by normalization ($\mathrm{NF}$: all joins and collections). The management order is derived from current pipes ($\prec = R^+$).
+$$\mathcal{P} \xrightarrow{\pi_P} \mathcal{A} \xrightarrow{\pi_L} \mathcal{L} \xrightarrow{\pi_E} \mathcal{E} \xrightarrow{\pi_R} \mathcal{R}$$
 
-## Documents
+| Layer | Document | Content |
+|---|---|---|
+| Resource Calculus | [`R-resource.md`](R-resource.md) | configurations $x[u]$, structural congruence, New, Issue, Move, Send, Join, Drop; derived notions |
+| Execution Calculus | [`E-execution.md`](E-execution.md) | $S = (M, Q)$; abstract admissibility; actions with fresh-name binding; Commit with normal form and Valid; Receive |
+| Local Semantics | [`L-local.md`](L-local.md) | relational specifications $(C, \mathrm{Init}, \delta, \mathrm{Contract})$; view; contract conformance |
+| Agent Calculus | [`A-agent.md`](A-agent.md) | React and Decide; specialization $A_h$ |
+| Provider and Runtime Semantics | [`P-provider-runtime.md`](P-provider-runtime.md) | Providers, Registry, authorization, sessions, allocation, runtime, creation failure |
 
-| Document | Content |
+The supporting documents are:
+- [`obligations.md`](obligations.md): general laws, layer properties, refinement obligations;
+- [`traces.md`](traces.md): required traces;
+- [`differences.md`](differences.md): differences from the baseline;
+- [`decisions.md`](decisions.md): decisions and open questions.
+
+## Supersedes on approval
+
+| Approved document | Replaced by |
 |---|---|
-| [`D0-constitution.md`](D0-constitution.md) | Foundational principles and laws |
-| [`D1.1-domains.md`](D1.1-domains.md) | Identities, refs, data items, attribution |
-| [`D1.2-execution.md`](D1.2-execution.md) | Canonical state $(X, P, Q, C, A)$, invariants, the six primitives, normal form |
-| [`D1.3-provider.md`](D1.3-provider.md) | Received data, Handler (receives) and Transition (sends), `ProviderCommit`, Providers |
-| [`D1.4-registry.md`](D1.4-registry.md) | Registry delta: one bidirectional pipe contract |
-| [`D1.5-composition.md`](D1.5-composition.md) | Composition and authority delta: authorization, attribution, transfer authority |
-| [`D1.6-runtime.md`](D1.6-runtime.md) | Data and runtime delta: sessions, retention, delivery, revisions, recovery |
-| [`D2-operations.md`](D2-operations.md) | Operations as compositions; commit; every operation's contract |
-| [`traces.md`](traces.md) | Required traces and negative traces |
-| [`differences.md`](differences.md) | Representational simplifications vs semantic changes vs new capabilities |
-| [`decisions.md`](decisions.md) | Choices made, and the open decisions with competing outcomes |
+| D1.0 constitution | R, E |
+| D1.1 domains §1 (identities) | R §1, E §1, P §5; §2–§4 unchanged |
+| D1.2 execution | E (Provider interface → L, A) |
+| D1.3 provider | L, A, P §1 |
+| D1.4 registry, D1.5 composition, D1.6 runtime | P (everything not mentioned there is unchanged) |
+| D2 operations | E §4, §7; P §6, §8 |
 
-Reading order: D0 → D1.1 → D1.2 → D1.3 → D2 → traces → differences → decisions; D1.4–D1.6 are short deltas against the approved documents (everything they do not mention is unchanged).
+Reading order: R → E → L → A → P → obligations → traces → differences → decisions.
 
-Out of scope: Phase R (guarantee reconciliation), Lean proof repair (E, C), implementation (X).
+Out of scope: Phase R (guarantee reconciliation), Lean (E, C), implementation (X).

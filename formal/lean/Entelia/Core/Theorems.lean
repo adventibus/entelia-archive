@@ -27,440 +27,36 @@ attribute [local instance] Classical.propDecidable
 
 /-! ### 0. Core Helper Lemmas (Kernel Bridge, `collectFull`, `recordReceipt`, `cancelListE`) -/
 
-/-- Universal Kernel auth predicate used when projecting Core-authorized transitions to `StepE` / `EffectStep`. -/
-def CoreKernelAuth (PM : ProviderModel Value) : AuthPred Value PM := fun _ _ _ => True
+/-- Core authority behind a Kernel-gated operation, evaluated in a full Core state `σf` (Gate C, K-1/A-1).
+    Kernel effects not gated by `Auth` (Call, Forward Existing, Emit, Resolve, Withdraw, Consume) carry their
+    authority structurally inside the Kernel rule (grants / intrinsic interaction rights), so they impose nothing here. -/
+def CoreKAuthorized {PM : ProviderModel Value} (H : CoreProviderHooks PM) (P : FullAuthPolicy PM)
+    (σf : FullState PM) (x : ExecId) : KOp Value PM → Prop
+  | .eff (.kill y) => x = root ∨ GrantOK P σf x y .kill ∨ P.authorized σf x "kill"
+  | .eff (.spawnFresh _ _) =>
+      P.authorized σf x "createRoot" ∨
+      (ScopeActive σf x ∧ ∃ ex bid fb, σf.dom.env x = some ex ∧ ex.frozen.bindings bid = some fb)
+  | .eff (.invokeFailImm _) =>
+      ScopeActive σf x ∧ ∃ ex bid fb, σf.dom.env x = some ex ∧ ex.frozen.bindings bid = some fb
+  | .eff (.forwardFresh _ _ _) =>
+      ScopeActive σf x ∧ ∃ ex bid fb, σf.dom.env x = some ex ∧ ex.frozen.bindings bid = some fb
+  | .eff _ => True
+  | .mgmt (.grant rec y r) =>
+      P.delegate_auth σf x rec y r ∧ (∀ er, σf.dom.env rec = some er → P.rightWithin er.ceiling y r) ∧
+      P.targetPermits σf rec y r
+  | .mgmt (.revoke gs) =>
+      (∃ rec y r, gs = [(rec, y, r)] ∧ (x = root ∨ x = rec ∨ x = y ∨ P.authorized σf x "revokeAccess")) ∨
+      (∃ y aNew ey, σf.dom.env y = some ey ∧
+        (x = root ∨ GrantOK P σf x y .restrict ∨ P.authorized σf x "restrict") ∧
+        gs = restrictPruned P σf y (ey.ceiling.meet aNew))
+  | .mgmt (.cancelAll is) => ∃ s, P.authorized σf x "revokeScope" ∧ σf.dom.scopes s ∧ IsScopeObligations σf s is
 
-/-- Bridge helper: `HEq` of specs under equal kinds transfers `PM.OutContract`. -/
-private theorem outContract_heq {PM : ProviderModel Value} {k₁ k₂ : ProviderKind}
-    {s₁ : PM.Spec k₁} {s₂ : PM.Spec k₂} (hk : k₁ = k₂) (hs : HEq s₁ s₂) (ov : Option Value) :
-    PM.OutContract k₁ s₁ ov ↔ PM.OutContract k₂ s₂ ov := by
-  subst hk; cases hs; rfl
-
-/-- Bridge helper: `HEq` of specs under equal kinds transfers `PM.InContract`. -/
-private theorem inContract_heq {PM : ProviderModel Value} {k₁ k₂ : ProviderKind}
-    {s₁ : PM.Spec k₁} {s₂ : PM.Spec k₂} (hk : k₁ = k₂) (hs : HEq s₁ s₂) (ov : Option Value) :
-    PM.InContract k₁ s₁ ov ↔ PM.InContract k₂ s₂ ov := by
-  subst hk; cases hs; rfl
-
-/-- Bridge helper: `subSchemaCheck` + `H.out_agree` implies `PM.OutContract` inclusion (`G-d2-5`). -/
-theorem outContract_sub_of_subSchemaCheck {PM : ProviderModel Value} {H : CoreProviderHooks PM}
-    {dx dy : Definition PM} (hdx : H.DefValid dx) (hdy : H.DefValid dy)
-    (hsub : subSchemaCheck dy.iface.call.outSchema dx.iface.call.outSchema = true)
-    (ov : Option Value) :
-    PM.OutContract dy.impl.kind dy.impl.spec ov → PM.OutContract dx.impl.kind dx.impl.spec ov := by
-  intro ho
-  rw [H.out_agree dy hdy ov] at ho
-  rw [H.out_agree dx hdx ov]
-  have hs := subSchemaCheck_sound _ _ hsub
-  cases ov with
-  | none => exact hs .null ho
-  | some v => exact hs v ho
-
-/-- `IxId.child i` is never `root` (`i.owner ++ [i.n] ≠ []`). -/
-theorem ixId_child_ne_root (i : IxId) : IxId.child i ≠ root := by
-  simp [IxId.child, root]
-
-/-- Helper: `collectFull` builds `ValidFull` directly from `ValidE (collectE raw.dom.e)`
-    (reusing `Entelia.Kernel.Preservation.effectStep_preserves` with zero Kernel duplication!). -/
-theorem validFull_of_collectFull_ve {PM : ProviderModel Value} {C : Type}
-    {H : CoreProviderHooks PM} {raw : SigmaFull PM C}
-    (hve : ValidE (collectE raw.dom.e))
-    (hvreg : ValidRegistry H raw.dom.reg)
-    (henv_dom : ∀ x, Live raw.dom.e.x.ix x → ((raw.dom.env x).isSome ↔ x ≠ root))
-    (henv_def : ∀ x e, Live raw.dom.e.x.ix x → raw.dom.env x = some e →
-      ∃ d st b, raw.dom.reg.history e.frozen.key = some d ∧ raw.dom.reg.status e.frozen.key = some st ∧
-                st ≠ .retired ∧ raw.dom.e.k x = some b ∧ b.kind = d.impl.kind ∧ HEq b.spec d.impl.spec)
-    (henv_scope : ∀ x e, Live raw.dom.e.x.ix x → raw.dom.env x = some e → raw.dom.scopes e.frozen.scope)
-    (henv_bind : ∀ x e d, Live raw.dom.e.x.ix x → raw.dom.env x = some e →
-      raw.dom.reg.history e.frozen.key = some d → ValidFrozenBindings raw.dom.reg d e.frozen.bindings)
-    (henv_cands : ∀ x e k, Live raw.dom.e.x.ix x → raw.dom.env x = some e →
-      e.frozen.childCandidates k →
-      ∃ d st, raw.dom.reg.history k = some d ∧ raw.dom.reg.status k = some st ∧ st ≠ .retired)
-    (henv_cfg : ∀ x e d, Live raw.dom.e.x.ix x → raw.dom.env x = some e →
-      raw.dom.reg.history e.frozen.key = some d →
-      ∀ v, e.frozen.cfg = some v → ValModels v d.iface.config.schema)
-    (hvdata : ValidData H raw.dom.e raw.dom.env raw.dom.objs raw.dom.allocO raw.dom.pins raw.proto.receipts)
-    (hsess : ∀ a u, Live raw.dom.e.x.ix u → raw.proto.sessions a u →
-      ∃ b, raw.dom.e.k u = some b ∧ b.kind = .auth)
-    (hne : ∀ x, Live raw.dom.e.x.ix x → (raw.proto.nextEpoch x).isSome)
-    (hrev : ∀ x, Live raw.dom.e.x.ix x → (raw.proto.rev x).isSome)
-    (hass : ∀ x ae, Live raw.dom.e.x.ix x → raw.proto.assign x = some ae →
-      (∃ wc, raw.proto.workers ae.worker = some wc ∧
-        (∀ e d, raw.dom.env x = some e → raw.dom.reg.history e.frozen.key = some d → wc.offers d.impl.implId)) ∧
-      (∃ ne, raw.proto.nextEpoch x = some ne ∧ ae.epoch < ne))
-    (hdel : ∀ i l obs ds, raw.dom.e.x.ix i = some (.open_ l obs) → Live raw.dom.e.x.ix i.owner →
-      raw.proto.delivery i = some ds →
-      match ds with
-      | .uncertain => True
-      | .dispatched x w ep => Pin raw.dom.e.x x i ∧ raw.proto.assign x = some ⟨w, ep⟩) :
-    ValidFull H (collectFull raw) := by
-  have hL : ∀ x, Live (collectE raw.dom.e).x.ix x ↔ Live raw.dom.e.x.ix x :=
-    live_collect_iff raw.dom.e.x
-  refine {
-    ve   := hve
-    vreg := hvreg
-    vcomp := {
-      env_dom := fun x => by
-        dsimp only [collectFull]
-        rw [hL x]
-        by_cases hl : Live raw.dom.e.x.ix x
-        · simp only [hl, ↓reduceIte, true_and]; exact henv_dom x hl
-        · simp [hl]
-      env_def_match := fun x e he => by
-        dsimp only [collectFull] at he
-        split at he
-        · next hl =>
-          rcases henv_def x e hl he with ⟨d, st, b, hd, hst, hne', hk, hkd, hsp⟩
-          exact ⟨d, st, b, hd, hst, hne', by dsimp only [collectFull, collectE]; simp [hl, hk], hkd, hsp⟩
-        · cases he
-      env_scope_live := fun x e he => by
-        dsimp only [collectFull] at he
-        split at he
-        · next hl => exact henv_scope x e hl he
-        · cases he
-      env_bindings := fun x e d he hd => by
-        dsimp only [collectFull] at he
-        split at he
-        · next hl => exact henv_bind x e d hl he hd
-        · cases he
-      env_cands_live := fun x e k he hc => by
-        dsimp only [collectFull] at he
-        split at he
-        · next hl => exact henv_cands x e k hl he hc
-        · cases he
-      env_cfg_valid := fun x e d he hd v hcfg => by
-        dsimp only [collectFull] at he
-        split at he
-        · next hl => exact henv_cfg x e d hl he hd v hcfg
-        · cases he
-    }
-    vdata := {
-      objs_sub_alloc := hvdata.objs_sub_alloc
-      retained_live := fun o ho => by
-        rcases ho with hlive | hpin | hrec
-        · exact hvdata.retained_live o (Or.inl (rootsLive_collectFull_sub H raw hlive))
-        · exact hvdata.retained_live o (Or.inr (Or.inl hpin))
-        · exact hvdata.retained_live o (Or.inr (Or.inr hrec))
-    }
-    vproto := {
-      sessions_auth := fun a u ⟨hl, hs⟩ => by
-        refine ⟨(hL u).mpr hl, ?_⟩
-        rcases hsess a u hl hs with ⟨b, hk, hka⟩
-        exact ⟨b, by dsimp only [collectFull, collectE]; simp [hl, hk], hka⟩
-      nextEpoch_dom := fun x => by
-        dsimp only [collectFull]; rw [hL x]
-        by_cases hl : Live raw.dom.e.x.ix x
-        · simp only [hl, ↓reduceIte, iff_true]; exact hne x hl
-        · simp [hl]
-      rev_dom := fun x => by
-        dsimp only [collectFull]; rw [hL x]
-        by_cases hl : Live raw.dom.e.x.ix x
-        · simp only [hl, ↓reduceIte, iff_true]; exact hrev x hl
-        · simp [hl]
-      assign_valid := fun x ae ha => by
-        dsimp only [collectFull] at ha
-        split at ha
-        · next hl =>
-          rcases hass x ae hl ha with ⟨⟨wc, hwc, hoff⟩, ⟨ne, hne', hlt⟩⟩
-          refine ⟨(hL x).mpr hl, ⟨wc, hwc, ?_⟩, ⟨ne, ?_, hlt⟩⟩
-          · intro e d he hd
-            dsimp only [collectFull] at he
-            simp only [hl, ↓reduceIte] at he
-            exact hoff e d he hd
-          · dsimp only [collectFull]; simp [hl, hne']
-        · cases ha
-      delivery_valid := fun i ds hd => by
-        dsimp only [collectFull] at hd
-        cases hix : (collectE raw.dom.e).x.ix i with
-        | none => rw [hix] at hd; cases hd
-        | some p =>
-          rw [hix] at hd
-          cases p with
-          | open_ l obs =>
-            dsimp only at hd
-            have ⟨hix0, hlOwn⟩ := (collectX_ix_open_iff raw.dom.e.x i l obs).mp hix
-            refine ⟨⟨l, obs, hix⟩, ?_⟩
-            have hds := hdel i l obs ds hix0 hlOwn hd
-            cases ds with
-            | uncertain => trivial
-            | dispatched x w ep =>
-              rcases hds with ⟨⟨obs', hpin⟩, hass'⟩
-              have hlx : Live raw.dom.e.x.ix x :=
-                Reach.step hlOwn ⟨i, .held x, obs', hpin, rfl, rfl⟩
-              exact ⟨⟨obs', (collectX_ix_open_iff raw.dom.e.x i (.held x) obs').mpr ⟨hpin, hlOwn⟩⟩,
-                     by dsimp only [collectFull]; simp [hlx, hass']⟩
-          | pending _ _ => cases hd
-          | ready _ => cases hd
-          | finished => cases hd
-    }
-  }
-
-/-- Helper: `recordReceipt` preserves `ValidFull` whenever any accepted value's refs exist in `objs`. -/
-theorem recordReceipt_preserves_validFull {PM : ProviderModel Value} {H : CoreProviderHooks PM}
-    {σ : FullState PM} {q : CoreReq PM} {rep : Reply}
-    (hv : ValidFull H σ)
-    (hrefs : ∀ v, rep = .accepted (some v) → ∀ o ∈ v.refs, (σ.dom.objs o).isSome) :
-    ValidFull H (recordReceipt σ q rep) := by
-  unfold recordReceipt
-  cases hkey : q.ingress.reqKey? with
-  | none => exact hv
-  | some key =>
-    dsimp only
-    refine {
-      ve     := hv.ve
-      vreg   := hv.vreg
-      vcomp  := hv.vcomp
-      vproto := {
-        sessions_auth  := hv.vproto.sessions_auth
-        nextEpoch_dom  := hv.vproto.nextEpoch_dom
-        rev_dom        := hv.vproto.rev_dom
-        assign_valid   := hv.vproto.assign_valid
-        delivery_valid := hv.vproto.delivery_valid
-      }
-      vdata  := {
-        objs_sub_alloc := hv.vdata.objs_sub_alloc
-        retained_live := fun o ho => by
-          rcases ho with hlive | hpin | ⟨k', entry, v, hk', hrep, hmem⟩
-          · exact hv.vdata.retained_live o (Or.inl hlive)
-          · exact hv.vdata.retained_live o (Or.inr (Or.inl hpin))
-          · dsimp only at hk'
-            by_cases hkeq : k' = key
-            · subst hkeq
-              rw [upd_eq] at hk'; cases hk'
-              exact hrefs v hrep o hmem
-            · rw [upd_ne _ _ hkeq] at hk'
-              exact hv.vdata.retained_live o (Or.inr (Or.inr ⟨k', entry, v, hk', hrep, hmem⟩))
-      }
-    }
-
-/-- Helper: `cancelListE` preserves `k` and never creates new open interactions. -/
-private theorem cancelListE_open_imp {PM : ProviderModel Value}
-    (σ : SigmaE Value PM) (is : List IxId) :
-    (cancelListE σ is).k = σ.k ∧
-    (∀ i l obs, (cancelListE σ is).x.ix i = some (.open_ l obs) → σ.x.ix i = some (.open_ l obs)) := by
-  induction is generalizing σ with
-  | nil => exact ⟨rfl, fun _ _ _ h => h⟩
-  | cons j rest ih =>
-    simp only [cancelListE]
-    cases hj : σ.x.ix j with
-    | none => exact ih σ
-    | some p => cases p with
-      | open_ l0 obs0 =>
-        rcases ih (settleE σ j l0 obs0 (.cancelled, none)) with ⟨hk, hopen⟩
-        refine ⟨hk, fun i l obs hi => ?_⟩
-        have h1 := hopen i l obs hi
-        dsimp only [settleE, settleX] at h1
-        by_cases hij : i = j
-        · subst hij; rw [upd_eq] at h1; cases h1
-        · rw [upd_ne _ _ hij] at h1; exact h1
-      | pending _ _ => exact ih σ
-      | ready _ => exact ih σ
-      | finished => exact ih σ
-
-/-- Helper: `cancelListE` never introduces new `ObjectId` refs! -/
-private theorem cancelListE_roots {PM : ProviderModel Value} {H : CoreProviderHooks PM}
-    (σ : SigmaE Value PM) (is : List IxId) (objs : Objects)
-    (hobjs : ∀ o, RootsLive H σ (fun _ => none) o → (objs o).isSome) :
-    ∀ o, RootsLive H (cancelListE σ is) (fun _ => none) o → (objs o).isSome := by
-  induction is generalizing σ with
-  | nil => exact hobjs
-  | cons j rest ih =>
-    simp only [cancelListE]
-    cases hj : σ.x.ix j with
-    | none => exact ih σ hobjs
-    | some p => cases p with
-      | open_ l0 obs0 =>
-        refine ih (settleE σ j l0 obs0 (.cancelled, none)) (fun o ho => ?_)
-        rcases ho with ⟨x, qs, e, hq, hm, hro⟩ | ⟨i, ph, hi, hro⟩ | ⟨x, b, hb, hro⟩ | ⟨x, e, he, _⟩
-        · dsimp only [settleE, settleX, enqEv] at hq
-          by_cases hxo : x = j.owner
-          · subst hxo; simp only [beq_self_eq_true, ↓reduceIte] at hq
-            cases hq0 : σ.x.q j.owner with
-            | none => rw [hq0] at hq; cases hq
-            | some qs0 =>
-              rw [hq0] at hq; simp only [Option.map_some, Option.some.injEq] at hq; subst hq
-              simp only [List.mem_append, List.mem_singleton] at hm
-              rcases hm with hm0 | rfl
-              · exact hobjs o (Or.inl ⟨j.owner, qs0, e, hq0, hm0, hro⟩)
-              · simp [eventRefs] at hro
-          · simp only [beq_iff_eq, hxo, ↓reduceIte] at hq
-            exact hobjs o (Or.inl ⟨x, qs, e, hq, hm, hro⟩)
-        · dsimp only [settleE, settleX] at hi
-          by_cases hij : i = j
-          · subst hij; rw [upd_eq] at hi; cases hi
-            simp only [phaseRefs] at hro
-            exact hobjs o (Or.inr (Or.inl ⟨i, .open_ l0 obs0, hj, hro⟩))
-          · rw [upd_ne _ _ hij] at hi
-            exact hobjs o (Or.inr (Or.inl ⟨i, ph, hi, hro⟩))
-        · exact hobjs o (Or.inr (Or.inr (Or.inl ⟨x, b, hb, hro⟩)))
-        · cases he
-      | pending _ _ => exact ih σ hobjs
-      | ready _ => exact ih σ hobjs
-      | finished => exact ih σ hobjs
-
-/-- Helper: every `j ∈ is` is no longer `Open` after `cancelListE σ is`. -/
-private theorem cancelListE_not_open_of_mem {PM : ProviderModel Value}
-    (σ : SigmaE Value PM) (is : List IxId) {j : IxId} (hmem : j ∈ is) :
-    ∀ l obs, (cancelListE σ is).x.ix j ≠ some (.open_ l obs) := by
-  induction is generalizing σ with
-  | nil => cases hmem
-  | cons a rest ih =>
-    simp only [List.mem_cons] at hmem
-    simp only [cancelListE]
-    cases ha : σ.x.ix a with
-    | none =>
-      rcases hmem with rfl | hr
-      · intro l obs hi
-        have hopen := (cancelListE_open_imp σ rest).2 j l obs hi
-        rw [ha] at hopen; cases hopen
-      · exact ih σ hr
-    | some p => cases p with
-      | open_ l0 obs0 =>
-        rcases hmem with rfl | hr
-        · intro l obs hi
-          have hopen := (cancelListE_open_imp (settleE σ j l0 obs0 (.cancelled, none)) rest).2 j l obs hi
-          simp [settleE, settleX, upd] at hopen
-        · exact ih (settleE σ a l0 obs0 (.cancelled, none)) hr
-      | pending _ _ =>
-        rcases hmem with rfl | hr
-        · intro l obs hi
-          have hopen := (cancelListE_open_imp σ rest).2 j l obs hi
-          rw [ha] at hopen; cases hopen
-        · exact ih σ hr
-      | ready _ =>
-        rcases hmem with rfl | hr
-        · intro l obs hi
-          have hopen := (cancelListE_open_imp σ rest).2 j l obs hi
-          rw [ha] at hopen; cases hopen
-        · exact ih σ hr
-      | finished =>
-        rcases hmem with rfl | hr
-        · intro l obs hi
-          have hopen := (cancelListE_open_imp σ rest).2 j l obs hi
-          rw [ha] at hopen; cases hopen
-        · exact ih σ hr
-
-/-- Helper: `processEventE` preserves `Edge` and `Live` identically (`(.queued x n).holder = x = (.held x).holder`). -/
-private theorem processEventE_live_iff {PM : ProviderModel Value}
-    (σ : SigmaE Value PM) (x : ExecId) (ev : Event Value) (z : ExecId) :
-    Live (processEventE σ x ev).x.ix z ↔ Live σ.x.ix z := by
-  have hedge : ∀ u v, Edge (processEventE σ x ev).x.ix u v ↔ Edge σ.x.ix u v := by
-    intro u v
-    cases ev with
-    | obsEv _ _ _ _ => rfl
-    | compEv _ i =>
-      constructor
-      · rintro ⟨j, l, obs, hj, rfl, rfl⟩
-        dsimp only [processEventE] at hj
-        cases hi : σ.x.ix i with
-        | none => rw [hi] at hj; exact ⟨j, l, obs, hj, rfl, rfl⟩
-        | some p => cases p with
-          | pending r obs' =>
-            rw [hi] at hj; dsimp only at hj
-            by_cases hji : j = i
-            · subst hji; rw [upd_eq] at hj; cases hj
-            · rw [upd_ne _ _ hji] at hj; exact ⟨j, l, obs, hj, rfl, rfl⟩
-          | _ => rw [hi] at hj; exact ⟨j, l, obs, hj, rfl, rfl⟩
-      · rintro ⟨j, l, obs, hj, rfl, rfl⟩
-        refine ⟨j, l, obs, ?_, rfl, rfl⟩
-        dsimp only [processEventE]
-        cases hi : σ.x.ix i with
-        | none => exact hj
-        | some p => cases p with
-          | pending r obs' =>
-            dsimp only
-            have hne : j ≠ i := fun heq => by subst heq; rw [hi] at hj; cases hj
-            rw [upd_ne _ _ hne]; exact hj
-          | _ => exact hj
-    | msgEv n _ _ =>
-      constructor
-      · rintro ⟨j, l, obs, hj, rfl, rfl⟩
-        dsimp only [processEventE] at hj
-        cases hj0 : σ.x.ix j with
-        | none => rw [hj0] at hj; cases hj
-        | some p => cases p with
-          | open_ l0 obs0 =>
-            rw [hj0] at hj
-            cases l0 with
-            | held z0 => dsimp only at hj; cases hj; exact ⟨j, .held z0, obs, hj0, rfl, rfl⟩
-            | queued x' n' =>
-              dsimp only at hj
-              split at hj
-              · next hc =>
-                cases hj
-                simp only [Bool.and_eq_true, beq_iff_eq] at hc
-                rcases hc with ⟨rfl, rfl⟩
-                exact ⟨j, .queued x' n', obs, hj0, rfl, rfl⟩
-              · cases hj; exact ⟨j, .queued x' n', obs, hj0, rfl, rfl⟩
-          | pending _ _ => rw [hj0] at hj; cases hj
-          | ready _ => rw [hj0] at hj; cases hj
-          | finished => rw [hj0] at hj; cases hj
-      · rintro ⟨j, l, obs, hj, rfl, rfl⟩
-        cases l with
-        | held z0 =>
-          refine ⟨j, .held z0, obs, ?_, rfl, rfl⟩
-          dsimp only [processEventE]; rw [hj]
-        | queued x' n' =>
-          by_cases hc : x' = x ∧ n' = n
-          · rcases hc with ⟨rfl, rfl⟩
-            refine ⟨j, .held x', obs, ?_, rfl, rfl⟩
-            dsimp only [processEventE]; rw [hj]; simp
-          · refine ⟨j, .queued x' n', obs, ?_, rfl, rfl⟩
-            dsimp only [processEventE]; rw [hj]; dsimp only
-            have hne : ¬ (x' == x && n' == n) = true := by
-              simp only [Bool.and_eq_true, beq_iff_eq]; exact hc
-            simp [hne]
-  exact live_of_edge_iff hedge z
-
-/-- Helper: `processEventE` preserves `RootsLive` (only removes queued event and updates phase). -/
-private theorem processEventE_rootsLive {PM : ProviderModel Value} {H : CoreProviderHooks PM}
-    (σ : SigmaE Value PM) (env : EnvMap) (x : ExecId) (ev : Event Value) {o : ObjectId}
-    (ho : RootsLive H (processEventE σ x ev) env o) :
-    RootsLive H σ env o := by
-  rcases ho with ⟨y, qs, e, hq, hm, hro⟩ | ⟨i, p, hi, hro⟩ | ⟨y, b, hb, hro⟩ | ⟨y, ey, hey, hro⟩
-  · dsimp only [processEventE] at hq
-    by_cases hyx : y = x
-    · subst hyx; simp only [beq_self_eq_true, ↓reduceIte] at hq
-      cases hq0 : σ.x.q y with
-      | none => rw [hq0] at hq; cases hq
-      | some qs0 =>
-        rw [hq0] at hq; simp only [Option.map_some, Option.some.injEq] at hq; subst hq
-        exact Or.inl ⟨y, qs0, e, hq0, mem_removeEv_imp hm, hro⟩
-    · simp only [beq_iff_eq, hyx, ↓reduceIte] at hq
-      exact Or.inl ⟨y, qs, e, hq, hm, hro⟩
-  · cases ev with
-    | obsEv _ _ _ _ => exact Or.inr (Or.inl ⟨i, p, hi, hro⟩)
-    | compEv _ j =>
-      dsimp only [processEventE] at hi
-      cases hj : σ.x.ix j with
-      | none => rw [hj] at hi; exact Or.inr (Or.inl ⟨i, p, hi, hro⟩)
-      | some pj => cases pj with
-        | pending r obs =>
-          rw [hj] at hi; dsimp only at hi
-          by_cases hij : i = j
-          · subst hij; rw [upd_eq] at hi; cases hi
-            exact Or.inr (Or.inl ⟨i, .pending r obs, hj, List.mem_append_left _ hro⟩)
-          · rw [upd_ne _ _ hij] at hi; exact Or.inr (Or.inl ⟨i, p, hi, hro⟩)
-        | _ => rw [hj] at hi; exact Or.inr (Or.inl ⟨i, p, hi, hro⟩)
-    | msgEv n _ _ =>
-      dsimp only [processEventE] at hi
-      cases hi0 : σ.x.ix i with
-      | none => rw [hi0] at hi; cases hi
-      | some p0 => cases p0 with
-        | open_ l0 obs0 =>
-          rw [hi0] at hi
-          cases l0 with
-          | held z0 => dsimp only at hi; cases hi; exact Or.inr (Or.inl ⟨i, .open_ (.held z0) obs0, hi0, hro⟩)
-          | queued x' n' =>
-            dsimp only at hi
-            split at hi
-            · cases hi; exact Or.inr (Or.inl ⟨i, .open_ (.queued x' n') obs0, hi0, hro⟩)
-            · cases hi; exact Or.inr (Or.inl ⟨i, .open_ (.queued x' n') obs0, hi0, hro⟩)
-        | pending r obs => rw [hi0] at hi; cases hi; exact Or.inr (Or.inl ⟨i, .pending r obs, hi0, hro⟩)
-        | ready r => rw [hi0] at hi; cases hi; exact Or.inr (Or.inl ⟨i, .ready r, hi0, hro⟩)
-        | finished => rw [hi0] at hi; cases hi; exact Or.inr (Or.inl ⟨i, .finished, hi0, hro⟩)
-  · exact Or.inr (Or.inr (Or.inl ⟨y, b, hb, hro⟩))
-  · exact Or.inr (Or.inr (Or.inr ⟨y, ey, hey, hro⟩))
+/-- **Authority-preserving Kernel authorization** (replaces the former structural `fun _ _ _ => True`):
+    a Kernel operation is authorized at `σE` iff some full Core state projecting to `σE` authorizes it under
+    the Core policy. Every Kernel step produced by projecting a Core step is witnessed by the actual Core state. -/
+def CoreKernelAuth {PM : ProviderModel Value} (H : CoreProviderHooks PM) (P : FullAuthPolicy PM) :
+    AuthPred Value PM :=
+  fun σE x op => ∃ σf : FullState PM, σf.projE = σE ∧ CoreKAuthorized H P σf x op
 
 /-! ### 1. Section 1: E→C Projection & Stuttering Refinement (`G-exec-1`, `G-exec-5`, `G-exec-6`, `G-exec-7`, `G-reg-14`, `G-link-20`) -/
 
@@ -472,31 +68,27 @@ theorem coreEffectStep_projects_effectStep {PM : ProviderModel Value}
     (hvreg : ValidRegistry H σ.dom.reg)
     (hvcomp : ValidComp σ.dom.reg σ.dom.e σ.dom.env σ.dom.scopes)
     (hstep : CoreEffectStep H P x eff σ g σ' g' v) :
-    ∃ keff, EffectStep (CoreKernelAuth PM) x keff σ.projE g σ'.projE g' := by
+    ∃ keff, EffectStep (CoreKernelAuth H P) x keff σ.projE g σ'.projE g' := by
+  have hctxValid : ∀ {k : DefKey} {d : Definition PM} {bChild : Binding Value PM} {c0 : PM.Ctx d.impl.kind}
+      {cfg : Option Value},
+      σ.dom.reg.history k = some d → bChild.kind = d.impl.kind → HEq bChild.spec d.impl.spec →
+      H.initCtx d cfg = some c0 → HEq bChild.ctx c0 → PM.CtxValid bChild.kind bChild.spec bChild.ctx := by
+    intro k d bChild c0 cfg hd hkd hsp hc0 hctx
+    have h0 := H.init_valid d _ c0 (hvreg.def_valid _ d hd).1 hc0
+    cases bChild; dsimp only at hkd hsp hctx
+    subst hkd; cases hsp; cases hctx; exact h0
   cases hstep with
-  | callExisting hlx hly hauth hby _ hnx =>
-    exact ⟨_, .callExisting hlx hly hauth hby hnx⟩
+  | callExisting hlx hly hyE hauth hscope hby _ hnx =>
+    exact ⟨_, .callExisting hlx hly (hauth.imp id (fun h => h.1)) hby hnx⟩
   | createRoot hlx hauth hscope hpub hval hnx hfresh hbuild hin =>
-    rename_i k scope aReq cfg body n bChild eChild
-    rcases hbuild.def_exists with ⟨d, _, hd, _, _, hkd, hsp, _, ⟨c0, hc0, hctx⟩, _, _⟩
-    have hcv : PM.CtxValid bChild.kind bChild.spec bChild.ctx := by
-      have hvd := (hvreg.def_valid _ d hd).1
-      have h0 := H.init_valid d _ c0 hvd hc0
-      cases bChild; dsimp only at hkd hsp hctx
-      subst hkd; cases hsp; cases hctx; exact h0
-    exact ⟨_, .spawnFresh hlx trivial hcv hin hnx hfresh⟩
-  | invokeBindingOk hlx hval hex hfb hnx hfresh hbuild hin =>
-    rename_i bid aReq cfgOv body n ex fb bChild eChild
-    rcases hbuild.def_exists with ⟨d, _, hd, _, _, hkd, hsp, _, ⟨c0, hc0, hctx⟩, _, _⟩
-    have hcv : PM.CtxValid bChild.kind bChild.spec bChild.ctx := by
-      have hvd := (hvreg.def_valid _ d hd).1
-      have h0 := H.init_valid d _ c0 hvd hc0
-      cases bChild; dsimp only at hkd hsp hctx
-      subst hkd; cases hsp; cases hctx; exact h0
-    exact ⟨_, .spawnFresh hlx trivial hcv hin hnx hfresh⟩
-  | invokeBindingFail hlx _ _ _ hnx _ =>
-    exact ⟨_, .invokeFailImm hlx trivial hnx⟩
-  | forwardExisting hlx hly hxne hyne hbx hby hi hndel hauth hin hval hex hey hdx hdy hsub hnx =>
+    rcases hbuild.def_exists with ⟨d, _, hd, _, _, hkd, hsp, _, _, ⟨c0, hc0, hctx⟩, _, _⟩
+    exact ⟨_, .spawnFresh hlx ⟨σ, rfl, Or.inl hauth⟩ (hctxValid hd hkd hsp hc0 hctx) hin hnx hfresh⟩
+  | invokeBindingOk hlx hval hscope hex hfb hdy hinT hnx hfresh hbuild hin =>
+    rcases hbuild.def_exists with ⟨d, _, hd, _, _, hkd, hsp, _, _, ⟨c0, hc0, hctx⟩, _, _⟩
+    exact ⟨_, .spawnFresh hlx ⟨σ, rfl, Or.inr ⟨hscope, _, _, _, hex, hfb⟩⟩ (hctxValid hd hkd hsp hc0 hctx) hin hnx hfresh⟩
+  | invokeBindingFail hlx _ hscope hex hfb _ _ hnx _ =>
+    exact ⟨_, .invokeFailImm hlx ⟨σ, rfl, hscope, _, _, _, hex, hfb⟩ hnx⟩
+  | forwardExisting hlx hly hxne hyne hbx hby hi hndel hauth hscope hin hval hex hey hdx hdy hsub hnx =>
     rename_i i y body n obs bx by_ ex ey dx dy
     rcases hvcomp.env_def_match _ _ hex with ⟨dx', _, bx', hdx', _, _, hbx', hkx, hsx⟩
     rcases hvcomp.env_def_match _ _ hey with ⟨dy', _, by', hdy', _, _, hby', hky, hsy⟩
@@ -507,24 +99,20 @@ theorem coreEffectStep_projects_effectStep {PM : ProviderModel Value}
       rw [outContract_heq hky hsy ov] at ho
       rw [outContract_heq hkx hsx ov]
       exact outContract_sub_of_subSchemaCheck (hvreg.def_valid _ _ hdx).1 (hvreg.def_valid _ _ hdy).1 hsub ov ho
-    exact ⟨_, .forwardExisting hlx hly hxne hyne hbx hby hi hauth hin hout hnx⟩
-  | forwardFresh hlx hxne hbx hi hndel hval hex hdx hcand hpub hdy hsub hnx hfresh hbuild hin =>
-    rename_i i k aReq cfg body n obs bx ex dx dy bChild eChild
+    exact ⟨_, .forwardExisting hlx hly hxne hyne hbx hby hi hauth.1 hin hout hnx⟩
+  | forwardFresh hlx hxne hbx hi hndel hval hscope hex hfb hdx hdy hsub hnx hfresh hbuild hin =>
+    rename_i i bid aReq cfgOv lamOv body n obs bx ex fb dx dy bChild eChild
     rcases hvcomp.env_def_match _ _ hex with ⟨dx', _, bx', hdx', _, _, hbx', hkx, hsx⟩
     rw [hdx] at hdx'; cases hdx'; rw [hbx] at hbx'; cases hbx'
-    rcases hbuild.def_exists with ⟨dy', _, hdy', _, _, hkd, hsp, _, ⟨c0, hc0, hctx⟩, _, _⟩
+    rcases hbuild.def_exists with ⟨dy', _, hdy', _, _, hkd, hsp, _, _, ⟨c0, hc0, hctx⟩, _, _⟩
     rw [hdy] at hdy'; cases hdy'
-    have hcv : PM.CtxValid bChild.kind bChild.spec bChild.ctx := by
-      have hvd := (hvreg.def_valid _ _ hdy).1
-      have h0 := H.init_valid _ _ c0 hvd hc0
-      cases bChild; dsimp only at hkd hsp hctx
-      subst hkd; cases hsp; cases hctx; exact h0
     have hout : ∀ ov, PM.OutContract bChild.kind bChild.spec ov → PM.OutContract bx.kind bx.spec ov := by
       intro ov ho
       rw [outContract_heq hkd hsp ov] at ho
       rw [outContract_heq hkx hsx ov]
       exact outContract_sub_of_subSchemaCheck (hvreg.def_valid _ _ hdx).1 (hvreg.def_valid _ _ hdy).1 hsub ov ho
-    exact ⟨_, .forwardFresh hlx hxne hbx hi trivial hcv hin hout hnx hfresh⟩
+    exact ⟨_, .forwardFresh hlx hxne hbx hi ⟨σ, rfl, hscope, _, _, _, hex, hfb⟩ (hctxValid hdy hkd hsp hc0 hctx)
+      hin hout hnx hfresh⟩
   | emit hlx hi _ _ hnx =>
     exact ⟨_, .emit hlx hi hnx⟩
   | resolve hlx hi hout _ hnx =>
@@ -535,8 +123,8 @@ theorem coreEffectStep_projects_effectStep {PM : ProviderModel Value}
     exact ⟨_, .withdrawPending hlx hown hi hnx⟩
   | consume hlx hown hi hnx =>
     exact ⟨_, .consume hlx hown hi hnx⟩
-  | kill hlx hly hyne _ his hnx =>
-    exact ⟨_, .kill hlx hly hyne (Or.inr (Or.inr trivial)) his hnx⟩
+  | kill hlx hly hyne hauth his hnx =>
+    exact ⟨_, .kill hlx hly hyne (Or.inr (Or.inr ⟨σ, rfl, hauth⟩)) his hnx⟩
 
 /-! ### 2. Section 2: Complete `ValidFull` + `GhostValid` Preservation Across All 30 Operations & `ReachFull` -/
 
@@ -565,7 +153,7 @@ theorem coreEffectStep_preserves {PM : ProviderModel Value}
   rcases effectStep_preserves hv.ve hg hke with ⟨hve', hg', hgMono, hdead⟩
   have hret0 := hv.vdata.retained_live
   cases hstep with
-  | callExisting hlx hly hauth hby hval hnx =>
+  | callExisting hlx hly hyE hauth hscope hby hval hnx =>
     rename_i y body n
     let raw := withDomE σ (realizeOpenExisting σ.dom.e x y n body)
     have hfreshIx : σ.dom.e.x.ix ⟨x, n⟩ = none := fresh_ix_none hv.ve.vx hnx
@@ -634,13 +222,13 @@ theorem coreEffectStep_preserves {PM : ProviderModel Value}
       · rw [he] at he'; cases he'; rfl
       · cases he'
   | createRoot hlx hauth hscope hpub hval hnx hfresh hbuild hin =>
-    rename_i k scope aReq cfg body n bChild eChild
+    rename_i k scope aReq cProf cOv lam body n bChild eChild
     let y := IxId.child ⟨x, n⟩
     let raw := withFreshChild σ (realizeOpenFresh σ.dom.e x n body bChild) y eChild
     have hfreshIx : σ.dom.e.x.ix ⟨x, n⟩ = none := fresh_ix_none hv.ve.vx hnx
     have hyNotLive : ¬ Live σ.dom.e.x.ix y := fun hl => by
       have hb := hv.ve.vx.live_born y hl; dsimp only [SigmaX.Born, y] at hb; rw [hfresh] at hb; cases hb
-    have hyNotRoot : y ≠ root := ixId_child_ne_root ⟨x, n⟩
+    have hyNotRoot : y ≠ root := child_ne_root ⟨x, n⟩
     have hLiveSub : ∀ z, Live raw.dom.e.x.ix z → Live σ.dom.e.x.ix z ∨ z = y := by
       intro z hz; induction hz with
       | refl => exact Or.inl (.refl root)
@@ -655,7 +243,7 @@ theorem coreEffectStep_preserves {PM : ProviderModel Value}
           · exfalso
             have hl := (hv.ve.vx.open_live j l obs hj).1
             rw [hown] at hl; exact hyNotLive hl
-    rcases hbuild.def_exists with ⟨d, st, hd, hst, hneret, hkd, hsp, hcfgV, ⟨c0, hc0, hctx⟩, hlink, _⟩
+    rcases hbuild.def_exists with ⟨d, st, hd, hst, hneret, hkd, hsp, _, hcfgV, ⟨c0, hc0, hctx⟩, hlink, _⟩
     have hvraw : ValidFull H (collectFull raw) := by
       refine validFull_of_collectFull_ve hve' hv.vreg
         (fun z hz => by
@@ -788,14 +376,14 @@ theorem coreEffectStep_preserves {PM : ProviderModel Value}
       split at he'
       · rw [upd_ne _ _ hzy, he] at he'; cases he'; rfl
       · cases he'
-  | invokeBindingOk hlx hval hex hfb hnx hfresh hbuild hin =>
-    rename_i bid aReq cfgOv body n ex fb bChild eChild
+  | invokeBindingOk hlx hval hscopeX hex hfb hdyT hinT hnx hfresh hbuild hin =>
+    rename_i bid aReq cfgOv lamOv body n ex fb dyT bChild eChild
     let y := IxId.child ⟨x, n⟩
     let raw := withFreshChild σ (realizeOpenFresh σ.dom.e x n body bChild) y eChild
     have hfreshIx : σ.dom.e.x.ix ⟨x, n⟩ = none := fresh_ix_none hv.ve.vx hnx
     have hyNotLive : ¬ Live σ.dom.e.x.ix y := fun hl => by
       have hb := hv.ve.vx.live_born y hl; dsimp only [SigmaX.Born, y] at hb; rw [hfresh] at hb; cases hb
-    have hyNotRoot : y ≠ root := ixId_child_ne_root ⟨x, n⟩
+    have hyNotRoot : y ≠ root := child_ne_root ⟨x, n⟩
     have hscope : σ.dom.scopes ex.frozen.scope := hv.vcomp.env_scope_live x ex hex
     have hLiveSub : ∀ z, Live raw.dom.e.x.ix z → Live σ.dom.e.x.ix z ∨ z = y := by
       intro z hz; induction hz with
@@ -811,7 +399,7 @@ theorem coreEffectStep_preserves {PM : ProviderModel Value}
           · exfalso
             have hl := (hv.ve.vx.open_live j l obs hj).1
             rw [hown] at hl; exact hyNotLive hl
-    rcases hbuild.def_exists with ⟨d, st, hd, hst, hneret, hkd, hsp, hcfgV, ⟨c0, hc0, hctx⟩, hlink, _⟩
+    rcases hbuild.def_exists with ⟨d, st, hd, hst, hneret, hkd, hsp, _, hcfgV, ⟨c0, hc0, hctx⟩, hlink, _⟩
     have hvraw : ValidFull H (collectFull raw) := by
       refine validFull_of_collectFull_ve hve' hv.vreg
         (fun z hz => by
@@ -944,8 +532,8 @@ theorem coreEffectStep_preserves {PM : ProviderModel Value}
       split at he'
       · rw [upd_ne _ _ hzy, he] at he'; cases he'; rfl
       · cases he'
-  | invokeBindingFail hlx hval hex hfb hnx hfail =>
-    rename_i bid aReq cfgOv body n ex fb
+  | invokeBindingFail hlx hval hscopeX hex hfb hdyT hinT hnx hfail =>
+    rename_i bid aReq cfgOv lamOv body n ex fb dyT
     let raw := withDomE σ (realizeImmediateResult σ.dom.e x n (.failed, none))
     have hfreshIx : σ.dom.e.x.ix ⟨x, n⟩ = none := fresh_ix_none hv.ve.vx hnx
     have hLiveSub : ∀ z, Live raw.dom.e.x.ix z → Live σ.dom.e.x.ix z := by
@@ -1010,7 +598,7 @@ theorem coreEffectStep_preserves {PM : ProviderModel Value}
       split at he'
       · rw [he] at he'; cases he'; rfl
       · cases he'
-  | forwardExisting hlx hly hxne hyne hbx hby hi hndel hauth hin hval hex hey hdx hdy hsub hnx =>
+  | forwardExisting hlx hly hxne hyne hbx hby hi hndel hauth hscopeX hin hval hex hey hdx hdy hsub hnx =>
     rename_i i y body n obs bx by_ ex ey dx dy
     let raw := withDomE σ (forwardExistingRaw σ.dom.e x n i obs y body)
     have hfreshIx : σ.dom.e.x.ix ⟨x, n⟩ = none := fresh_ix_none hv.ve.vx hnx
@@ -1086,14 +674,14 @@ theorem coreEffectStep_preserves {PM : ProviderModel Value}
     split at he'
     · rw [he] at he'; cases he'; rfl
     · cases he'
-  | forwardFresh hlx hxne hbx hi hndel hval hex hdx hcand hpub hdy hsub hnx hfresh hbuild hin =>
-    rename_i i k aReq cfg body n obs bx ex dx dy bChild eChild
+  | forwardFresh hlx hxne hbx hi hndel hval hscopeX hex hfb hdx hdy hsub hnx hfresh hbuild hin =>
+    rename_i i bid aReq cfgOv lamOv body n obs bx ex fb dx dy bChild eChild
     let y := IxId.child ⟨x, n⟩
     let raw := withFreshChild σ (forwardFreshRaw σ.dom.e x n i obs bChild body) y eChild
     have hfreshIx : σ.dom.e.x.ix ⟨x, n⟩ = none := fresh_ix_none hv.ve.vx hnx
     have hyNotLive : ¬ Live σ.dom.e.x.ix y := fun hl => by
       have hb := hv.ve.vx.live_born y hl; dsimp only [SigmaX.Born, y] at hb; rw [hfresh] at hb; cases hb
-    have hyNotRoot : y ≠ root := ixId_child_ne_root ⟨x, n⟩
+    have hyNotRoot : y ≠ root := child_ne_root ⟨x, n⟩
     have hscope : σ.dom.scopes ex.frozen.scope := hv.vcomp.env_scope_live x ex hex
     have hLiveSub : ∀ z, Live raw.dom.e.x.ix z → Live σ.dom.e.x.ix z ∨ z = y := by
       intro z hz; induction hz with
@@ -1112,7 +700,7 @@ theorem coreEffectStep_preserves {PM : ProviderModel Value}
             · exfalso
               have hl := (hv.ve.vx.open_live j l obs' hj).1
               rw [hown] at hl; exact hyNotLive hl
-    rcases hbuild.def_exists with ⟨d, st, hd, hst, hneret, hkd, hsp, hcfgV, ⟨c0, hc0, hctx⟩, hlink, _⟩
+    rcases hbuild.def_exists with ⟨d, st, hd, hst, hneret, hkd, hsp, _, hcfgV, ⟨c0, hc0, hctx⟩, hlink, _⟩
     have hvraw : ValidFull H (collectFull raw) := by
       refine validFull_of_collectFull_ve hve' hv.vreg
         (fun z hz => by
@@ -1711,7 +1299,7 @@ theorem coreBatchStep_preserves {PM : ProviderModel Value}
     (hb : CoreBatchStep H P x es σ g σ' g') :
     ValidFull H σ' ∧
     GhostValid σ'.dom.e.x g' ∧
-    (∃ kes, BatchStep (CoreKernelAuth PM) x kes σ.projE g σ'.projE g') ∧
+    (∃ kes, BatchStep (CoreKernelAuth H P) x kes σ.projE g σ'.projE g') ∧
     σ'.dom.reg = σ.dom.reg ∧
     σ'.dom.scopes = σ.dom.scopes ∧
     σ'.dom.objs = σ.dom.objs ∧
@@ -1955,7 +1543,7 @@ theorem freshCommit_preserves {PM : ProviderModel Value}
     exact ⟨applyRevUpdate_preserves_validFull hv1, hg1, (fun _ h => by cases h), fun _ _ h => h⟩
   | engineDefaultReject hop hlx hb hundecl hq hsel href =>
     rename_i n s body i obs qs b
-    have hke : StepE (CoreKernelAuth PM) σ.projE g
+    have hke : StepE (CoreKernelAuth H P) σ.projE g
         (collectE (engineDefaultRejectRaw σ.dom.e q.ingress.exec n s body i obs))
         (collectGhost (engineDefaultRejectRaw σ.dom.e q.ingress.exec n s body i obs).x (upd g i (some (.rejected, none)))) :=
       .engineDefaultReject hlx hb hundecl hq hsel href
@@ -2473,7 +2061,10 @@ theorem freshCommit_preserves {PM : ProviderModel Value}
         assign_valid := hv.vproto.assign_valid
         delivery_valid := hv.vproto.delivery_valid
       }
-    }, hg, (fun _ h => by cases h), fun _ _ h => h⟩
+    }, hg, (fun val hv' => by
+      cases hv'; intro o' ho'
+      simp only [Value.refs, List.mem_singleton] at ho'
+      subst ho'; simp [upd]), fun _ _ h => h⟩
   | pinObject hop hlx hauth hobj =>
     rename_i o
     refine ⟨{
@@ -2832,7 +2423,7 @@ theorem stepFull_projE_refinement {PM : ProviderModel Value}
     {σ σ' : FullState PM} {g g' : GhostRes Value} {q : CoreReq PM} {rep : Reply}
     (hv : ValidFull H σ) (hg : GhostValid σ.dom.e.x g)
     (hs : StepFull H P WAuth σ g q σ' g' rep) :
-    StepE (CoreKernelAuth PM) σ.projE g σ'.projE g' ∨
+    StepE (CoreKernelAuth H P) σ.projE g σ'.projE g' ∨
     (σ'.projE = σ.projE ∧ g' = g) ∨
     (∃ gr', σ'.projE = { σ.projE with x := { σ.projE.x with grants := gr' } } ∧ g' = g) ∨
     (∃ is, σ'.projE = collectE (cancelListE σ.projE is) ∧
